@@ -18,7 +18,7 @@ $base = 'http://127.0.0.1:8080'
 
 # Pre-create codes for all regions so they print immediately; the app
 # receives the same code from the server when its standing share starts.
-foreach ($region in 1..24) {
+foreach ($region in 1..64) {
     try {
         Invoke-RestMethod -Method Post -Uri "$base/api/regions/code" -Headers $headers `
             -ContentType 'application/json' -TimeoutSec 3 `
