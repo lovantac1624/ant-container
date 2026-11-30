@@ -43,9 +43,15 @@ async function refresh() {
       const dot = document.createElement("span");
       dot.className = "dot";
       dot.dataset.state = region.state;
-      const label = document.createElement("span");
-      label.textContent = `${region.name ? `${region.name} · ` : ""}Vùng ${region.region} — ${STATE_LABEL[region.state] ?? region.state}`;
-      item.append(dot, label);
+      const text = document.createElement("span");
+      const name = document.createElement("span");
+      name.className = "machine-name";
+      name.textContent = `${region.name ? `${region.name} · ` : ""}Vùng ${region.region}`;
+      const state = document.createElement("span");
+      state.className = "machine-state";
+      state.textContent = STATE_LABEL[region.state] ?? region.state;
+      text.append(name, state);
+      item.append(dot, text);
       machinesList.append(item);
     }
   } catch { /* keep the last rendered state */ }

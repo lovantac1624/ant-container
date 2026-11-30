@@ -278,9 +278,20 @@ func (r *relay) adminRegions(w http.ResponseWriter, q *http.Request) {
 		}
 		return s
 	}
+	reported := len(report) > 0
 	r.mu.Lock()
 	if r.regions != nil {
 		for _, entry := range r.regions.list() {
+			// Once the phone has reported, its region set is the truth:
+			// codes are pre-created for a whole range, and regions the
+			// phone does not have must not clutter the board as
+			// phantom machines. (Before the first report the registry
+			// is all the board knows.)
+			if reported {
+				if _, ok := report[entry.Region]; !ok {
+					continue
+				}
+			}
 			s := ensure(entry.Region)
 			s.Code = entry.Code
 			if entry.Name != "" {

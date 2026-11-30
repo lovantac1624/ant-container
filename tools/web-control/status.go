@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"os"
+	"sort"
 )
 
 // Public shop status: what a prospective buyer may see without any key —
@@ -12,9 +13,22 @@ import (
 // Region codes, keys and session details never leave through here.
 func (r *relay) publicStatus(w http.ResponseWriter, q *http.Request) {
 	regions := []map[string]any{}
+	r.hostMu.Lock()
+	report := r.hostReport
+	r.hostMu.Unlock()
+	reported := len(report) > 0
+	seen := map[int]bool{}
 	if r.regions != nil {
 		r.mu.Lock()
 		for _, entry := range r.regions.list() {
+			// Once the phone has reported, only its real regions are
+			// listed — codes are pre-created for a whole range, and
+			// machines the phone does not have are not for rent.
+			if reported {
+				if _, ok := report[entry.Region]; !ok {
+					continue
+				}
+			}
 			state := "off"
 			if liveID, ok := r.byCode[entry.Code]; ok {
 				if s := r.find(liveID); r.claimable(s) {
@@ -24,12 +38,31 @@ func (r *relay) publicStatus(w http.ResponseWriter, q *http.Request) {
 					}
 				}
 			}
+			name := entry.Name
+			if rep, ok := report[entry.Region]; ok && rep.Name != "" {
+				name = rep.Name
+			}
+			seen[entry.Region] = true
 			regions = append(regions, map[string]any{
-				"region": entry.Region, "name": entry.Name, "state": state,
+				"region": entry.Region, "name": name, "state": state,
 			})
 		}
 		r.mu.Unlock()
 	}
+	// Regions the phone reported but the registry has no code for yet
+	// (never shared) still exist as machines; they rent once sharing
+	// assigns a code, so they list as off.
+	for region, rep := range report {
+		if seen[region] {
+			continue
+		}
+		regions = append(regions, map[string]any{
+			"region": region, "name": rep.Name, "state": "off",
+		})
+	}
+	sort.Slice(regions, func(i, j int) bool {
+		return regions[i]["region"].(int) < regions[j]["region"].(int)
+	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"regions": regions, "hostOnline": r.hostOnline(),
 		"shop": map[string]any{

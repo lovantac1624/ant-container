@@ -18,9 +18,11 @@ h2 { margin: 0 0 .7rem; font-size: 1.1rem; }
 .pre { white-space: pre-line; line-height: 1.5; }
 .card { border: 1px solid var(--border); border-radius: .8rem; background: #181c25; padding: 1rem 1.1rem; margin: 0 0 1rem; }
 .card a { color: var(--accent); font-weight: 600; }
-.machines { list-style: none; margin: 0; padding: 0; display: grid; gap: .55rem; }
-.machines li { display: flex; align-items: center; gap: .6rem; }
-.dot { width: .6rem; height: .6rem; border-radius: 50%; background: #788095; flex-shrink: 0; }
+.machines { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: .6rem; }
+.machines li { display: flex; align-items: flex-start; gap: .6rem; border: 1px solid var(--border); border-radius: .6rem; background: #1d222d; padding: .6rem .7rem; }
+.machine-name { display: block; font-weight: 600; }
+.machine-state { display: block; color: var(--muted); font-size: .85rem; margin-top: .15rem; }
+.dot { width: .6rem; height: .6rem; border-radius: 50%; background: #788095; flex-shrink: 0; margin-top: .3rem; }
 .dot[data-state="free"] { background: var(--accent); }
 .dot[data-state="busy"] { background: #f5b09d; }
 [hidden] { display: none !important; }

@@ -189,12 +189,16 @@ async function refresh() {
     ? "Điện thoại đang kết nối — mở/đóng vùng ngay trên trang này."
     : "Điện thoại đang mất kết nối — không gửi được lệnh mở/đóng.";
   for (const region of regionsData.regions ?? []) {
-    const item = document.createElement("li");
-    item.className = "region-row";
+    const item = document.createElement("div");
+    item.className = "region-tile";
+    item.dataset.state = region.state;
     const label = document.createElement("span");
-    const stateText = region.state === "live" ? "ĐANG TRỰC TUYẾN"
+    label.className = "region-tile-name";
+    label.textContent = `Vùng ${region.region}${region.name ? ` — ${region.name}` : ""}`;
+    const state = document.createElement("span");
+    state.className = "region-tile-state";
+    state.textContent = region.state === "live" ? "ĐANG TRỰC TUYẾN"
       : region.state === "open" ? "ĐANG MỞ" : "ĐANG TẮT";
-    label.textContent = `Vùng ${region.region}${region.name ? ` — ${region.name}` : ""}: ${stateText}`;
     const button = document.createElement("button");
     button.type = "button";
     button.className = "secondary";
@@ -206,11 +210,12 @@ async function refresh() {
       button.textContent = "Đóng máy";
       button.addEventListener("click", () => regionCommand(region.region, "close"));
     }
-    item.append(label, button);
+    item.append(label, state, button);
     regionsList.append(item);
   }
   if (!regionsList.children.length) {
-    const item = document.createElement("li");
+    const item = document.createElement("p");
+    item.className = "muted";
     item.textContent = "Chưa có vùng nào — app chưa báo cáo, hoặc chưa vùng nào được mở.";
     regionsList.append(item);
   }
