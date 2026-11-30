@@ -84,6 +84,13 @@ final class WebControlSession {
     // Capture scale steps applied on top of the base 960px cap when the network reports
     // bandwidth-limited encoding; the source steps back up after sustained headroom.
     private static final double[] ADAPTIVE_SCALES = {1.0, 0.75, 0.55};
+    // Frame-rate steps with their bitrate caps at full scale; the applied cap
+    // scales down with the adaptive resolution step. Index 0 is the long-time
+    // behaviour (12 fps, 2.5 Mbps) and stays the floor every attempt starts
+    // from: the stats loop only climbs while the encoder reports sustained
+    // headroom, and drops a step on the first bandwidth/CPU limitation.
+    private static final int[] FPS_STEPS = {FRAME_RATE, 16, 20, 24};
+    private static final int[] FPS_BITRATE_BPS = {MAX_BITRATE_BPS, 3_400_000, 4_400_000, 5_500_000};
     private static boolean initialized;
 
     private final Context context;
@@ -124,6 +131,10 @@ final class WebControlSession {
     // machines can stream at once without saturating the phone.
     private volatile float viewerScaleCap = 1f;
     private volatile int statsHeadroomChecks;
+    private volatile int fpsIndex;
+    private volatile int appliedFpsIndex;
+    private volatile int fpsHeadroomChecks;
+    private volatile RtpSender videoSender;
     private volatile boolean gpuFramesReceived;
     private final AtomicLong framesDelivered = new AtomicLong();
     // View-only preview snapshots: published at most every 5 s, and only
@@ -285,6 +296,10 @@ final class WebControlSession {
         peerState = PeerConnection.PeerConnectionState.NEW;
         channelState = DataChannel.State.CONNECTING;
         inputChannel = null;
+        fpsIndex = 0;
+        appliedFpsIndex = 0;
+        fpsHeadroomChecks = 0;
+        videoSender = null;
         WebControlSignaling.Room room = null;
         EglBase egl = null;
         PeerConnectionFactory factory = null;
@@ -349,6 +364,7 @@ final class WebControlSession {
             if (transceiver == null) throw new IOException("Không mở được luồng video.");
             preferHardwareCodecs(factory, transceiver);
             configureSender(transceiver);
+            videoSender = transceiver.getSender();
             channel = peer.createDataChannel("control", new DataChannel.Init());
             if (channel == null) throw new IOException("Không mở được kênh thao tác.");
             inputChannel = channel;
@@ -443,6 +459,7 @@ final class WebControlSession {
                         + " path=" + capturePath
                         + " frames=" + framesDelivered.get()
                         + " scale=" + ADAPTIVE_SCALES[adaptiveScaleIndex]
+                        + " fps=" + FPS_STEPS[fpsIndex]
                         + " iceMs=" + iceReadyMs;
                 if (roomCode != null && !stopped.get()) {
                     // A retrying standing attempt is not a session end; logging
@@ -579,6 +596,7 @@ final class WebControlSession {
     /** Steps the capture resolution down while the encoder reports bandwidth limits. */
     private void applyStatsAdaptation(RTCStatsReport report, VideoSource source, int width, int height) {
         boolean limited = false;
+        boolean cpuLimited = false;
         for (RTCStats stats : report.getStatsMap().values()) {
             if (!"outbound-rtp".equals(stats.getType())) continue;
             Map<String, Object> members = stats.getMembers();
@@ -586,6 +604,7 @@ final class WebControlSession {
             if (kind == null) kind = members.get("mediaType");
             if (kind != null && !"video".equals(kind)) continue;
             if ("bandwidth".equals(members.get("qualityLimitationReason"))) limited = true;
+            if ("cpu".equals(members.get("qualityLimitationReason"))) cpuLimited = true;
         }
         int target = adaptiveScaleIndex;
         if (limited) {
@@ -596,6 +615,16 @@ final class WebControlSession {
             target--;
         }
         adaptiveScaleIndex = target;
+        // Frame rate rides the same signals: any limitation (network or
+        // encoder CPU) drops a step at once; three clean checks in a row
+        // (~12 s) are needed to climb one.
+        if (limited || cpuLimited) {
+            fpsHeadroomChecks = 0;
+            if (fpsIndex > 0) fpsIndex--;
+        } else if (fpsIndex < FPS_STEPS.length - 1 && ++fpsHeadroomChecks >= 3) {
+            fpsHeadroomChecks = 0;
+            fpsIndex++;
+        }
         // The viewer's own cap (a grid tile that is not being controlled
         // asks for a smaller picture) can only push the scale further down
         // than the stats-driven step, never above it.
@@ -606,13 +635,45 @@ final class WebControlSession {
         int effective = Math.max(target, capIndex);
         LaunchDiagnostics.recordThrottled("webcontrol-stats",
                 "WebControl: stats scale=" + ADAPTIVE_SCALES[adaptiveScaleIndex]
-                        + " bandwidthLimited=" + limited + " frames=" + framesDelivered.get(), 30_000);
-        if (effective == appliedScaleIndex) return;
-        LaunchDiagnostics.record("WebControl: adaptive scale " + ADAPTIVE_SCALES[appliedScaleIndex]
-                + " -> " + ADAPTIVE_SCALES[effective] + (limited ? " (bandwidth limited)" : " (headroom/viewer cap)"));
-        appliedScaleIndex = effective;
+                        + " fps=" + FPS_STEPS[fpsIndex]
+                        + " bandwidthLimited=" + limited + " cpuLimited=" + cpuLimited
+                        + " frames=" + framesDelivered.get(), 30_000);
+        boolean scaleChanged = effective != appliedScaleIndex;
+        boolean fpsChanged = fpsIndex != appliedFpsIndex;
+        if (!scaleChanged && !fpsChanged) return;
+        if (scaleChanged) {
+            LaunchDiagnostics.record("WebControl: adaptive scale " + ADAPTIVE_SCALES[appliedScaleIndex]
+                    + " -> " + ADAPTIVE_SCALES[effective] + (limited ? " (bandwidth limited)" : " (headroom/viewer cap)"));
+            appliedScaleIndex = effective;
+        }
+        if (fpsChanged) {
+            LaunchDiagnostics.record("WebControl: adaptive fps " + FPS_STEPS[appliedFpsIndex]
+                    + " -> " + FPS_STEPS[fpsIndex]
+                    + (limited || cpuLimited ? " (limited)" : " (headroom)"));
+            appliedFpsIndex = fpsIndex;
+        }
         double scale = Math.min(1, 960.0 / Math.max(width, height)) * ADAPTIVE_SCALES[effective];
-        source.adaptOutputFormat(evenDimension(width, scale), evenDimension(height, scale), FRAME_RATE);
+        source.adaptOutputFormat(evenDimension(width, scale), evenDimension(height, scale), FPS_STEPS[fpsIndex]);
+        applySenderRates(effective);
+    }
+
+    /** Re-caps the live sender for the current fps step and scale step. */
+    private void applySenderRates(int scaleIndex) {
+        RtpSender sender = videoSender;
+        if (sender == null) return;
+        int bitrate = Math.max(600_000,
+                (int) (FPS_BITRATE_BPS[fpsIndex] * ADAPTIVE_SCALES[scaleIndex]));
+        try {
+            RtpParameters parameters = sender.getParameters();
+            if (parameters == null || parameters.encodings.isEmpty()) return;
+            for (RtpParameters.Encoding encoding : parameters.encodings) {
+                encoding.maxBitrateBps = bitrate;
+                encoding.maxFramerate = FPS_STEPS[fpsIndex];
+            }
+            sender.setParameters(parameters);
+        } catch (RuntimeException ignored) {
+            // Sender parameters are an optimization; the stream keeps its caps.
+        }
     }
 
     private void syncXepGach(WebControlSignaling.Room room) {
@@ -861,7 +922,7 @@ final class WebControlSession {
                 } else if (now - lastFrame >= 12_000) {
                     throw new IOException("Không nhận được hình. Hãy giữ cửa sổ vùng đang hiển thị hoặc bật chế độ màn ảo ADB.");
                 }
-                Thread.sleep(Math.max(5, (1_000 / FRAME_RATE) - (SystemClock.elapsedRealtime() - now)));
+                Thread.sleep(Math.max(5, (1_000 / FPS_STEPS[fpsIndex]) - (SystemClock.elapsedRealtime() - now)));
             }
         } finally {
             setInputEnabled(false);
