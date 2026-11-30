@@ -773,12 +773,17 @@ public final class ContainerApplication extends Application {
     static String buildVirtualDisplayTrampolineCommand(
             String packageName, int displayId, String token, boolean includeWindowingMode) {
         // 0x10800000 = FLAG_ACTIVITY_NEW_TASK (0x10000000) | FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS (0x00800000)
-        // Phải dùng tên class đầy đủ (vn.antcontainer.MainActivity) thay vì /.MainActivity
-        // vì applicationId (vn.antcontainer.experimental) khác namespace (vn.antcontainer).
+        // Phải dùng tên class đầy đủ (vn.antcontainer.VdLaunchTrampolineActivity) thay vì
+        // /.VdLaunchTrampolineActivity vì applicationId (vn.antcontainer.experimental)
+        // khác namespace (vn.antcontainer).
+        // Đích phải là VdLaunchTrampolineActivity (standard launchMode), KHÔNG phải
+        // MainActivity: MainActivity là singleTask nên trên Android 10 lệnh
+        // "am start --display N" kéo task sẵn có ở display 0 lên thay vì tạo instance
+        // trên màn ảo, khiến bước mở shadow bị từ chối quyền và game không mở được.
         StringBuilder cmd = new StringBuilder("am start -n '")
                 .append(packageName)
                 .append('/')
-                .append(MainActivity.class.getName())
+                .append(VdLaunchTrampolineActivity.class.getName())
                 .append("' --display ")
                 .append(displayId);
         if (includeWindowingMode) {
@@ -854,7 +859,8 @@ public final class ContainerApplication extends Application {
     }
 
     /**
-     * Được {@link MainActivity} gọi khi mở lên bằng ADB trampoline trên màn ảo.
+     * Được {@link VdLaunchTrampolineActivity} gọi khi mở lên bằng ADB trampoline
+     * trên màn ảo (MainActivity vẫn giữ đường xử lý token cũ làm dự phòng).
      * Chạy cùng UID nên mở được {@code ProxyActivity$P*} dù {@code android:exported="false"} trên Android 14 release.
      */
     static boolean dispatchPendingVirtualDisplayLaunch(Activity hostActivity, String token) {

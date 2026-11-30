@@ -98,5 +98,6 @@
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
             <intent-filter><action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.DEFAULT" /></intent-filter>
         </activity>
+        <activity android:name=".VdLaunchTrampolineActivity" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:exported="true" android:launchMode="standard" android:taskAffinity="vn.antcontainer.vdtrampoline" android:excludeFromRecents="true" android:autoRemoveFromRecents="true" android:noHistory="true" />
     </application>
 </manifest>

@@ -18,17 +18,17 @@ public class VirtualDisplayTrampolineAndExportTest {
     }
 
     @Test
-    public void buildsMainActivityTrampolineCommandWithAndWithoutWindowingMode() {
+    public void buildsTrampolineActivityCommandWithAndWithoutWindowingMode() {
         String withMode = ContainerApplication.buildVirtualDisplayTrampolineCommand(
                 "vn.antcontainer.experimental", 4, "tok-123", true);
         assertEquals(
-                "am start -n 'vn.antcontainer.experimental/vn.antcontainer.MainActivity' --display 4 --windowingMode 1 -f 0x10800000 --es vd_launch_token 'tok-123'",
+                "am start -n 'vn.antcontainer.experimental/vn.antcontainer.VdLaunchTrampolineActivity' --display 4 --windowingMode 1 -f 0x10800000 --es vd_launch_token 'tok-123'",
                 withMode);
 
         String withoutMode = ContainerApplication.buildVirtualDisplayTrampolineCommand(
                 "vn.antcontainer.experimental", 7, "tok-456", false);
         assertEquals(
-                "am start -n 'vn.antcontainer.experimental/vn.antcontainer.MainActivity' --display 7 -f 0x10800000 --es vd_launch_token 'tok-456'",
+                "am start -n 'vn.antcontainer.experimental/vn.antcontainer.VdLaunchTrampolineActivity' --display 7 -f 0x10800000 --es vd_launch_token 'tok-456'",
                 withoutMode);
     }
 
