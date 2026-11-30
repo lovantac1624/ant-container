@@ -1,0 +1,436 @@
+"use strict";
+
+const video = document.getElementById("video");
+const frameImage = document.getElementById("frame");
+const display = document.getElementById("display");
+const status = document.getElementById("status");
+const notice = document.getElementById("notice");
+const back = document.getElementById("back");
+const disconnect = document.getElementById("disconnect");
+const xepGach = document.getElementById("xep-gach");
+const xepGachToggle = document.getElementById("xep-gach-toggle");
+const xepGachStatus = document.getElementById("xep-gach-status");
+const { id, key } = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+const aborter = new AbortController();
+let peer, control, pointer, latestMove, moveFrame, expiryTimer, disconnectTimer;
+let usingHTTPS = false, usingStream = false, frameURL, frameWidth = 0, frameHeight = 0;
+let ended = false;
+let xepGachState, xepGachPending, xepGachIntent, xepGachPosting, xepGachError, xepGachTimer;
+let xepGachRevision = 0;
+
+function setStatus(state, message) {
+  status.dataset.state = state;
+  status.textContent = message;
+}
+
+function refreshControls() {
+  const ready = !ended && control?.readyState === "open" && (usingHTTPS || peer?.connectionState === "connected");
+  const hasPicture = usingHTTPS ? frameWidth > 0 : video.videoWidth > 0;
+  back.disabled = !ready || !hasPicture;
+  display.dataset.controlling = String(ready && hasPicture);
+  renderXepGach();
+  if (ready) {
+    setStatus("connected", usingStream ? "Đang điều khiển · Luồng trực tiếp"
+      : usingHTTPS ? "Đang điều khiển qua HTTPS" : "Đang điều khiển");
+    notice.hidden = hasPicture;
+  }
+}
+
+function end(message) {
+  if (ended) return;
+  cancelPointer();
+  ended = true;
+  aborter.abort();
+  clearTimeout(expiryTimer);
+  clearTimeout(disconnectTimer);
+  clearTimeout(xepGachTimer);
+  control?.close();
+  peer?.close();
+  video.srcObject = null;
+  if (frameURL) URL.revokeObjectURL(frameURL);
+  frameImage.removeAttribute("src");
+  back.disabled = true;
+  disconnect.disabled = true;
+  display.dataset.controlling = "false";
+  renderXepGach();
+  setStatus("ended", "Đã ngắt kết nối");
+  notice.textContent = message;
+  notice.hidden = false;
+}
+
+async function signal(path, token, data) {
+  const headers = { Authorization: `Bearer ${token}` };
+  if (data) headers["Content-Type"] = "application/json";
+  const response = await fetch(`/api/sessions/${id}/${path}`, {
+    method: data ? "POST" : "GET", headers, body: data && JSON.stringify(data), signal: aborter.signal,
+  });
+  if (response.status === 409) throw new Error("Liên kết này đã được dùng. Tạo phiên mới trong Ant Container.");
+  if (response.status === 404) throw new Error("Phiên đã hết hạn hoặc đã dừng. Tạo liên kết mới trong Ant Container.");
+  if (!response.ok) throw new Error("Không trao đổi được thông tin kết nối.");
+  return response.status === 204 ? null : response.json();
+}
+
+function renderXepGach() {
+  if (xepGach.hidden) return;
+  const pending = xepGachPosting || xepGachPending;
+  const available = xepGachState === "on" || xepGachState === "off";
+  const disabled = display.dataset.controlling !== "true" || !available || Boolean(pending);
+  if (xepGachToggle.disabled !== disabled) xepGachToggle.disabled = disabled;
+  const buttonLabel = xepGachState === "on" ? "Tắt Auto Xếp Gạch" : "Bật Auto Xếp Gạch";
+  if (xepGachToggle.textContent !== buttonLabel) xepGachToggle.textContent = buttonLabel;
+  const state = ended ? "unavailable" : xepGachState;
+  const active = state === "on" && !pending ? "on" : "";
+  if (xepGachStatus.dataset.state !== active) xepGachStatus.dataset.state = active;
+  const label = { on: "Đang chạy", off: "Đã tắt", unavailable: "Chưa sẵn sàng" };
+  const message = ended ? "Đã ngắt kết nối" : pending ? "Đang gửi lệnh…"
+    : xepGachError || label[state] || "Đang đọc trạng thái…";
+  if (xepGachStatus.textContent !== message) xepGachStatus.textContent = message;
+}
+
+function applyXepGachStatus(report) {
+  if (report.state !== xepGachState) xepGachError = undefined;
+  xepGachState = report.state;
+  xepGachPending = report.pending;
+  if (!report.pending && xepGachIntent !== undefined) {
+    if (report.state !== (xepGachIntent ? "on" : "off")) {
+      xepGachError = xepGachIntent ? "Chưa bật được Auto" : "Chưa tắt được Auto";
+    }
+    xepGachIntent = undefined;
+  }
+  renderXepGach();
+}
+
+function watchXepGach(controller) {
+  xepGach.hidden = false;
+  renderXepGach();
+  async function poll() {
+    const revision = xepGachRevision;
+    if (!xepGachPosting && !ended) {
+      try {
+        const report = await signal("xep-gach", controller);
+        if (!ended && revision === xepGachRevision) applyXepGachStatus(report);
+      } catch {
+        if (!ended && revision === xepGachRevision) {
+          applyXepGachStatus({ state: "unavailable", pending: false });
+        }
+      }
+    }
+    if (!ended) xepGachTimer = setTimeout(poll, 750);
+  }
+  xepGachToggle.addEventListener("click", async () => {
+    if (xepGachToggle.disabled) return;
+    xepGachRevision++;
+    xepGachIntent = xepGachState !== "on";
+    xepGachError = undefined;
+    xepGachPosting = true;
+    renderXepGach();
+    try {
+      const report = await signal("xep-gach", controller, { enabled: xepGachIntent });
+      if (!ended) applyXepGachStatus(report);
+    } catch {
+      if (!ended) xepGachError = "Không gửi được lệnh Auto. Thử lại.";
+      xepGachIntent = undefined;
+    } finally {
+      xepGachPosting = false;
+      renderXepGach();
+    }
+  });
+  poll();
+}
+
+async function useHttpsRelay(controller) {
+  prepareHttpsPicture();
+  const route = `/api/sessions/${id}`;
+  const headers = { Authorization: `Bearer ${controller}` };
+  const queue = [];
+  let sending = false;
+  let sequence = "0";
+
+  async function sendPending() {
+    if (sending) return;
+    sending = true;
+    try {
+      while (queue.length && !ended) {
+        const batch = new Blob(queue.splice(0, 24), { type: "application/octet-stream" });
+        const response = await fetch(`${route}/input`, {
+          method: "POST", headers, body: batch, signal: aborter.signal,
+        });
+        if (!response.ok) throw new Error("Không gửi được thao tác qua HTTPS.");
+      }
+    } catch (error) {
+      if (!ended) end(error.message);
+    } finally {
+      sending = false;
+    }
+  }
+
+  control = {
+    readyState: "connecting",
+    get bufferedAmount() { return queue.length * 9; },
+    send(packet) {
+      const last = queue.at(-1);
+      if (last && new DataView(last).getUint8(0) === 1 && new DataView(packet).getUint8(0) === 1) {
+        queue[queue.length - 1] = packet;
+      } else {
+        if (queue.length >= 48) throw new Error("Hàng đợi thao tác đã đầy.");
+        queue.push(packet);
+      }
+      sendPending();
+    },
+    close() {
+      if (!ended) {
+        end("Kênh điều khiển qua HTTPS đã đóng.");
+        return;
+      }
+      if (this.readyState === "closed") return;
+      this.readyState = "closed";
+      fetch(`${route}/viewer`, { method: "DELETE", headers, keepalive: true }).catch(() => {});
+    },
+  };
+
+  while (!ended) {
+    const response = await fetch(`${route}/frame?after=${sequence}`, { headers, signal: aborter.signal });
+    if (response.status === 204) continue;
+    if (response.status === 404) throw new Error("Phiên điều khiển đã dừng hoặc hết hạn.");
+    if (!response.ok) throw new Error("Không nhận được khung hình qua HTTPS.");
+    sequence = response.headers.get("X-Ant-Frame") ?? "";
+    if (!/^\d+$/.test(sequence)) throw new Error("Máy chủ trả số khung hình không hợp lệ.");
+    const blob = await response.blob();
+    if (ended) return;
+    await drawHttpsFrame(blob);
+    if (ended) return;
+    control.readyState = "open";
+    refreshControls();
+  }
+}
+
+function prepareHttpsPicture() {
+  usingHTTPS = true;
+  frameImage.hidden = false;
+  video.hidden = true;
+  setStatus("waiting", "Đang nhận hình qua HTTPS");
+}
+
+async function drawHttpsFrame(blob) {
+  if (frameURL) URL.revokeObjectURL(frameURL);
+  frameURL = URL.createObjectURL(blob);
+  frameImage.src = frameURL;
+  await frameImage.decode();
+  if (!ended) {
+    frameWidth = frameImage.naturalWidth;
+    frameHeight = frameImage.naturalHeight;
+  }
+}
+
+async function startHttpsSocket(controller) {
+  const url = new URL(`/api/sessions/${id}/stream`, location.origin);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  const socket = new WebSocket(url, ["ant-web-v1", `ant-auth.${controller}`]);
+  const opened = await new Promise(resolve => {
+    function finish(success) {
+      clearTimeout(timer);
+      socket.removeEventListener("open", onOpen);
+      socket.removeEventListener("close", onClose);
+      aborter.signal.removeEventListener("abort", onClose);
+      if (!success) socket.close();
+      resolve(success);
+    }
+    function onOpen() { finish(true); }
+    function onClose() { finish(false); }
+    const timer = setTimeout(onClose, 5_000);
+    socket.addEventListener("open", onOpen);
+    socket.addEventListener("close", onClose);
+    aborter.signal.addEventListener("abort", onClose, { once: true });
+  });
+  if (!opened || ended) return false;
+
+  usingStream = true;
+  prepareHttpsPicture();
+  control = {
+    get readyState() { return socket.readyState === WebSocket.OPEN ? "open" : "closed"; },
+    get bufferedAmount() { return socket.bufferedAmount; },
+    send(packet) { socket.send(packet); },
+    close() { socket.close(); },
+  };
+  let pendingFrame;
+  let drawing = false;
+  socket.addEventListener("close", () => end("Kênh hình và thao tác qua HTTPS đã đóng."));
+  socket.addEventListener("message", async ({data}) => {
+    if (ended || !(data instanceof Blob)) return;
+    pendingFrame = data;
+    if (drawing) return;
+    drawing = true;
+    try {
+      while (pendingFrame && !ended) {
+        const newest = pendingFrame;
+        pendingFrame = undefined;
+        await drawHttpsFrame(newest);
+        refreshControls();
+      }
+    } catch {
+      if (!ended) end("Không hiển thị được khung hình từ Ant Container.");
+    } finally {
+      drawing = false;
+    }
+  });
+  return true;
+}
+
+function controllerToken() {
+  return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
+    .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+function waitForGathering(connection) {
+  if (connection.iceGatheringState === "complete") return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    function finish(error) {
+      clearTimeout(timer);
+      connection.removeEventListener("icegatheringstatechange", changed);
+      aborter.signal.removeEventListener("abort", aborted);
+      if (error) reject(error); else resolve();
+    }
+    function changed() { if (connection.iceGatheringState === "complete") finish(); }
+    function aborted() { finish(new Error("Phiên đã dừng.")); }
+    const timer = setTimeout(() => finish(new Error("Không tìm được đường kết nối. Kiểm tra cấu hình ICE/TURN.")), 15_000);
+    connection.addEventListener("icegatheringstatechange", changed);
+    aborter.signal.addEventListener("abort", aborted, { once: true });
+    changed();
+  });
+}
+
+async function connect() {
+  if (!/^[\w-]{22}$/.test(id ?? "") || !/^[\w-]{43}$/.test(key ?? "")) {
+    end("Mở liên kết điều khiển được tạo từ Ant Container.");
+    return;
+  }
+  history.replaceState(null, "", location.pathname);
+  disconnect.disabled = false;
+  const controller = controllerToken();
+  const session = await signal("claim", key, { controller });
+  if (session.xepGach && !ended) watchXepGach(controller);
+  expiryTimer = setTimeout(() => end("Phiên điều khiển đã hết hạn."),
+    Math.max(0, Math.min(900_000, session.expiresAt - Date.now())));
+  if (session.transport === "https") {
+    if (session.webSocket && await startHttpsSocket(controller)) return;
+    if (!ended) await useHttpsRelay(controller);
+    return;
+  }
+  setStatus("waiting", "Đang ghép nối với Ant Container");
+  let offer;
+  while (!offer && !ended) offer = await signal("offer", controller);
+  if (ended) return;
+
+  peer = new RTCPeerConnection({ iceServers: session.iceServers });
+  peer.addEventListener("track", ({ track, streams }) => {
+    if (!ended && track.kind === "video") {
+      video.srcObject = streams[0] ?? new MediaStream([track]);
+      video.play().catch(() => setStatus("waiting", "Chạm vào video để bắt đầu xem"));
+    }
+  });
+  peer.addEventListener("datachannel", ({ channel }) => {
+    if (ended || channel.label !== "control" || control) { channel.close(); return; }
+    control = channel;
+    control.addEventListener("open", refreshControls);
+    control.addEventListener("close", () => end("Kênh điều khiển đã đóng."));
+    refreshControls();
+  });
+  peer.addEventListener("connectionstatechange", () => {
+    clearTimeout(disconnectTimer);
+    const state = peer.connectionState;
+    if (state === "failed" || state === "closed") {
+      end("Mất kết nối với màn ảo. Kiểm tra TURN nếu VMOS và trình duyệt ở khác mạng.");
+    } else if (state === "disconnected") {
+      cancelPointer();
+      refreshControls();
+      setStatus("waiting", "Đang nối lại");
+      disconnectTimer = setTimeout(() => end("Không nối lại được phiên điều khiển."), 8_000);
+    } else {
+      refreshControls();
+    }
+  });
+  await peer.setRemoteDescription(offer);
+  await peer.setLocalDescription(await peer.createAnswer());
+  await waitForGathering(peer);
+  await signal("answer", controller, peer.localDescription.toJSON());
+}
+
+const commands = { down: 0, move: 1, up: 2, cancel: 3, back: 4 };
+
+function send(type, x = 0, y = 0) {
+  if (ended || control?.readyState !== "open" || control.bufferedAmount > 16_384) return false;
+  const packet = new DataView(new ArrayBuffer(9));
+  packet.setUint8(0, commands[type]);
+  packet.setFloat32(1, x);
+  packet.setFloat32(5, y);
+  try { control.send(packet.buffer); return true; } catch { return false; }
+}
+
+function pointerPosition(event, clamp) {
+  const imageWidth = usingHTTPS ? frameWidth : video.videoWidth;
+  const imageHeight = usingHTTPS ? frameHeight : video.videoHeight;
+  if (!imageWidth || !imageHeight) return null;
+  const rect = display.getBoundingClientRect();
+  const scale = Math.min(rect.width / imageWidth, rect.height / imageHeight);
+  const width = scale * imageWidth, height = scale * imageHeight;
+  if (!width || !height) return null;
+  const x = (event.clientX - rect.left - (rect.width - width) / 2) / width;
+  const y = (event.clientY - rect.top - (rect.height - height) / 2) / height;
+  if (!clamp && (x < 0 || x > 1 || y < 0 || y > 1)) return null;
+  return [Math.max(0, Math.min(1, x)), Math.max(0, Math.min(1, y))];
+}
+
+function flushMove() {
+  if (moveFrame !== undefined) cancelAnimationFrame(moveFrame);
+  moveFrame = undefined;
+  if (pointer && latestMove) {
+    send("move", ...latestMove);
+    pointer.position = latestMove;
+  }
+  latestMove = undefined;
+}
+
+function finishPointer(type, position) {
+  if (!pointer) return;
+  flushMove();
+  const { id: pointerId, position: last } = pointer;
+  pointer = undefined;
+  if (!send(type, ...(position ?? last)) && !ended && control?.readyState === "open") {
+    control.close();
+  }
+  if (display.hasPointerCapture(pointerId)) display.releasePointerCapture(pointerId);
+}
+
+function cancelPointer() { finishPointer("cancel"); }
+
+video.addEventListener("loadeddata", refreshControls);
+display.addEventListener("pointerdown", event => {
+  if (event.button !== 0 || pointer || display.dataset.controlling !== "true") return;
+  const position = pointerPosition(event, false);
+  if (!position || !send("down", ...position)) return;
+  event.preventDefault();
+  pointer = { id: event.pointerId, position };
+  display.setPointerCapture(event.pointerId);
+});
+display.addEventListener("pointermove", event => {
+  if (pointer?.id !== event.pointerId) return;
+  latestMove = pointerPosition(event, true);
+  if (moveFrame === undefined) moveFrame = requestAnimationFrame(flushMove);
+});
+display.addEventListener("pointerup", event => {
+  if (pointer?.id === event.pointerId) finishPointer("up", pointerPosition(event, true));
+});
+for (const name of ["pointercancel", "lostpointercapture"]) {
+  display.addEventListener(name, event => { if (pointer?.id === event.pointerId) cancelPointer(); });
+}
+display.addEventListener("contextmenu", event => event.preventDefault());
+video.addEventListener("click", () => { if (video.paused && video.srcObject) video.play().catch(() => {}); });
+window.addEventListener("blur", cancelPointer);
+window.addEventListener("pagehide", () => end("Phiên đã đóng."));
+window.addEventListener("hashchange", () => {
+  if (new URLSearchParams(location.hash.slice(1)).has("key")) location.reload();
+});
+
+back.addEventListener("click", () => { cancelPointer(); send("back"); });
+disconnect.addEventListener("click", () => end("Đã ngắt điều khiển. Tạo phiên mới trong Ant Container để kết nối lại."));
+connect().catch(error => end(error.message || "Không kết nối được phiên điều khiển."));

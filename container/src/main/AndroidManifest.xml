@@ -1,0 +1,102 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <permission android:name="${applicationId}.permission.INTERNAL" android:protectionLevel="signature" />
+    <uses-permission android:name="${applicationId}.permission.INTERNAL" tools:ignore="SystemPermissionTypo" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.REORDER_TASKS" />
+    <uses-permission android:name="com.android.launcher.permission.INSTALL_SHORTCUT" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.ACTIVITY_EMBEDDING" tools:ignore="ProtectedPermissions" />
+    <application android:name=".ContainerApplication" android:label="Ant Container thử nghiệm"
+        android:allowBackup="false"
+        android:resizeableActivity="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <meta-data android:name="android.allow_multiple_resumed_activities" android:value="true" />
+        <receiver android:name=".WindowBoundsReceiver" android:exported="false" />
+        <receiver android:name=".FloatingBubbleReceiver" android:exported="false" />
+        <service
+            android:name=".AntKeepAliveService"
+            android:exported="false" />
+
+        <service
+            android:name="com.xepgach.ScreenCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
+        <activity
+            android:name="com.xepgach.XepGachLauncherActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <activity
+            android:name=".DiagnosticsExportActivity"
+            android:excludeFromRecents="true"
+            android:autoRemoveFromRecents="true"
+            android:exported="false"
+            android:taskAffinity="vn.antcontainer.export"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <activity
+            android:name=".DataBackupTransferActivity"
+            android:configChanges="screenSize|smallestScreenSize|orientation|screenLayout|density|uiMode|keyboard|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:autoRemoveFromRecents="true"
+            android:exported="false"
+            android:taskAffinity="vn.antcontainer.backup"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <activity
+            android:name=".DataBackupRestartActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:process=":backup_restart"
+            android:taskAffinity="vn.antcontainer.backup_restart"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <provider
+            android:name=".DiagnosticsLogProvider"
+            android:authorities="${applicationId}.diagnostics.provider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+        <activity
+            android:name=".virtualdisplay.VirtualDisplayInputActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
+        <activity
+            android:name=".virtualdisplay.RegionFullscreenActivity"
+            android:exported="false"
+            android:theme="@style/Theme.AntFullscreen"
+            android:configChanges="screenSize|smallestScreenSize|orientation|screenLayout|density|uiMode|keyboard|keyboardHidden"
+            android:windowSoftInputMode="adjustNothing|stateHidden"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:autoRemoveFromRecents="true"
+            android:taskAffinity="vn.antcontainer.fullscreen" />
+        <!-- AntAutoClickService must be android:exported="true" as required by the Android
+             AccessibilityService framework so the OS can bind to it. Security is strictly guaranteed
+             by the mandatory system-only permission android.permission.BIND_ACCESSIBILITY_SERVICE. -->
+        <service
+            android:name=".AntAutoClickService"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/ant_autoclick_service_config" />
+        </service>
+        <activity android:name=".MainActivity" android:theme="@style/BubbleControllerTheme" android:exported="true" android:allowEmbedded="true" android:resizeableActivity="true" android:launchMode="singleTask" android:configChanges="screenSize|smallestScreenSize|orientation|screenLayout|density|uiMode|keyboard|keyboardHidden" android:windowSoftInputMode="adjustResize" android:taskAffinity="vn.antcontainer.region" android:excludeFromRecents="true" android:autoRemoveFromRecents="true" >
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <intent-filter><action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.DEFAULT" /></intent-filter>
+        </activity>
+    </application>
+</manifest>

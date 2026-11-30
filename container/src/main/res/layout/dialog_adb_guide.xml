@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#0F172A"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:text="⚡ Hướng dẫn Kết nối ADB lần đầu"
+            android:textColor="#FFFFFF"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Lần đầu sử dụng, app chưa kích hoạt Port 5555 nên chưa thể tự kết nối nhanh. Chỉ cần ghép nối 1 lần duy nhất, từ những lần mở app sau hệ thống sẽ tự động chạy Kết nối nhanh Port 5555!"
+            android:textColor="#CBD5E1"
+            android:textSize="12sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_slate_card"
+            android:orientation="vertical"
+            android:paddingStart="12dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="10dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="📌 Các bước làm nhanh (khoảng 20 giây):\n\n1️⃣ Bật Trợ năng (Ant Auto Click) để app tự động đọc mã ghép nối 6 số &amp; điều khiển game.\n2️⃣ Vào Tùy chọn nhà phát triển → Gỡ lỗi không dây (Wireless Debugging) → Ghép nối bằng mã.\n3️⃣ App tự bắt mã, ghép nối và khóa sẵn Port 5555.\n\n💡 Mẹo: Khi mở Màn ảo (Virtual Display), chạm &amp; Auto-Click hoạt động trực tiếp 120Hz không cần ADB; ADB giúp tăng tương thích khi chạy nền/ẩn."
+                android:textColor="#E2E8F0"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btnA11yGuide"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_btn_rounded_8dp"
+            android:backgroundTint="#D97706"
+            android:minHeight="0dp"
+            android:paddingStart="10dp"
+            android:paddingTop="7dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="7dp"
+            android:text="⚙️ 1. Bật Trợ năng (Khuyên dùng)"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnOpenAdbManager"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_btn_rounded_8dp"
+            android:backgroundTint="#0D9488"
+            android:minHeight="0dp"
+            android:paddingStart="10dp"
+            android:paddingTop="7dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="7dp"
+            android:text="🔌 Mở Trình quản lý ADB để ghép nối ngay"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+</ScrollView>

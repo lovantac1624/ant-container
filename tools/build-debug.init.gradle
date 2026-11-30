@@ -1,0 +1,13 @@
+// Work around AGP 8.13.2 configuring the library release shrinker during a debug build.
+// This init script affects only builds explicitly invoked with -I.
+allprojects {
+    afterEvaluate { p ->
+        if (p.path == ':Bcore') {
+            p.android.buildTypes.getByName('release').minifyEnabled = false
+            try {
+                p.android.lint.abortOnError = false
+                p.android.lint.checkReleaseBuilds = false
+            } catch (Throwable ignored) {}
+        }
+    }
+}

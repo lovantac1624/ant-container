@@ -1,0 +1,211 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <!-- Header bar -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:singleLine="true"
+                android:text="Ant Container"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/menuSummary"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingTop="1dp"
+                android:tag="menu_summary"
+                android:textColor="#8B9AB3"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/btnChooseGame"
+            android:layout_width="28dp"
+            android:layout_height="32dp"
+            android:gravity="center"
+            android:singleLine="true"
+            android:text="🎮"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnXepGach"
+            android:layout_width="28dp"
+            android:layout_height="32dp"
+            android:contentDescription="Bật/Tắt Xếp Gạch"
+            android:gravity="center"
+            android:singleLine="true"
+            android:text="🧩"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnAutoClick"
+            android:layout_width="28dp"
+            android:layout_height="32dp"
+            android:contentDescription="Bật/Tắt Auto Click"
+            android:gravity="center"
+            android:singleLine="true"
+            android:text="🎯"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnKeepAlive"
+            android:layout_width="28dp"
+            android:layout_height="32dp"
+            android:contentDescription="Bật/Tắt chế độ Treo ngầm (WakeLock &amp; Chống tắt game)"
+            android:gravity="center"
+            android:singleLine="true"
+            android:tag="menu_keep_alive"
+            android:text="⚡"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnAdb"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:contentDescription="Trình quản lý ADB Client (UID 2000)"
+            android:gravity="center"
+            android:minWidth="30dp"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:singleLine="true"
+            android:tag="menu_adb"
+            android:text="ADB"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnDiagnostics"
+            android:layout_width="28dp"
+            android:layout_height="32dp"
+            android:contentDescription="Nhật ký"
+            android:gravity="center"
+            android:singleLine="true"
+            android:text="☷"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnSettings"
+            android:layout_width="28dp"
+            android:layout_height="32dp"
+            android:contentDescription="Cài đặt (Chế độ cửa sổ, Export &amp; Import)"
+            android:gravity="center"
+            android:singleLine="true"
+            android:tag="menu_settings"
+            android:text="⚙"
+            android:textColor="#CBD5E1"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnCloseMenu"
+            android:layout_width="28dp"
+            android:layout_height="32dp"
+            android:contentDescription="Thu bảng về nút nổi"
+            android:gravity="center"
+            android:singleLine="true"
+            android:text="✕"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Region grid list -->
+    <ScrollView
+        android:id="@+id/regionScrollView"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="4dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:paddingBottom="4dp"
+        android:scrollbars="vertical">
+
+        <LinearLayout
+            android:id="@+id/listContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:clipChildren="false"
+            android:orientation="vertical"
+            android:tag="list_container" />
+    </ScrollView>
+
+    <!-- Bottom actions -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingTop="4dp">
+
+        <TextView
+            android:id="@+id/btnHideAll"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_btn_dark_pill"
+            android:gravity="center"
+            android:singleLine="true"
+            android:tag="hide_all"
+            android:text="Thu tất cả"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnStopAll"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_btn_stop_all"
+            android:gravity="center"
+            android:singleLine="true"
+            android:tag="stop_all"
+            android:text="Tắt tất cả"
+            android:textColor="#FCA5A5"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnExitBubble"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="4dp"
+            android:layout_weight="0.65"
+            android:contentDescription="Thoát nút nổi"
+            android:gravity="center"
+            android:singleLine="true"
+            android:text="Thoát"
+            android:textColor="#94A3B8"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+</LinearLayout>

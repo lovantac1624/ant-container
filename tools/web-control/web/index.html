@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>Điều khiển vùng · Ant Container</title>
+  <link rel="stylesheet" href="/control.css">
+  <script src="/control.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <div>
+        <p class="brand">Ant Container</p>
+        <h1>Điều khiển vùng</h1>
+      </div>
+      <p id="status" class="status" role="status" data-state="waiting">Đang kiểm tra phiên</p>
+    </header>
+
+    <section class="workspace" aria-label="Màn hình và thao tác điều khiển">
+      <div class="display" id="display">
+        <video id="video" autoplay playsinline muted aria-label="Màn hình ảo đang chia sẻ"></video>
+        <img id="frame" draggable="false" alt="Màn hình ảo đang chia sẻ" hidden>
+        <p id="notice" class="notice">Đang chờ hình ảnh từ Ant Container…</p>
+      </div>
+      <div class="controls">
+        <button id="back" type="button" disabled><span aria-hidden="true">←</span> Quay lại</button>
+        <div class="xep-gach" id="xep-gach" hidden>
+          <button id="xep-gach-toggle" type="button" aria-describedby="xep-gach-status" disabled>Bật Auto Xếp Gạch</button>
+          <span id="xep-gach-status" role="status">Đang đọc trạng thái…</span>
+        </div>
+        <button id="disconnect" type="button" disabled>Ngắt kết nối</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 🛡️ Báo cáo Lỗ hổng Bảo mật (Security Vulnerability)
+    url: https://github.com/fdavids77/BlackBoxReborn/blob/master/SECURITY.md
+    about: Vui lòng tham khảo chính sách bảo mật để báo cáo có trách nhiệm (Responsible Disclosure).

@@ -1,0 +1,114 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'jacoco'
+}
+
+android {
+    namespace 'vn.antcontainer'
+    compileSdk rootProject.ext.compileSdkVersion
+    buildToolsVersion '36.1.0'
+    ndkVersion '27.0.12077973'
+    defaultConfig {
+        applicationId 'vn.antcontainer.experimental'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+        minSdk 26
+        // targetSdk is intentionally pinned to 28 (Android 9.0 Pie):
+        // see docs/adr/0001-targetsdk-28-soft-policy.md
+        targetSdk 28
+        versionCode 120
+        versionName '0.120-process-guard'
+        // ABI Filter: Only 'arm64-v8a' is targeted — see docs/adr/0002-arm64-v8a-single-abi.md
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    tasks.withType(JavaCompile).configureEach {
+        options.compilerArgs << "-Xlint:deprecation" << "-Xlint:unchecked"
+    }
+    buildFeatures { viewBinding true }
+    packaging {
+        jniLibs {
+            useLegacyPackaging true
+            pickFirsts += ['**/libshadowhook.so', '**/libxdl.so']
+        }
+    }
+    lint {
+        disable 'ExpiredTargetSdkVersion'
+        enable 'UnusedResources'
+        abortOnError true
+        warningsAsErrors false
+    }
+    testOptions {
+        unitTests {
+            returnDefaultValues = true
+        }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
+tasks.withType(Test).configureEach {
+    jacoco.includeNoLocationClasses = true
+    jacoco.excludes = ['jdk.internal.*']
+}
+
+tasks.register('jacocoTestReport', JacocoReport) {
+    dependsOn 'testDebugUnitTest'
+    reports {
+        xml.required = true
+        html.required = true
+    }
+    def fileFilter = [
+        '**/R.class', '**/R$*.class', '**/BuildConfig.*', '**/Manifest*.*',
+        '**/*Test*.*', 'android/**/*.*'
+    ]
+    def javaClasses = fileTree(
+        dir: "${project.buildDir}/intermediates/javac/debug/compileDebugJavaWithJavac/classes",
+        excludes: fileFilter
+    )
+    def kotlinClasses = fileTree(
+        dir: "${project.buildDir}/tmp/kotlin-classes/debug",
+        excludes: fileFilter
+    )
+    sourceDirectories.setFrom(files('src/main/java', 'src/main/kotlin'))
+    additionalSourceDirs.setFrom(files('src/main/java', 'src/main/kotlin'))
+    classDirectories.setFrom(files(javaClasses, kotlinClasses))
+    executionData.setFrom(fileTree(dir: project.buildDir, includes: [
+        'jacoco/testDebugUnitTest.exec',
+        'outputs/unit_test_code_coverage/debugUnitTest/testDebugUnitTest.exec'
+    ]))
+    doFirst {
+        if (!file("${project.buildDir}/tmp/kotlin-classes/debug").exists()) {
+            throw new GradleException('Kotlin classes missing: cannot publish incomplete JaCoCo report')
+        }
+        if (executionData.files.findAll { it.exists() }.isEmpty()) {
+            throw new GradleException('JaCoCo execution data missing; unit tests must run first')
+        }
+    }
+}
+
+dependencies {
+    implementation project(':Bcore')
+    implementation libs.coroutines.android
+    implementation libs.webrtc.android
+    implementation libs.okhttp
+    testImplementation libs.junit
+    testImplementation libs.json
+    testImplementation libs.coroutines.test
+    androidTestImplementation libs.ext.junit
+    androidTestImplementation libs.test.runner
+}

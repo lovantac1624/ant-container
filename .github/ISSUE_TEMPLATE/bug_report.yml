@@ -1,0 +1,43 @@
+name: 🐛 Báo cáo Lỗi (Bug Report)
+description: Báo cáo sự cố hoặc lỗi tương thích trong quá trình sử dụng Ant Container
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Cảm ơn bạn đã báo cáo sự cố! Vui lòng cung cấp chi tiết thông tin dưới đây để giúp chúng tôi tái hiện và xử lý lỗi nhanh chóng.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Mô tả Sự cố
+      description: Mô tả ngắn gọn và rõ ràng điều gì đã xảy ra.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Các bước tái hiện lỗi
+      description: Mô tả từng bước để gặp lỗi.
+      placeholder: |
+        1. Mở ứng dụng Ant Container
+        2. Bấm vào nút '+' để thêm vùng
+        3. Khởi chạy game Ant Legion...
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Thiết bị & Môi trường
+      description: Dòng máy, ROM, phiên bản Android (ví dụ: VMOS Cloud Android 13, Samsung Galaxy A25 Android 16)
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Trích xuất Log (Logcat / Process Log)
+      description: Dán nội dung log liên quan (lưu ý xóa bỏ email, token cá nhân trước khi gửi)
+      render: shell

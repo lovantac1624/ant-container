@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Vietnamese UI strings are intentionally inline in compact overlay tools -->
+    <issue id="HardcodedText" severity="ignore" />
+    <issue id="SetTextI18n" severity="ignore" />
+
+    <!-- Virtualization container & RiverSDK hooks intentionally use reflection -->
+    <issue id="PrivateApi" severity="ignore" />
+    <issue id="DiscouragedPrivateApi" severity="ignore" />
+    <issue id="DiscouragedApi" severity="ignore" />
+
+    <!-- Overlay touch handlers implement drag/resize gestures via OnTouchListener -->
+    <issue id="ClickableViewAccessibility" severity="ignore" />
+
+    <!-- Compact floating HUD / ADB manager layouts -->
+    <issue id="ButtonStyle" severity="ignore" />
+    <issue id="SmallSp" severity="ignore" />
+    <issue id="Autofill" severity="ignore" />
+    <issue id="RtlEnabled" severity="ignore" />
+
+    <!-- Keep compatibility guards when backporting or inspecting legacy Android paths -->
+    <issue id="ObsoleteSdkInt" severity="ignore" />
+
+    <!-- Offline-locked Gradle dependencies & phone-targeted ABIs (arm64-v8a / armeabi-v7a) -->
+    <issue id="GradleDependency" severity="ignore" />
+    <issue id="ChromeOsAbiSupport" severity="ignore" />
+    <issue id="MissingApplicationIcon" severity="ignore" />
+
+    <!-- Container keeps background/wake exemptions for persistent multi-window game sessions -->
+    <issue id="BatteryLife" severity="ignore" />
+</lint>

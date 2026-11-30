@@ -1,0 +1,671 @@
+package vn.antcontainer;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.provider.Settings;
+import android.util.TypedValue;
+import android.view.ContextThemeWrapper;
+import android.view.Gravity;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
+
+import java.lang.ref.WeakReference;
+
+import vn.antcontainer.virtualdisplay.VirtualDisplayOverlayWindow;
+
+/**
+ * Hộp thoại Cài đặt nhanh mở từ nút ⚙ cạnh nút Nhật ký trên menu nổi.
+ *
+ * <p>Chứa công tắc bật/tắt chế độ mở dạng cửa sổ cho danh sách vùng chưa mở (bật = cửa sổ nổi,
+ * tắt = toàn màn hình) cùng 2 chức năng Export và Import sao lưu dữ liệu.</p>
+ */
+public final class FloatingSettingsDialog {
+
+    public static final String KEY_UNOPENED_WINDOWED_MODE = "unopened_windowed_mode";
+    private static final String PREFS_REGIONS = "regions_v1";
+
+    private static WeakReference<AlertDialog> sActiveDialog = new WeakReference<>(null);
+
+    private FloatingSettingsDialog() {}
+
+    public static boolean isUnopenedWindowedMode(Context context) {
+        if (context == null) return false;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_REGIONS, Context.MODE_PRIVATE);
+        return prefs.getBoolean(KEY_UNOPENED_WINDOWED_MODE, false);
+    }
+
+    public static boolean setUnopenedWindowedMode(Context context, boolean windowed) {
+        if (context == null) return false;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_REGIONS, Context.MODE_PRIVATE);
+        boolean saved = prefs.edit().putBoolean(KEY_UNOPENED_WINDOWED_MODE, windowed).commit();
+        LaunchDiagnostics.record("Settings updated: unopened_windowed_mode=" + windowed
+                + "; saved=" + saved);
+        return saved;
+    }
+
+    static String formatWindowedModeSubtitle(boolean windowed) {
+        return windowed
+                ? "Đang bật · Chạm vùng chưa mở sẽ mở dạng cửa sổ"
+                : "Đang tắt · Chạm vùng chưa mở sẽ mở toàn màn hình";
+    }
+
+    static String formatUnopenedSectionHeader(int count, boolean windowed) {
+        String modeLabel = windowed ? "Cửa sổ" : "Toàn màn";
+        return "CHƯA MỞ (" + count + ") · " + modeLabel;
+    }
+
+    public interface RenameCallback {
+        void onRenamed(String newName);
+    }
+
+    /**
+     * Hiện bảng tùy chọn nhanh nổi (Đổi tên / Tạo icon / Xóa vùng) khi người dùng giữ yên vào một
+     * ô viên thuốc trong danh sách chưa mở.
+     */
+    public static void showRegionQuickActions(Context context, int regionId, String currentName,
+                                              Runnable onDismissMenu, RenameCallback onRenamed) {
+        if (context == null || regionId <= 0) return;
+        Context appCtx = context.getApplicationContext();
+        boolean canOverlay = Settings.canDrawOverlays(appCtx);
+        boolean useOverlay = canOverlay
+                && (!(context instanceof Activity) || VirtualDisplayOverlayWindow.getFirstRunningRegion() > 0);
+        if (!useOverlay && context instanceof Activity) {
+            Activity act = (Activity) context;
+            if (act.isFinishing() || act.isDestroyed()) return;
+        }
+
+        dismissActive();
+        Context dialogCtx = useOverlay
+                ? new ContextThemeWrapper(
+                        OverlayDisplayContext.forDefaultDisplayDialog(appCtx),
+                        android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                : context;
+
+        float density = dialogCtx.getResources().getDisplayMetrics().density;
+        int pad = Math.round(14 * density);
+        int itemGap = Math.round(8 * density);
+
+        LinearLayout root = new LinearLayout(dialogCtx);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(pad, Math.round(8 * density), pad, Math.round(4 * density));
+
+        final AlertDialog[] dialogRef = new AlertDialog[1];
+
+        LinearLayout renameCard = buildActionCard(
+                dialogCtx,
+                "\u270E  Đổi tên",
+                "Thay đổi tên hiển thị của vùng này",
+                "#34D399",
+                "#112824",
+                "#1F4B43",
+                density,
+                () -> {
+                    if (dialogRef[0] != null) dialogRef[0].dismiss();
+                    showRenameDialog(context, appCtx, useOverlay, regionId, currentName, onRenamed);
+                });
+        LinearLayout.LayoutParams cardLp1 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardLp1.bottomMargin = itemGap;
+        root.addView(renameCard, cardLp1);
+
+        LinearLayout shortcutCard = buildActionCard(
+                dialogCtx,
+                "↗  Tạo icon ngoài màn hình",
+                "Ghim lối tắt mở trực tiếp vùng này ra màn hình chính",
+                "#60A5FA",
+                "#132236",
+                "#254364",
+                density,
+                () -> {
+                    if (dialogRef[0] != null) dialogRef[0].dismiss();
+                    if (onDismissMenu != null) onDismissMenu.run();
+                    context.startActivity(MainActivity.regionActionIntent(context, regionId, false));
+                });
+        LinearLayout.LayoutParams cardLp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardLp2.bottomMargin = itemGap;
+        root.addView(shortcutCard, cardLp2);
+
+        LinearLayout deleteCard = buildActionCard(
+                dialogCtx,
+                "🗑  Xóa vùng",
+                "Xóa dữ liệu và tài khoản của vùng này khỏi máy",
+                "#FCA5A5",
+                "#2C1A24",
+                "#53293A",
+                density,
+                () -> {
+                    if (dialogRef[0] != null) dialogRef[0].dismiss();
+                    if (onDismissMenu != null) onDismissMenu.run();
+                    context.startActivity(MainActivity.regionActionIntent(context, regionId, true));
+                });
+        root.addView(deleteCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        AlertDialog dialog = new AlertDialog.Builder(dialogCtx)
+                .setTitle(currentName != null && !currentName.isEmpty() ? currentName : ("ACC " + regionId))
+                .setView(root)
+                .setNegativeButton("Đóng", null)
+                .create();
+        dialogRef[0] = dialog;
+
+        if (useOverlay && dialog.getWindow() != null) {
+            dialog.getWindow().setType(AutoClickUiKit.getOverlayWindowType());
+        }
+        dialog.setOnDismissListener(d -> {
+            if (sActiveDialog.get() == dialog) {
+                sActiveDialog.clear();
+            }
+        });
+        try {
+            dialog.show();
+            sActiveDialog = new WeakReference<>(dialog);
+        } catch (Throwable err) {
+            LaunchDiagnostics.record("Region quick action dialog failed: "
+                    + err.getClass().getSimpleName() + ": " + err.getMessage());
+        }
+    }
+
+    private static void showRenameDialog(Context hostContext, Context appCtx, boolean useOverlay,
+                                         int regionId, String currentName, RenameCallback onRenamed) {
+        dismissActive();
+        Context dialogCtx = useOverlay
+                ? new ContextThemeWrapper(
+                        OverlayDisplayContext.forDefaultDisplayDialog(appCtx),
+                        android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                : hostContext;
+
+        float density = dialogCtx.getResources().getDisplayMetrics().density;
+        int hPad = Math.round(16 * density);
+        int vPad = Math.round(10 * density);
+
+        LinearLayout container = new LinearLayout(dialogCtx);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(hPad, vPad, hPad, Math.round(4 * density));
+
+        EditText input = new EditText(dialogCtx);
+        input.setSingleLine(true);
+        input.setText(currentName != null ? currentName : ("ACC " + regionId));
+        input.setTextColor(Color.WHITE);
+        input.setHint("Nhập tên mới");
+        input.setHintTextColor(Color.parseColor("#64748B"));
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        input.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        input.selectAll();
+        container.addView(input, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        AlertDialog dialog = new AlertDialog.Builder(dialogCtx)
+                .setTitle("Đổi tên vùng")
+                .setView(container)
+                .setNegativeButton("Hủy", null)
+                .setPositiveButton("Lưu", null)
+                .create();
+
+        Runnable commit = () -> {
+            String value = input.getText().toString().trim();
+            if (!MainActivity.renameRegion(appCtx, regionId, value)) {
+                input.setError("Nhập tên hợp lệ.");
+                return;
+            }
+            dialog.dismiss();
+            if (onRenamed != null) {
+                onRenamed.onRenamed(value);
+            }
+        };
+
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId != EditorInfo.IME_ACTION_DONE) return false;
+            commit.run();
+            return true;
+        });
+
+        if (useOverlay && dialog.getWindow() != null) {
+            dialog.getWindow().setType(AutoClickUiKit.getOverlayWindowType());
+            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        }
+        dialog.setOnShowListener(d -> {
+            if (dialog.getButton(AlertDialog.BUTTON_POSITIVE) != null) {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> commit.run());
+            }
+            input.requestFocus();
+        });
+        dialog.setOnDismissListener(d -> {
+            if (sActiveDialog.get() == dialog) {
+                sActiveDialog.clear();
+            }
+        });
+        try {
+            dialog.show();
+            sActiveDialog = new WeakReference<>(dialog);
+        } catch (Throwable err) {
+            LaunchDiagnostics.record("Region rename dialog failed: "
+                    + err.getClass().getSimpleName() + ": " + err.getMessage());
+        }
+    }
+
+    public static void show(Context context, int runningCount,
+                            Runnable onDismissMenu, Runnable onSettingsChanged) {
+        if (context == null) return;
+        Context appCtx = context.getApplicationContext();
+        boolean canOverlay = Settings.canDrawOverlays(appCtx);
+        boolean useOverlay = canOverlay
+                && (!(context instanceof Activity) || VirtualDisplayOverlayWindow.getFirstRunningRegion() > 0);
+        if (!useOverlay && context instanceof Activity) {
+            Activity act = (Activity) context;
+            if (act.isFinishing() || act.isDestroyed()) return;
+        }
+
+        dismissActive();
+        Context dialogCtx = useOverlay
+                ? new ContextThemeWrapper(
+                        OverlayDisplayContext.forDefaultDisplayDialog(appCtx),
+                        android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                : context;
+
+        float density = dialogCtx.getResources().getDisplayMetrics().density;
+        int pad = Math.round(14 * density);
+        int gap = Math.round(8 * density);
+
+        ScrollView scrollView = new ScrollView(dialogCtx);
+        LinearLayout root = new LinearLayout(dialogCtx);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(pad, Math.round(8 * density), pad, Math.round(4 * density));
+        scrollView.addView(root);
+
+        // 0. Trạng thái RAM & zRAM + nút dọn RAM nền ngay
+        RegionMemoryOptimizer.DeviceMemoryInfo initialMem = RegionMemoryOptimizer.readDeviceMemoryInfo();
+        LinearLayout memCard = buildCardContainer(dialogCtx, "#101B2B", "#22344D", density);
+        memCard.setOrientation(LinearLayout.VERTICAL);
+
+        TextView memText = new TextView(dialogCtx);
+        memText.setText(RegionMemoryOptimizer.formatMemorySummary(initialMem));
+        memText.setTextColor(Color.parseColor("#CBD5E1"));
+        memText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        memText.setTypeface(Typeface.DEFAULT_BOLD);
+        memCard.addView(memText);
+
+        TextView trimBtn = new TextView(dialogCtx);
+        trimBtn.setText("🧹  Dọn RAM nền ngay (GMS + Cache)");
+        trimBtn.setTextColor(Color.parseColor("#38BDF8"));
+        trimBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        trimBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        trimBtn.setGravity(Gravity.CENTER);
+        trimBtn.setPadding(Math.round(8 * density), Math.round(6 * density),
+                Math.round(8 * density), Math.round(6 * density));
+        GradientDrawable trimBg = new GradientDrawable();
+        trimBg.setColor(Color.parseColor("#16283E"));
+        trimBg.setCornerRadius(8 * density);
+        trimBtn.setBackground(trimBg);
+        trimBtn.setOnClickListener(v -> {
+            trimBtn.setEnabled(false);
+            trimBtn.setText("Đang dọn RAM nền…");
+            RegionMemoryOptimizer.trimAllBackgroundNow(appCtx, () -> {
+                memText.setText(RegionMemoryOptimizer.formatMemorySummary(
+                        RegionMemoryOptimizer.readDeviceMemoryInfo()));
+                trimBtn.setText("✓  Đã dọn RAM nền");
+                trimBtn.setEnabled(true);
+            });
+        });
+        LinearLayout.LayoutParams trimLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        trimLp.topMargin = Math.round(6 * density);
+        memCard.addView(trimBtn, trimLp);
+
+        LinearLayout.LayoutParams memLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        memLp.bottomMargin = gap;
+        root.addView(memCard, memLp);
+
+        // 1. Công tắc chế độ cửa sổ cho danh sách chưa mở
+        boolean initialWindowed = isUnopenedWindowedMode(appCtx);
+        LinearLayout modeCard = buildCardContainer(dialogCtx, "#132033", "#253954", density);
+        modeCard.setOrientation(LinearLayout.HORIZONTAL);
+        modeCard.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout modeTextCol = new LinearLayout(dialogCtx);
+        modeTextCol.setOrientation(LinearLayout.VERTICAL);
+        TextView modeTitle = new TextView(dialogCtx);
+        modeTitle.setText("Chế độ cửa sổ");
+        modeTitle.setTextColor(Color.WHITE);
+        modeTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        modeTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        modeTextCol.addView(modeTitle);
+
+        TextView modeSub = new TextView(dialogCtx);
+        modeSub.setText(formatWindowedModeSubtitle(initialWindowed));
+        modeSub.setTextColor(Color.parseColor(initialWindowed ? "#38BDF8" : "#94A3B8"));
+        modeSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        modeSub.setPadding(0, Math.round(2 * density), 0, 0);
+        modeTextCol.addView(modeSub);
+
+        LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        textLp.setMarginEnd(Math.round(8 * density));
+        modeCard.addView(modeTextCol, textLp);
+
+        Switch modeSwitch = new Switch(dialogCtx);
+        modeSwitch.setChecked(initialWindowed);
+        modeSwitch.setContentDescription("Bật hoặc tắt chế độ cửa sổ cho danh sách chưa mở");
+        modeSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            setUnopenedWindowedMode(appCtx, isChecked);
+            modeSub.setText(formatWindowedModeSubtitle(isChecked));
+            modeSub.setTextColor(Color.parseColor(isChecked ? "#38BDF8" : "#94A3B8"));
+            if (onSettingsChanged != null) {
+                onSettingsChanged.run();
+            }
+        });
+        modeCard.addView(modeSwitch);
+        modeCard.setOnClickListener(v -> modeSwitch.toggle());
+        root.addView(modeCard);
+
+        // 2. Nhóm Tối ưu RAM đa cửa sổ
+        TextView optLabel = new TextView(dialogCtx);
+        optLabel.setText("TỐI ƯU RAM ĐA CỬA SỔ");
+        optLabel.setTextColor(Color.parseColor("#94A3B8"));
+        optLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        optLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        optLabel.setPadding(Math.round(2 * density), gap + Math.round(4 * density),
+                0, Math.round(6 * density));
+        root.addView(optLabel);
+
+        // 2a. Tự động dọn GMS sau khi vào game
+        boolean initialReapGms = RegionMemoryOptimizer.isAutoReapGmsEnabled(appCtx);
+        LinearLayout gmsCard = buildCardContainer(dialogCtx, "#132033", "#253954", density);
+        gmsCard.setOrientation(LinearLayout.HORIZONTAL);
+        gmsCard.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout gmsTextCol = new LinearLayout(dialogCtx);
+        gmsTextCol.setOrientation(LinearLayout.VERTICAL);
+        TextView gmsTitle = new TextView(dialogCtx);
+        gmsTitle.setText("Tự động dọn GMS sau login");
+        gmsTitle.setTextColor(Color.WHITE);
+        gmsTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        gmsTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        gmsTextCol.addView(gmsTitle);
+
+        TextView gmsSub = new TextView(dialogCtx);
+        gmsSub.setText(initialReapGms
+                ? "Đang bật · Tự dừng GMS thừa sau 25s vào game"
+                : "Đang tắt · Giữ tiến trình GMS sống tới khi tắt vùng");
+        gmsSub.setTextColor(Color.parseColor(initialReapGms ? "#34D399" : "#94A3B8"));
+        gmsSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        gmsSub.setPadding(0, Math.round(2 * density), 0, 0);
+        gmsTextCol.addView(gmsSub);
+
+        LinearLayout.LayoutParams gmsTextLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        gmsTextLp.setMarginEnd(Math.round(8 * density));
+        gmsCard.addView(gmsTextCol, gmsTextLp);
+
+        Switch gmsSwitch = new Switch(dialogCtx);
+        gmsSwitch.setChecked(initialReapGms);
+        gmsSwitch.setContentDescription("Tự động dọn GMS sau khi đăng nhập vào game");
+        gmsSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            RegionMemoryOptimizer.setAutoReapGmsEnabled(appCtx, isChecked);
+            gmsSub.setText(isChecked
+                    ? "Đang bật · Tự dừng GMS thừa sau 25s vào game"
+                    : "Đang tắt · Giữ tiến trình GMS sống tới khi tắt vùng");
+            gmsSub.setTextColor(Color.parseColor(isChecked ? "#34D399" : "#94A3B8"));
+        });
+        gmsCard.addView(gmsSwitch);
+        gmsCard.setOnClickListener(v -> gmsSwitch.toggle());
+        LinearLayout.LayoutParams gmsCardLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gmsCardLp.bottomMargin = gap;
+        root.addView(gmsCard, gmsCardLp);
+
+        // 2b. Bóp FPS nền + ép onTrimMemory
+        final int[] currentBgFps = {RegionMemoryOptimizer.getBackgroundFpsLimit(appCtx)};
+        LinearLayout fpsCard = buildCardContainer(dialogCtx, "#132033", "#253954", density);
+        fpsCard.setOrientation(LinearLayout.HORIZONTAL);
+        fpsCard.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout fpsTextCol = new LinearLayout(dialogCtx);
+        fpsTextCol.setOrientation(LinearLayout.VERTICAL);
+        TextView fpsTitle = new TextView(dialogCtx);
+        fpsTitle.setText("Bóp FPS nền & xả RAM");
+        fpsTitle.setTextColor(Color.WHITE);
+        fpsTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        fpsTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        fpsTextCol.addView(fpsTitle);
+
+        TextView fpsSub = new TextView(dialogCtx);
+        fpsSub.setText("Hook eglSwapBuffers + onTrimMemory (tự mở Full FPS khi chạy Xếp Gạch)");
+        fpsSub.setTextColor(Color.parseColor("#94A3B8"));
+        fpsSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        fpsSub.setPadding(0, Math.round(2 * density), 0, 0);
+        fpsTextCol.addView(fpsSub);
+
+        LinearLayout.LayoutParams fpsTextLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        fpsTextLp.setMarginEnd(Math.round(8 * density));
+        fpsCard.addView(fpsTextCol, fpsTextLp);
+
+        TextView fpsBadge = buildValueBadge(dialogCtx,
+                RegionMemoryOptimizer.formatBackgroundFpsLabel(currentBgFps[0]), density);
+        fpsCard.addView(fpsBadge);
+        fpsCard.setOnClickListener(v -> {
+            currentBgFps[0] = RegionMemoryOptimizer.nextBackgroundFpsPreset(currentBgFps[0]);
+            RegionMemoryOptimizer.setBackgroundFpsLimit(appCtx, currentBgFps[0]);
+            fpsBadge.setText(RegionMemoryOptimizer.formatBackgroundFpsLabel(currentBgFps[0]));
+        });
+        LinearLayout.LayoutParams fpsCardLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fpsCardLp.bottomMargin = gap;
+        root.addView(fpsCard, fpsCardLp);
+
+        // 2c. Xoay vòng cửa sổ (giới hạn số cửa sổ chạy đồng thời)
+        final int[] currentMaxWin = {RegionMemoryOptimizer.getMaxConcurrentWindows(appCtx)};
+        LinearLayout rotCard = buildCardContainer(dialogCtx, "#132033", "#253954", density);
+        rotCard.setOrientation(LinearLayout.HORIZONTAL);
+        rotCard.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout rotTextCol = new LinearLayout(dialogCtx);
+        rotTextCol.setOrientation(LinearLayout.VERTICAL);
+        TextView rotTitle = new TextView(dialogCtx);
+        rotTitle.setText("Xoay vòng cửa sổ");
+        rotTitle.setTextColor(Color.WHITE);
+        rotTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        rotTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        rotTextCol.addView(rotTitle);
+
+        TextView rotSub = new TextView(dialogCtx);
+        rotSub.setText("Tự đóng cửa sổ nền lâu nhất khi vượt giới hạn để tránh tràn RAM");
+        rotSub.setTextColor(Color.parseColor("#94A3B8"));
+        rotSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        rotSub.setPadding(0, Math.round(2 * density), 0, 0);
+        rotTextCol.addView(rotSub);
+
+        LinearLayout.LayoutParams rotTextLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        rotTextLp.setMarginEnd(Math.round(8 * density));
+        rotCard.addView(rotTextCol, rotTextLp);
+
+        TextView rotBadge = buildValueBadge(dialogCtx,
+                RegionMemoryOptimizer.formatMaxConcurrentLabel(currentMaxWin[0]), density);
+        rotCard.addView(rotBadge);
+        rotCard.setOnClickListener(v -> {
+            currentMaxWin[0] = RegionMemoryOptimizer.nextMaxConcurrentPreset(currentMaxWin[0]);
+            RegionMemoryOptimizer.setMaxConcurrentWindows(appCtx, currentMaxWin[0]);
+            rotBadge.setText(RegionMemoryOptimizer.formatMaxConcurrentLabel(currentMaxWin[0]));
+        });
+        root.addView(rotCard);
+
+        TextView tipText = new TextView(dialogCtx);
+        String tip = "Mẹo: chỉnh đồ họa & FPS trong game về Thấp nhất trên các acc farm"
+                + (initialMem.hasZramOrSwap()
+                ? "."
+                : "; bật thêm zRAM/RAM Plus trong cài đặt máy để treo được nhiều cửa sổ hơn.");
+        tipText.setText(tip);
+        tipText.setTextColor(Color.parseColor("#64748B"));
+        tipText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        tipText.setPadding(Math.round(2 * density), Math.round(6 * density), 0, 0);
+        root.addView(tipText);
+
+        // 3. Nhóm Sao lưu dữ liệu (Export / Import)
+        TextView backupLabel = new TextView(dialogCtx);
+        backupLabel.setText("SAO LƯU DỮ LIỆU");
+        backupLabel.setTextColor(Color.parseColor("#94A3B8"));
+        backupLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        backupLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        backupLabel.setPadding(Math.round(2 * density), gap + Math.round(4 * density),
+                0, Math.round(6 * density));
+        root.addView(backupLabel);
+
+        final AlertDialog[] dialogRef = new AlertDialog[1];
+
+        LinearLayout exportCard = buildActionCard(
+                dialogCtx,
+                "📤  Export dữ liệu",
+                "Sao lưu vùng, tài khoản & cấu hình ra file .zip",
+                "#38BDF8",
+                "#132236",
+                "#254364",
+                density,
+                () -> {
+                    if (dialogRef[0] != null) dialogRef[0].dismiss();
+                    if (onDismissMenu != null) onDismissMenu.run();
+                    DataBackupDialog.showExportOptions(appCtx, runningCount);
+                });
+        LinearLayout.LayoutParams exportLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        exportLp.bottomMargin = Math.round(8 * density);
+        root.addView(exportCard, exportLp);
+
+        LinearLayout importCard = buildActionCard(
+                dialogCtx,
+                "📥  Import dữ liệu",
+                "Khôi phục toàn bộ hoặc cấu hình từ file .zip",
+                "#34D399",
+                "#112824",
+                "#1F4B43",
+                density,
+                () -> {
+                    if (dialogRef[0] != null) dialogRef[0].dismiss();
+                    if (onDismissMenu != null) onDismissMenu.run();
+                    DataBackupDialog.launchImport(appCtx);
+                });
+        root.addView(importCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout webControlCard = buildActionCard(
+                dialogCtx,
+                "Điều khiển trên web",
+                "Phát một màn ảo và nhận click, kéo/vuốt từ trình duyệt",
+                "#A9E978",
+                "#212C1C",
+                "#3A5031",
+                density,
+                () -> {
+                    if (dialogRef[0] != null) dialogRef[0].dismiss();
+                    if (onDismissMenu != null) onDismissMenu.run();
+                    WebControlDialog.show(appCtx, dialogCtx, useOverlay);
+                });
+        LinearLayout.LayoutParams webControlLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        webControlLp.topMargin = Math.round(8 * density);
+        root.addView(webControlCard, webControlLp);
+
+        AlertDialog dialog = new AlertDialog.Builder(dialogCtx)
+                .setTitle("Cài đặt")
+                .setView(scrollView)
+                .setPositiveButton("Đóng", null)
+                .create();
+        dialogRef[0] = dialog;
+
+        if (useOverlay && dialog.getWindow() != null) {
+            dialog.getWindow().setType(AutoClickUiKit.getOverlayWindowType());
+        }
+        dialog.setOnDismissListener(d -> {
+            if (sActiveDialog.get() == dialog) {
+                sActiveDialog.clear();
+            }
+        });
+        try {
+            dialog.show();
+            sActiveDialog = new WeakReference<>(dialog);
+        } catch (Throwable err) {
+            LaunchDiagnostics.record("FloatingSettingsDialog show failed: "
+                    + err.getClass().getSimpleName() + ": " + err.getMessage());
+        }
+    }
+
+    private static LinearLayout buildCardContainer(Context ctx, String fillHex, String strokeHex,
+                                                   float density) {
+        LinearLayout box = new LinearLayout(ctx);
+        int hPad = Math.round(12 * density);
+        int vPad = Math.round(10 * density);
+        box.setPadding(hPad, vPad, hPad, vPad);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor(fillHex));
+        bg.setCornerRadius(10 * density);
+        bg.setStroke(Math.max(1, Math.round(density)), Color.parseColor(strokeHex));
+        box.setBackground(bg);
+        return box;
+    }
+
+    private static LinearLayout buildActionCard(Context ctx, String title, String subtitle,
+                                                String titleColorHex, String fillHex, String strokeHex,
+                                                float density, Runnable onClick) {
+        LinearLayout card = buildCardContainer(ctx, fillHex, strokeHex, density);
+        card.setOrientation(LinearLayout.VERTICAL);
+
+        TextView tvTitle = new TextView(ctx);
+        tvTitle.setText(title);
+        tvTitle.setTextColor(Color.parseColor(titleColorHex));
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        card.addView(tvTitle);
+
+        TextView tvSub = new TextView(ctx);
+        tvSub.setText(subtitle);
+        tvSub.setTextColor(Color.parseColor("#94A3B8"));
+        tvSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        tvSub.setPadding(0, Math.round(2 * density), 0, 0);
+        card.addView(tvSub);
+
+        card.setOnClickListener(v -> onClick.run());
+        return card;
+    }
+
+    private static TextView buildValueBadge(Context ctx, String text, float density) {
+        TextView badge = new TextView(ctx);
+        badge.setText(text);
+        badge.setTextColor(Color.parseColor("#38BDF8"));
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        badge.setTypeface(Typeface.DEFAULT_BOLD);
+        badge.setGravity(Gravity.CENTER);
+        badge.setSingleLine(true);
+        badge.setPadding(Math.round(8 * density), Math.round(4 * density),
+                Math.round(8 * density), Math.round(4 * density));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#182B44"));
+        bg.setCornerRadius(8 * density);
+        bg.setStroke(Math.max(1, Math.round(density)), Color.parseColor("#2A4A70"));
+        badge.setBackground(bg);
+        return badge;
+    }
+
+    private static void dismissActive() {
+        AlertDialog existing = sActiveDialog.get();
+        if (existing != null) {
+            try {
+                if (existing.isShowing()) existing.dismiss();
+            } catch (Throwable ignored) {
+            }
+            sActiveDialog.clear();
+        }
+    }
+}

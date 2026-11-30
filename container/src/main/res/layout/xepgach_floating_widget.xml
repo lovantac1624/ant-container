@@ -1,0 +1,240 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/root_view"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:background="#D9000000"
+    android:orientation="vertical"
+    android:padding="3dp"
+    tools:ignore="Overdraw">
+
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="34dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/txt_version"
+            android:layout_width="38dp"
+            android:layout_height="34dp"
+            android:background="#263238"
+            android:gravity="center"
+            android:maxLines="2"
+            android:padding="1dp"
+            android:text="XG\nv2.12"
+            android:textColor="#FFFFFF"
+            android:textSize="8sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/txt_drag_handle"
+            android:layout_width="28dp"
+            android:layout_height="34dp"
+            android:background="#455A64"
+            android:gravity="center"
+            android:text="☰"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btn_start"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:backgroundTint="#2E7D32"
+            android:text="▶"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btn_stop"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="2dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:backgroundTint="#D32F2F"
+            android:text="■"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btn_exit"
+            android:layout_width="32dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="2dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:backgroundTint="#7B1FA2"
+            android:text="×"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btn_toggle_panel"
+            android:layout_width="32dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="2dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:backgroundTint="#37474F"
+            android:text="⋮"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/control_details"
+        android:layout_width="194dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/txt_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:minHeight="30dp"
+            android:padding="4dp"
+            android:text="Sẵn sàng"
+            android:textColor="#FFFFFF"
+            android:textSize="10sp" />
+
+        <Button
+            android:id="@+id/btn_play_mode"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:minHeight="0dp"
+            android:backgroundTint="#00796B"
+            android:text="Chế độ: Gợi ý"
+            android:textAllCaps="false"
+            android:textSize="10sp" />
+
+        <Button
+            android:id="@+id/btn_one_shot_mode"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginTop="2dp"
+            android:minHeight="0dp"
+            android:backgroundTint="#1565C0"
+            android:text="1-Shot: An toàn (M1)"
+            android:textAllCaps="false"
+            android:textSize="10sp" />
+
+        <Button
+            android:id="@+id/btn_edit_board"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginTop="2dp"
+            android:minHeight="0dp"
+            android:backgroundTint="#2196F3"
+            android:text="Sửa 9x9"
+            android:textAllCaps="false"
+            android:textSize="10sp" />
+
+        <LinearLayout
+            android:id="@+id/board_calibration_panel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <Button
+                android:id="@+id/btn_board_up"
+                android:layout_width="46dp"
+                android:layout_height="34dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:padding="0dp"
+                android:text="↑"
+                android:textSize="16sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btn_board_left"
+                    android:layout_width="46dp"
+                    android:layout_height="34dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:padding="0dp"
+                    android:text="←"
+                    android:textSize="16sp" />
+
+                <Button
+                    android:id="@+id/btn_board_down"
+                    android:layout_width="46dp"
+                    android:layout_height="34dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:padding="0dp"
+                    android:text="↓"
+                    android:textSize="16sp" />
+
+                <Button
+                    android:id="@+id/btn_board_right"
+                    android:layout_width="46dp"
+                    android:layout_height="34dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:padding="0dp"
+                    android:text="→"
+                    android:textSize="16sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btn_board_save"
+                    android:layout_width="78dp"
+                    android:layout_height="34dp"
+                    android:minHeight="0dp"
+                    android:backgroundTint="#4CAF50"
+                    android:text="Lưu"
+                    android:textAllCaps="false"
+                    android:textSize="10sp" />
+
+                <Button
+                    android:id="@+id/btn_board_cancel"
+                    android:layout_width="78dp"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="3dp"
+                    android:minHeight="0dp"
+                    android:backgroundTint="#757575"
+                    android:text="Hủy"
+                    android:textAllCaps="false"
+                    android:textSize="10sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

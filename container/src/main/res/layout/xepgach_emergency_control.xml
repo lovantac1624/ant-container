@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:background="#CC111111"
+    android:orientation="horizontal"
+    android:padding="2dp"
+    tools:ignore="Overdraw">
+
+    <Button
+        android:id="@+id/btn_emergency_stop"
+        android:layout_width="48dp"
+        android:layout_height="38dp"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:padding="0dp"
+        android:backgroundTint="#D50000"
+        android:text="Ⅱ"
+        android:textColor="#FFFFFF"
+        android:textSize="16sp"
+        android:contentDescription="Tạm dừng Auto"
+        android:textStyle="bold" />
+
+    <Button
+        android:id="@+id/btn_emergency_exit"
+        android:layout_width="38dp"
+        android:layout_height="38dp"
+        android:layout_marginStart="2dp"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:padding="0dp"
+        android:backgroundTint="#6A1B9A"
+        android:text="×"
+        android:textColor="#FFFFFF"
+        android:textSize="18sp"
+        android:contentDescription="Thoát Xếp Gạch"
+        android:textStyle="bold" />
+</LinearLayout>

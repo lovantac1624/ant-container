@@ -1,0 +1,30 @@
+name: 💡 Đề xuất Tính năng (Feature Request)
+description: Đề xuất ý tưởng hoặc tính năng mới cho Ant Container
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Chúng tôi luôn hoan nghênh những ý tưởng mới để nâng cao trải nghiệm đa vùng!
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Vấn đề bạn đang gặp phải
+      description: Tính năng này giải quyết vấn đề hoặc nhu cầu gì của bạn?
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Giải pháp bạn mong muốn
+      description: Mô tả tính năng bạn muốn có và cách bạn tương tác với nó.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Các giải pháp thay thế bạn đã cân nhắc
+      description: Có giải pháp nào khác tương tự mà bạn đã thử không?

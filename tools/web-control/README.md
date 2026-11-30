@@ -1,0 +1,42 @@
+# Điều khiển Ant Container từ trình duyệt
+
+Trong Ant Container, mở vùng ở chế độ màn ảo rồi vào **Cài đặt → Điều khiển trên web**. Chọn vùng, nhập địa chỉ và khóa tạo phiên của máy chủ, bấm **Tạo liên kết** rồi **Sao chép liên kết**. Mở liên kết bằng trình duyệt để bấm, kéo/vuốt và dùng nút **Quay lại**.
+
+Mỗi liên kết có hạn 15 phút và cho phép một trình duyệt nhận quyền điều khiển. Nếu tải lại trang hoặc ngắt kết nối, tạo liên kết mới trong app. Nút **Dừng chia sẻ** cắt video và thao tác trên thiết bị. Màn ảo thông thường cần giữ preview đang hiển thị. Màn ảo ADB lấy hình từ phiên riêng của vùng.
+
+## Chạy thử trên máy phát triển
+
+Trên Windows, đặt `Start-Ant-Web-Control.cmd` cạnh `ant-web-control.exe` và mở tệp `.cmd`. Trình khởi động chép khóa vào clipboard và lưu khóa dưới dạng mã hóa theo tài khoản Windows hiện tại. Nếu clipboard đã đổi, mở lại tệp `.cmd` để chép khóa mà không dừng máy chủ. Dán khóa vào Ant Container trước khi sao chép URL HTTPS.
+
+Nếu chạy từ mã nguồn, dùng Go 1.23 trở lên. Từ thư mục `tools/web-control`, trong Windows PowerShell hoặc PowerShell 7 chạy:
+
+```powershell
+$bytes = New-Object byte[] 32
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+$env:ANT_WEB_PUBLISHER_KEY = [BitConverter]::ToString($bytes).Replace('-', '')
+Set-Clipboard -Value $env:ANT_WEB_PUBLISHER_KEY
+go run .
+```
+
+Với Android kết nối qua ADB trên cùng máy, chạy `adb reverse tcp:8080 tcp:8080` ở cửa sổ khác. Nhập `http://127.0.0.1:8080` trong app và dùng giá trị `$env:ANT_WEB_PUBLISHER_KEY` từ cửa sổ chạy máy chủ. Mở liên kết do app tạo trên trình duyệt của máy phát triển.
+
+## Dùng từ VMOS hoặc qua Internet
+
+Chạy bản build Go trên máy chủ có địa chỉ HTTPS mà cả VMOS và trình duyệt truy cập được. Có thể dùng reverse proxy HTTPS trước địa chỉ lắng nghe mặc định, hoặc dùng `-listen`, `-tls-cert` và `-tls-key` để phục vụ TLS trực tiếp. Đặt một khóa tạo phiên ngẫu nhiên riêng cho máy chủ và nhập khóa đó trong app. App lưu địa chỉ máy chủ, còn khóa tạo phiên được nhập lại mỗi lần tạo liên kết.
+
+Đặt `ANT_WEB_ICE_SERVERS` thành một mảng JSON theo cấu hình STUN/TURN của bạn. Mỗi mục có `urls`, cùng `username` và `credential` cho TURN. Trình duyệt được cấp thông tin ICE sau khi nhận phiên, nên dùng tài khoản TURN dành riêng cho máy chủ này. TURN cần thiết khi hai đầu không tạo được kết nối ngang hàng trực tiếp. Máy chủ Go chỉ chuyển tiếp SDP để thiết lập kết nối. Video và thao tác đi qua WebRTC, trực tiếp hoặc qua TURN.
+
+Nếu dùng Cloudflare Realtime TURN trên Windows, chạy `Enable-Cloudflare-TURN.ps1` cạnh tệp `.cmd`. Nhập **TURN Token ID** và **TURN API token** của Realtime. Script xin thông tin kết nối TURN có hạn một giờ rồi khởi động lại riêng máy chủ Ant Container với TURN qua TLS cổng 443. Cửa sổ Cloudflare Tunnel vẫn chạy và địa chỉ HTTPS vẫn dùng được. Tạo liên kết điều khiển mới trong app sau khi máy chủ khởi động lại.
+
+### Chia sẻ trực tiếp qua HTTPS
+
+Để dùng luồng trực tiếp qua HTTPS, cập nhật APK rồi mở `Start-Fast-HTTPS.cmd` trong bộ máy chủ Fast HTTPS. Tệp khởi động chuyển máy chủ Ant Container trên cổng 8080 sang bản mới. Giữ cửa sổ tunnel chạy và tạo liên kết mới trong app.
+
+Bản mới ưu tiên WebSocket cho khung hình JPEG và thao tác. Nhịp gửi mục tiêu là khoảng 12 khung hình/giây, với cạnh dài tối đa 800 pixel. Thao tác được chuyển tiếp riêng, không phải chờ khung hình kế tiếp. Khi mạng chậm, app có thể bỏ qua lần lấy hình và máy chủ giữ khung hình mới nhất. Luồng HTTP thông thường vẫn phục vụ phiên từ APK cũ hoặc khi kết nối WebSocket ban đầu bị chặn.
+
+## Kiểm thử máy chủ
+
+```sh
+go test ./...
+```

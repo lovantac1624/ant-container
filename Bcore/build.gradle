@@ -1,0 +1,155 @@
+apply plugin: 'com.android.library'
+apply plugin: 'jacoco'
+
+android {
+    namespace 'top.niunaijun.blackbox'
+
+    compileSdk rootProject.ext.compileSdkVersion
+    buildToolsVersion "36.1.0"
+    ndkVersion "27.0.12077973"
+
+    aidlPackagedList "android/app/IServiceConnection.aidl"
+    aidlPackagedList "android/accounts/IAccountManagerResponse.aidl"
+    buildFeatures {
+        aidl true
+        prefab true
+    }
+
+    defaultConfig {
+        minSdk rootProject.ext.minSdk
+
+        consumerProguardFiles "consumer-rules.pro"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        }
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_STL=c++_static",
+                          "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path 'src/main/cpp/CMakeLists.txt'
+            version '3.22.1'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        // Bcore wraps upstream BlackBox legacy Java code; suppress noisy deprecation/unchecked spam.
+        options.compilerArgs << "-Xlint:none"
+        options.fork = true
+        options.forkOptions.jvmArgs << "-Xmx2048m"
+    }
+
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging true
+            // Prefab AAR dependencies (shadowhook, xdl) ship their own .so files transitively.
+            excludes += ['**/libshadowhook.so', '**/libxdl.so']
+        }
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+        warningsAsErrors false
+        // 'RestrictedApi' is required because Bcore accesses Android framework internals via reflection.
+        // 'NewApi' and 'InlinedApi' must not abort CI on legacy upstream shims.
+        disable 'RestrictedApi', 'NewApi', 'InlinedApi'
+    }
+}
+
+// Strip the AIDL-generated "Using: ..." comment line which contains backslash sequences
+// that Java's compiler mis-parses as Unicode escapes on Windows paths.
+tasks.matching { it.name.startsWith('compileReleaseJavaWithJavac') || it.name.startsWith('compileDebugJavaWithJavac') }.configureEach {
+    doFirst {
+        def aidlOut = file("$buildDir/generated/aidl_source_output_dir")
+        if (aidlOut.exists()) {
+            aidlOut.eachFileRecurse { f ->
+                if (f.name.endsWith('.java')) {
+                    def content = f.text
+                    if (content.contains(' * Using:')) {
+                        content = content.replaceAll(/(?m)^ \* Using:.*$/, '')
+                        f.text = content
+                    }
+                }
+            }
+        }
+    }
+}
+
+tasks.withType(Javadoc).configureEach {
+    options.addStringOption('Xdoclint:none', '-quiet')
+    options.addStringOption('encoding', 'UTF-8')
+    options.addStringOption('charSet', 'UTF-8')
+}
+
+tasks.withType(Test).configureEach {
+    jacoco.includeNoLocationClasses = true
+    jacoco.excludes = ['jdk.internal.*']
+}
+
+tasks.register('jacocoTestReport', JacocoReport) {
+    dependsOn 'testDebugUnitTest'
+    reports {
+        xml.required = true
+        html.required = true
+    }
+    def fileFilter = ['**/R.class', '**/R$*.class', '**/BuildConfig.*', '**/Manifest*.*', '**/*Test*.*', 'android/**/*.*']
+    def debugTree = fileTree(dir: "${project.buildDir}/intermediates/javac/debug/compileDebugJavaWithJavac/classes", excludes: fileFilter)
+    def mainSrc = "${project.projectDir}/src/main/java"
+
+    sourceDirectories.setFrom(files([mainSrc]))
+    classDirectories.setFrom(files([debugTree]))
+    executionData.setFrom(fileTree(dir: project.buildDir, includes: [
+            "jacoco/testDebugUnitTest.exec",
+            "outputs/unit_test_code_coverage/debugUnitTest/testDebugUnitTest.exec"
+    ]))
+    doFirst {
+        if (!file("${project.buildDir}/intermediates/javac/debug/compileDebugJavaWithJavac/classes").exists()) {
+            throw new GradleException('Bcore compiled classes missing: cannot generate coverage')
+        }
+        if (executionData.files.findAll { it.exists() }.isEmpty()) {
+            throw new GradleException('Bcore JaCoCo exec data missing: unit tests must run first')
+        }
+    }
+}
+
+dependencies {
+    implementation fileTree(dir: "libs", include: ["*.jar", "*.aar"])
+    implementation project(":black-reflection")
+    annotationProcessor project(":compiler")
+    implementation(libs.androidx.core) {
+        // Not used by container sideloaded APKs and injects an exported ProfileInstallReceiver.
+        exclude group: 'androidx.profileinstaller'
+    }
+    implementation libs.hiddenapibypass
+    implementation libs.shadowhook
+    implementation libs.xdl
+
+    testImplementation libs.junit
+
+    androidTestImplementation libs.ext.junit
+    androidTestImplementation libs.test.runner
+    androidTestImplementation libs.test.rules
+}

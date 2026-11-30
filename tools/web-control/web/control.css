@@ -1,0 +1,38 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  background: #11141b;
+  color: #eef1f7;
+  --border: #303544;
+  --accent: #a9e978;
+  --muted: #aeb7c8;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100dvh; }
+.shell { max-width: 76rem; margin: 0 auto; padding: clamp(1rem, 4vw, 3rem); }
+header { display: flex; align-items: end; justify-content: space-between; gap: 1rem; margin: 0 0 1.25rem; }
+.brand { margin: 0 0 .4rem; color: var(--accent); font-size: .875rem; font-weight: 700; }
+h1 { margin: 0; font-size: clamp(1.55rem, 4vw, 2.35rem); letter-spacing: -.035em; }
+.status { flex-shrink: 0; margin: 0; padding: .45rem .7rem; border: 1px solid var(--border); border-radius: .5rem; color: var(--muted); font-size: .85rem; }
+.status[data-state="connected"] { color: var(--accent); }
+.status[data-state="ended"] { color: #f5b09d; }
+.workspace { border: 1px solid var(--border); border-radius: .8rem; overflow: hidden; background: #181c25; }
+.display { position: relative; display: grid; place-items: center; height: min(72dvh, 54rem); min-height: 15rem; background: #090b10; touch-action: none; }
+.display video, .display img { width: 100%; height: 100%; min-height: 0; object-fit: contain; user-select: none; }
+.display[data-controlling="true"] { cursor: crosshair; }
+.notice { position: absolute; max-width: 28rem; margin: 1rem; padding: .75rem 1rem; border-radius: .5rem; background: #191f2b; color: var(--muted); line-height: 1.4; text-align: center; pointer-events: none; }
+.controls { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .75rem; padding: .7rem; border-top: 1px solid var(--border); }
+.xep-gach { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .75rem; }
+#xep-gach-status { color: var(--muted); font-size: .85rem; }
+#xep-gach-status[data-state="on"] { color: var(--accent); }
+button { min-height: 2.75rem; padding: .55rem .95rem; border: 1px solid var(--border); border-radius: .55rem; background: #222837; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+button:hover:enabled { border-color: var(--accent); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+button:disabled { color: #788095; cursor: default; }
+[hidden] { display: none !important; }
+
+@media (max-width: 32rem) {
+  header { align-items: start; flex-direction: column; gap: .6rem; }
+  .display { height: 67dvh; }
+}
