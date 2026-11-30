@@ -59,8 +59,13 @@ public final class DataBackupManager {
     private static final String BACKUP_WORK_DIR = "backup_work";
     private static final String FALLBACK_BACKUP_DIR = "backups";
     private static final String TEMP_IMPORT_PREFIX = "backup_import_";
+    // Staging accepts any archive the ZIP32 format itself can hold (just
+    // under 4 GiB); it is not the safety limit. The restore-side guards in
+    // DataBackupArchive (total uncompressed bytes, per-entry size, entry
+    // count, manifest hashes) are what actually bound an import, and they
+    // report their own sizes when they trip.
     private static final long MAX_IMPORT_ZIP_BYTES =
-            DataBackupArchive.MAX_TOTAL_UNCOMPRESSED_BYTES + 256L * 1024L * 1024L;
+            4L * 1024L * 1024L * 1024L - 64L * 1024L * 1024L;
     private static volatile boolean regionsSuspended;
     static volatile String startupRecoveryError;
     private static final int COPY_BUFFER_SIZE = 32 * 1024;
@@ -348,7 +353,8 @@ public final class DataBackupManager {
                 int read;
                 while ((read = managedIn.read(buf)) != -1) {
                     if (total > MAX_IMPORT_ZIP_BYTES - read) {
-                        throw new IOException("Tệp sao lưu vượt quá giới hạn dung lượng an toàn");
+                        throw new IOException("Tệp sao lưu vượt quá giới hạn dung lượng an toàn (tối đa "
+                                + (MAX_IMPORT_ZIP_BYTES / (1024L * 1024L)) + " MiB)");
                     }
                     out.write(buf, 0, read);
                     total += read;

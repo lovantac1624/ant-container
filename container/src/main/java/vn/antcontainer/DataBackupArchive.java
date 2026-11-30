@@ -1207,9 +1207,12 @@ public final class DataBackupArchive {
             int declaredCount = root.optInt("entryCount", -1);
             long declaredBytes = root.optLong("totalUncompressedBytes", -1L);
             JSONArray entriesArr = root.optJSONArray("entries");
+            if (declaredBytes < 0L || declaredBytes > MAX_TOTAL_UNCOMPRESSED_BYTES) {
+                throw new IOException("Manifest khai báo tổng dung lượng " + declaredBytes
+                        + " byte, vượt giới hạn " + MAX_TOTAL_UNCOMPRESSED_GIB + " GiB");
+            }
             if (entriesArr == null || declaredCount < 0 || declaredCount > MAX_ENTRY_COUNT
-                    || declaredCount != entriesArr.length()
-                    || declaredBytes < 0L || declaredBytes > MAX_TOTAL_UNCOMPRESSED_BYTES) {
+                    || declaredCount != entriesArr.length()) {
                 throw new IOException("Manifest sao lưu không hợp lệ hoặc vượt giới hạn");
             }
 
