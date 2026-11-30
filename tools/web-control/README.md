@@ -47,6 +47,12 @@ Trong app, chế độ thường trực là mặc định và tùy chọn **Tự
 
 Bản mới ưu tiên WebSocket cho khung hình JPEG và thao tác. Nhịp gửi mục tiêu là khoảng 12 khung hình/giây, với cạnh dài tối đa 800 pixel. Thao tác được chuyển tiếp riêng, không phải chờ khung hình kế tiếp. Khi mạng chậm, app có thể bỏ qua lần lấy hình và máy chủ giữ khung hình mới nhất. Luồng HTTP thông thường vẫn phục vụ phiên từ APK cũ hoặc khi kết nối WebSocket ban đầu bị chặn.
 
+## Key khách hàng và trang quản lý
+
+Ngoài mã vùng (dành cho chủ máy), máy chủ còn cấp **key khách hàng** bán theo thời gian: mỗi key gồm 12 ký tự dễ nhập (dạng `XXXX-XXXX-XXXX`), gắn với một vùng và một hạn dùng, lưu trong `ant-keys.json` cạnh file exe (đổi đường dẫn bằng `ANT_WEB_KEYS_FILE`). Khách mở trang điều khiển và nhập key (hoặc mở link vào thẳng `/#k=<key>`) là vào đúng vùng của key; trang hiện thời gian còn hiệu lực và tự ngắt khi key hết hạn. Key hết hạn hoặc bị thu hồi thì không vào mới được, và phiên đang chơi cũng bị app đóng ở lần gia hạn phòng kế tiếp (tối đa ~4 phút).
+
+Trang quản lý ở địa chỉ `/admin` (đăng nhập bằng khóa tạo phiên): tạo key theo vùng + số ngày + tên khách, xem danh sách key với trạng thái và lần dùng cuối, thu hồi key, gia hạn key, và xem vùng nào đang trực tuyến.
+
 ## Kiểm thử máy chủ
 
 ```sh
