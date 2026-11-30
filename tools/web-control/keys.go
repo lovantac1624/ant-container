@@ -333,6 +333,10 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 			}
 		}
 	}
+	if !r.claimable(s) {
+		s = nil
+		id = ""
+	}
 	if s == nil {
 		r.mu.Unlock()
 		http.NotFound(w, q)

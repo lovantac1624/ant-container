@@ -46,7 +46,13 @@ type session struct {
 	// keyID is the customer key that claimed the controller slot, if any;
 	// the renew handler reports when that key has lapsed so the host ends
 	// the in-progress session.
-	keyID                          string
+	keyID string
+	// drainingSince marks when the viewer left a standing room. The host
+	// needs a few seconds to notice the dead peer and rotate to a fresh
+	// session; claims in that window would land on the dying session and
+	// pair with a peer that is already gone, so they are refused (offline)
+	// until the window passes or the host rotates.
+	drainingSince                  time.Time
 	expires                        time.Time
 	offer, answer                  *description
 	offerReady, answerReady, ended chan struct{}
@@ -300,6 +306,23 @@ func (r *relay) sessionInfo(s *session) map[string]any {
 		"webSocket": s.https != nil && s.https.stream, "xepGach": s.xepGach != nil}
 }
 
+// drainWindow is how long a standing session stays unclaimable after its
+// viewer leaves, giving the host time to rotate to a fresh session.
+const drainWindow = 30 * time.Second
+
+func (r *relay) claimable(s *session) bool {
+	if s == nil {
+		return false
+	}
+	// Only a session whose WebRTC peer actually existed can be draining:
+	// HTTPS sessions never publish an offer and their host keeps streaming
+	// for the next viewer without rotating.
+	if s.offer == nil {
+		return true
+	}
+	return time.Since(s.drainingSince) >= drainWindow
+}
+
 // All room mutations, including expiration, run under relay.mu.
 func (r *relay) remove(id string, s *session) {
 	delete(r.sessions, id)
@@ -431,6 +454,9 @@ func (r *relay) claimByCode(w http.ResponseWriter, q *http.Request) {
 		if id, ok := r.byCode[code]; ok {
 			s = r.find(id)
 		}
+	}
+	if !r.claimable(s) {
+		s = nil
 	}
 	if s == nil {
 		// Only unknown codes count toward the lockout. A registered region

@@ -208,9 +208,12 @@ func (r *relay) disconnectViewer(w http.ResponseWriter, q *http.Request) {
 	}
 	if s.code != "" {
 		// Standing room: the viewer leaving frees the controller slot, but the
-		// host keeps the room alive for the next visit.
+		// host keeps the room alive for the next visit. The session drains
+		// briefly so an instant re-entry waits for the host's fresh session
+		// instead of pairing with this one's dying peer.
 		s.controller = ""
 		s.keyID = ""
+		s.drainingSince = time.Now()
 	} else {
 		r.remove(id, s)
 	}

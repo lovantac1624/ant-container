@@ -157,3 +157,40 @@ func TestAdminKeysRequirePublisherAndExtend(t *testing.T) {
 		t.Fatalf("admin list has %d keys, want 1", len(keys))
 	}
 }
+
+// After the viewer disconnects, an instant re-entry must NOT land on the
+// draining session (its peer is already gone); once the drain window has
+// passed, the same session is claimable again.
+func TestKeyClaimDrainsAfterViewerLeaves(t *testing.T) {
+	r := keyRelay(t)
+	h := r.handler()
+	sessionID, hostToken := liveRoom(t, r, h, 7)
+	code, _ := r.regions.codeOf(7)
+	// A published offer marks a real WebRTC session whose peer can die.
+	roomRequest(t, h, "POST", "/api/sessions/"+sessionID+"/offer", hostToken, "",
+		map[string]string{"type": "offer", "sdp": "v=0\r\ns=offer\r\n"}, http.StatusNoContent)
+	controller, err := newToken(32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := r.keys.create(7, "Khach A", time.Hour)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	roomRequest(t, h, "POST", "/api/keys/"+created.Key+"/claim", "", "",
+		map[string]string{"controller": controller}, http.StatusOK)
+	roomRequest(t, h, "DELETE", "/api/sessions/"+sessionID+"/viewer", controller, "",
+		nil, http.StatusNoContent)
+	// Instant re-entry is refused as offline while the session drains.
+	w := roomRequest(t, h, "POST", "/api/keys/"+created.Key+"/claim", "", "",
+		map[string]string{"controller": controller}, http.StatusNotFound)
+	_ = w
+	roomRequest(t, h, "POST", "/api/rooms/"+code+"/claim", "", "",
+		map[string]string{"controller": controller}, http.StatusNotFound)
+	// After the window, the same session accepts a claim again.
+	r.mu.Lock()
+	r.sessions[sessionID].drainingSince = time.Now().Add(-2 * time.Minute)
+	r.mu.Unlock()
+	roomRequest(t, h, "POST", "/api/keys/"+created.Key+"/claim", "", "",
+		map[string]string{"controller": controller}, http.StatusOK)
+}
