@@ -115,14 +115,14 @@ async function refresh() {
   }
   regionsList.replaceChildren();
   for (const region of regionsData.regions ?? []) {
-    if (!region.live && !region.name) continue;
+    if (!region.live) continue;
     const item = document.createElement("li");
-    item.textContent = `Vùng ${region.region}${region.name ? ` — ${region.name}` : ""}: ${region.live ? "ĐANG TRỰC TUYẾN" : "chưa mở trong app"}`;
+    item.textContent = `Vùng ${region.region}${region.name ? ` — ${region.name}` : ""}: ĐANG TRỰC TUYẾN`;
     regionsList.append(item);
   }
   if (!regionsList.children.length) {
     const item = document.createElement("li");
-    item.textContent = "Chưa có vùng nào.";
+    item.textContent = "Chưa có vùng nào đang mở trong app.";
     regionsList.append(item);
   }
 }
@@ -169,4 +169,7 @@ copyKey.addEventListener("click", () => {
 if (publisherKey) {
   api("/api/admin/keys").then(() => { showApp(); return refresh(); }).catch(() => {});
 }
-setInterval(() => { if (!appSection.hidden) refresh().catch(() => {}); }, 20_000);
+setInterval(() => { if (!appSection.hidden) refresh().catch(() => {}); }, 10_000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && !appSection.hidden) refresh().catch(() => {});
+});

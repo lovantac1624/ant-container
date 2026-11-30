@@ -3,7 +3,12 @@ package vn.antcontainer;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import vn.antcontainer.virtualdisplay.VirtualDisplayManager;
 
@@ -17,6 +22,7 @@ import vn.antcontainer.virtualdisplay.VirtualDisplayManager;
 final class WebControlAutoShare {
     private static final ExecutorService WORKER =
             LaunchDiagnostics.newNamedDaemonExecutor("WebControl", true);
+    private static final Set<Integer> STARTING = ConcurrentHashMap.newKeySet();
     private static boolean installed;
 
     private WebControlAutoShare() {}
@@ -26,9 +32,29 @@ final class WebControlAutoShare {
         installed = true;
         VirtualDisplayManager.addSessionListener(regionId ->
                 WORKER.execute(() -> start(appContext, regionId)));
+        // The registration listener alone misses displays that were restored
+        // without a fresh registration (app update, process restart) and any
+        // session that ended while its display stayed open. A slow sweep
+        // over the currently open displays closes those gaps; start() is
+        // fully guarded, so sweeping a healthy region is a no-op.
+        ScheduledExecutorService sweeper = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread thread = new Thread(r, "WebControlSweep");
+            thread.setDaemon(true);
+            return thread;
+        });
+        sweeper.scheduleWithFixedDelay(() -> {
+            try {
+                for (int regionId : VirtualDisplayManager.getActiveRegionIds()) {
+                    WORKER.execute(() -> start(appContext, regionId));
+                }
+            } catch (Exception ignored) {
+                // The next sweep retries.
+            }
+        }, 5, 60, TimeUnit.SECONDS);
     }
 
     private static void start(Context appContext, int regionId) {
+        if (!STARTING.add(regionId)) return;
         try {
             SharedPreferences prefs =
                     appContext.getSharedPreferences(WebControlDialog.PREFS, Context.MODE_PRIVATE);
@@ -53,6 +79,8 @@ final class WebControlAutoShare {
         } catch (Exception error) {
             LaunchDiagnostics.record("WebControl: auto-share failed region=" + regionId
                     + ": " + error.getMessage());
+        } finally {
+            STARTING.remove(regionId);
         }
     }
 }
