@@ -16,9 +16,9 @@ $publisherKey = [Text.Encoding]::ASCII.GetString($keyBytes)
 $headers = @{ Authorization = "Bearer $publisherKey" }
 $base = 'http://127.0.0.1:8080'
 
-# Pre-create codes for the first regions so they print immediately; the app
+# Pre-create codes for all regions so they print immediately; the app
 # receives the same code from the server when its standing share starts.
-foreach ($region in 1..4) {
+foreach ($region in 1..24) {
     try {
         Invoke-RestMethod -Method Post -Uri "$base/api/regions/code" -Headers $headers `
             -ContentType 'application/json' -TimeoutSec 3 `
@@ -47,6 +47,9 @@ while ($true) {
     }
     Write-Host ''
     foreach ($entry in $regions) {
+        # Skip untouched pre-created slots: a region counts once it is live
+        # or the app has reported its name for it.
+        if (-not $entry.live -and -not $entry.name) { continue }
         $name = if ($entry.name) { $entry.name } else { "Vung $($entry.region)" }
         $live = if ($entry.live) { 'DANG TRUC TUYEN' } else { 'chua mo trong app' }
         Write-Host "Vung $($entry.region) - $name [$live]"
