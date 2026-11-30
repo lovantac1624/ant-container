@@ -164,6 +164,10 @@ final class WebControlSession {
                 }
             }
         }
+        // The dialog polls finished to unlock its controls. An attempt sets it
+        // only when the stop lands mid-attempt; a stop pressed during the retry
+        // wait must also release the dialog, so the loop sets it on exit.
+        finished = true;
     }
 
     /** Keeps a standing room alive on the relay; ends with its attempt. */
@@ -344,13 +348,20 @@ final class WebControlSession {
                 link = null;
                 status = stopReason;
                 if (room != null) signaling.close(room);
-                LaunchDiagnostics.record("WebControl: session end region=" + regionId
+                String summary = "WebControl: session end region=" + regionId
                         + " reason=" + stopReason
                         + " durationMs=" + (SystemClock.elapsedRealtime() - sessionStartedAt)
                         + " path=" + capturePath
                         + " frames=" + framesDelivered.get()
                         + " scale=" + ADAPTIVE_SCALES[adaptiveScaleIndex]
-                        + " iceMs=" + iceReadyMs);
+                        + " iceMs=" + iceReadyMs;
+                if (roomCode != null && !stopped.get()) {
+                    // A retrying standing attempt is not a session end; logging
+                    // every 5s retry would flood the diagnostics file.
+                    LaunchDiagnostics.recordThrottled("webcontrol-attempt-end", summary, 60_000);
+                } else {
+                    LaunchDiagnostics.record(summary);
+                }
                 finished = roomCode == null || stopped.get();
             }
         }
