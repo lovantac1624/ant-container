@@ -61,6 +61,7 @@ func (r *relay) hostStale() bool {
 // app only needs to hear about a closed region once.
 func (r *relay) queueOpenRegion(region int) {
 	r.hostMu.Lock()
+	r.hostCloseQueue = removeRegion(r.hostCloseQueue, region)
 	for _, queued := range r.hostQueue {
 		if queued == region {
 			r.hostMu.Unlock()
@@ -76,6 +77,7 @@ func (r *relay) queueOpenRegion(region int) {
 // the same way.
 func (r *relay) queueCloseRegion(region int) {
 	r.hostMu.Lock()
+	r.hostQueue = removeRegion(r.hostQueue, region)
 	for _, queued := range r.hostCloseQueue {
 		if queued == region {
 			r.hostMu.Unlock()
@@ -85,6 +87,16 @@ func (r *relay) queueCloseRegion(region int) {
 	r.hostCloseQueue = append(r.hostCloseQueue, region)
 	r.pokeHostLocked()
 	r.hostMu.Unlock()
+}
+
+func removeRegion(queue []int, region int) []int {
+	kept := queue[:0]
+	for _, queued := range queue {
+		if queued != region {
+			kept = append(kept, queued)
+		}
+	}
+	return kept
 }
 
 // pokeHostLocked wakes a host poll waiting for commands. hostMu is held.

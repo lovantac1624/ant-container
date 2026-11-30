@@ -25,12 +25,14 @@ type turnSource struct {
 	mu        sync.Mutex
 	cached    []iceServer
 	expiresAt time.Time
+	retryAt   time.Time
 }
 
 const (
-	turnCredentialTTL = time.Hour
-	turnRefreshAhead  = 10 * time.Minute
-	turnAPITimeout    = 8 * time.Second
+	turnCredentialTTL  = time.Hour
+	turnRefreshAhead   = 10 * time.Minute
+	turnAPITimeout     = 8 * time.Second
+	turnFailureBackoff = 30 * time.Second
 )
 
 func newTurnSource(keyID, apiToken string) *turnSource {
@@ -45,13 +47,31 @@ func newTurnSource(keyID, apiToken string) *turnSource {
 // yet (the caller then falls back to the static ICE configuration).
 func (t *turnSource) servers(now time.Time) ([]iceServer, bool) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if len(t.cached) > 0 && now.Before(t.expiresAt.Add(-turnRefreshAhead)) {
-		return t.cached, true
+		cached := t.cached
+		t.mu.Unlock()
+		return cached, true
 	}
+	if now.Before(t.retryAt) {
+		// A recent generation failure: serve the still-valid cache
+		// instead of making every caller wait on Cloudflare again.
+		cached, ok := t.cached, len(t.cached) > 0 && now.Before(t.expiresAt)
+		t.mu.Unlock()
+		if ok {
+			return cached, true
+		}
+		return nil, false
+	}
+	// Generate WITHOUT the mutex: the HTTP call can take seconds, and
+	// holding the lock would serialize (and stall) every create/claim
+	// behind one slow dependency.
+	t.mu.Unlock()
 	generated, err := t.generate()
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if err != nil {
 		log.Printf("TURN credential generation failed: %v", err)
+		t.retryAt = now.Add(turnFailureBackoff)
 		if len(t.cached) > 0 && now.Before(t.expiresAt) {
 			return t.cached, true
 		}
@@ -59,6 +79,7 @@ func (t *turnSource) servers(now time.Time) ([]iceServer, bool) {
 	}
 	t.cached = generated
 	t.expiresAt = now.Add(turnCredentialTTL)
+	t.retryAt = time.Time{}
 	log.Printf("TURN credentials refreshed; %d ICE server(s), valid for %s", len(generated), turnCredentialTTL)
 	return t.cached, true
 }

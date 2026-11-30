@@ -159,7 +159,10 @@ func (r *relay) assignRegionCode(w http.ResponseWriter, q *http.Request) {
 		Region int    `json:"region"`
 		Name   string `json:"name"`
 	}
-	if err := json.NewDecoder(q.Body).Decode(&body); err != nil || body.Region < 1 || body.Region > 64 {
+	if !decodeJSON(w, q, &body) {
+		return
+	}
+	if body.Region < 1 || body.Region > 64 {
 		http.Error(w, "region must be between 1 and 64", http.StatusBadRequest)
 		return
 	}

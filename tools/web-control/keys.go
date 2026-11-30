@@ -125,10 +125,12 @@ func (k customerKey) status(now time.Time) string {
 }
 
 type keyStore struct {
-	mu    sync.Mutex
-	path  string
-	byID  map[string]*customerKey
-	byKey map[string]*customerKey
+	mu        sync.Mutex
+	path      string
+	byID      map[string]*customerKey
+	byKey     map[string]*customerKey
+	saveTimer *time.Timer
+	saveDirty bool
 }
 
 func defaultKeyStorePath() string {
@@ -173,7 +175,10 @@ func loadKeyStore(path string) *keyStore {
 	return store
 }
 
+const meteredFlushDelay = 500 * time.Millisecond
+
 func (s *keyStore) saveLocked() {
+	s.saveDirty = false
 	// Keep the previous file as a .bak before replacing it: the key list is
 	// the shop's sales record and must survive a corrupt write.
 	if previous, err := os.ReadFile(s.path); err == nil && len(previous) > 0 {
@@ -305,7 +310,13 @@ func (s *keyStore) create(regions []int, note string, ttl time.Duration, metered
 	return *entry, nil
 }
 
-// addUsage settles elapsed play time into a metered key and persists it.
+// addUsage settles elapsed play time into a metered key. The update is
+// applied in memory immediately; persistence is debounced (see
+// scheduleSaveLocked), because settling runs under the relay's global
+// lock on every renewal and teardown, and a full store rewrite there
+// stalls all relay traffic behind file I/O. The flush delay is far
+// below the crash-loss bound the metered design already accepts (one
+// renew interval).
 func (s *keyStore) addUsage(id string, elapsedMs int64) {
 	if elapsedMs <= 0 {
 		return
@@ -314,8 +325,27 @@ func (s *keyStore) addUsage(id string, elapsedMs int64) {
 	defer s.mu.Unlock()
 	if entry, ok := s.byID[id]; ok && entry.Metered {
 		entry.UsedMs += elapsedMs
-		s.saveLocked()
+		s.scheduleSaveLocked()
 	}
+}
+
+// scheduleSaveLocked marks the store dirty and arms a single coalesced
+// flush. Caller holds s.mu. Synchronous saves (admin mutations) clear
+// the flag, so the timer then writes nothing extra.
+func (s *keyStore) scheduleSaveLocked() {
+	s.saveDirty = true
+	if s.saveTimer != nil {
+		return
+	}
+	s.saveTimer = time.AfterFunc(meteredFlushDelay, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.saveTimer = nil
+		if s.saveDirty {
+			s.saveDirty = false
+			s.saveLocked()
+		}
+	})
 }
 
 func (s *keyStore) find(normalized string) (customerKey, bool) {
@@ -532,13 +562,24 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 		http.Error(w, "another browser already controls this region", http.StatusConflict)
 		return
 	}
+	// A re-claim in place (the buyer page's retry path) must bank the
+	// outgoing claim's play time first; resetting keySince without
+	// settling silently unbilled up to a renew interval per re-claim.
+	r.settleMeterLocked(s)
 	s.controller = body.Controller
+	s.claimedAt = time.Now()
 	s.keyID = entry.ID
 	s.keySince = time.Now()
 	if s.https != nil {
 		s.https.lastViewer = time.Now()
 	}
 	delete(r.codeFails, ip)
+	remaining := int64(-1)
+	if entry.Metered {
+		if fresh, ok := r.keys.find(normalized); ok {
+			remaining = r.meteredRemainingLocked(fresh, time.Now())
+		}
+	}
 	r.mu.Unlock()
 	r.keys.touch(entry.ID)
 	r.recordUsage("claim", map[string]any{
@@ -550,7 +591,9 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 	info["keyExpiresAt"] = entry.ExpiresAt.UnixMilli()
 	if entry.Metered {
 		info["keyMetered"] = true
-		info["keyRemainingMs"] = entry.BudgetMs - entry.UsedMs
+		if remaining >= 0 {
+			info["keyRemainingMs"] = remaining
+		}
 	}
 	if entry.HasWindow {
 		_, _, ends := windowBounds(entry, time.Now())

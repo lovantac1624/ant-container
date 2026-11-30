@@ -80,7 +80,7 @@ func (r *relay) openSocket(w http.ResponseWriter, q *http.Request, publisher boo
 		limit = maxJPEG
 	}
 	conn.SetReadLimit(limit)
-	ctx, cancel := context.WithDeadline(context.Background(), s.expires)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go r.readSocket(ctx, cancel, conn, id, s, publisher)
 	ping := time.NewTicker(12 * time.Second)
@@ -90,6 +90,10 @@ func (r *relay) openSocket(w http.ResponseWriter, q *http.Request, publisher boo
 	for {
 		r.mu.Lock()
 		if r.find(id) != s {
+			r.mu.Unlock()
+			return
+		}
+		if time.Now().After(s.expires) {
 			r.mu.Unlock()
 			return
 		}

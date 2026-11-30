@@ -187,7 +187,6 @@ func (r *relay) publishInput(w http.ResponseWriter, q *http.Request) {
 func (r *relay) storeInput(id string, s *session, input []byte) bool {
 	h := s.https
 	if len(h.input)+len(input) > maxInput {
-		r.remove(id, s)
 		return false
 	}
 	h.input = append(h.input, input...)

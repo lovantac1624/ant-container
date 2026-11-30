@@ -47,6 +47,10 @@ type session struct {
 	// the renew handler reports when that key has lapsed so the host ends
 	// the in-progress session.
 	keyID string
+	// claimedAt is when the current controller claimed the session; the
+	// room-code takeover guard treats a fresh claim as connected even
+	// before the viewer posts its answer.
+	claimedAt time.Time
 	// keySince is when the current controller claim started; metered keys
 	// accrue play time from it, settled on renew/disconnect/removal.
 	keySince time.Time
@@ -335,7 +339,8 @@ func (r *relay) create(w http.ResponseWriter, q *http.Request) {
 			// up to 15 minutes of failed re-share attempts (seen in the
 			// field as HTTP 409 on every standing attempt).
 			old := r.find(oldID)
-			if old != nil && old.controller != "" && (old.answer != nil || old.https != nil) {
+			if old != nil && old.controller != "" && (old.answer != nil || old.https != nil ||
+				time.Since(old.claimedAt) < 30*time.Second) {
 				r.mu.Unlock()
 				http.Error(w, "room code already in use", http.StatusConflict)
 				return
@@ -365,14 +370,19 @@ func (r *relay) currentICE() []iceServer {
 }
 
 func (r *relay) sessionInfo(s *session) map[string]any {
+	r.mu.Lock()
+	expires := s.expires
+	https := s.https
+	xepGach := s.xepGach
+	r.mu.Unlock()
 	transport := "webrtc"
 	ice := r.currentICE()
-	if s.https != nil {
+	if https != nil {
 		transport = "https"
 		ice = []iceServer{}
 	}
-	return map[string]any{"expiresAt": s.expires.UnixMilli(), "iceServers": ice, "transport": transport,
-		"webSocket": s.https != nil && s.https.stream, "xepGach": s.xepGach != nil}
+	return map[string]any{"expiresAt": expires.UnixMilli(), "iceServers": ice, "transport": transport,
+		"webSocket": https != nil && https.stream, "xepGach": xepGach != nil}
 }
 
 // drainWindow is how long a standing session stays unclaimable after its
@@ -429,10 +439,24 @@ const (
 )
 
 func clientIP(q *http.Request) string {
-	if host, _, err := net.SplitHostPort(q.RemoteAddr); err == nil {
-		return host
+	host, _, err := net.SplitHostPort(q.RemoteAddr)
+	if err != nil {
+		host = q.RemoteAddr
 	}
-	return q.RemoteAddr
+	// Behind the cloudflared tunnel every request arrives from the local
+	// proxy, so RemoteAddr is loopback for everyone and per-IP limits
+	// (the key/code guess lockout) would lump all buyers into one bucket
+	// that anyone can poison. Cloudflare stamps the real visitor address
+	// in CF-Connecting-IP; trust it only when the direct peer is loopback
+	// (the tunnel on this machine), never from a direct internet peer.
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		if cf := strings.TrimSpace(q.Header.Get("CF-Connecting-IP")); cf != "" {
+			if parsed := net.ParseIP(cf); parsed != nil {
+				return cf
+			}
+		}
+	}
+	return host
 }
 
 // codeFailCount prunes expired failures for ip and returns how many remain.
@@ -496,6 +520,7 @@ func (r *relay) claim(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	s.controller = body.Controller
+	s.claimedAt = time.Now()
 	if s.https != nil {
 		s.https.lastViewer = time.Now()
 	}
@@ -553,6 +578,7 @@ func (r *relay) claimByCode(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	s.controller = body.Controller
+	s.claimedAt = time.Now()
 	s.keyID = ""
 	if s.https != nil {
 		s.https.lastViewer = time.Now()
