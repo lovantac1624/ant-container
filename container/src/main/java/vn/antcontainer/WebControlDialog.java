@@ -113,6 +113,10 @@ final class WebControlDialog {
         regen.setText("Đổi mã truy cập");
         content.addView(regen);
 
+        Button shareAll = new Button(dialogContext);
+        shareAll.setText("Chia sẻ tất cả vùng đang mở");
+        content.addView(shareAll);
+
         TextView status = new TextView(dialogContext);
         status.setPadding(0, padding / 2, 0, padding / 4);
         content.addView(status);
@@ -150,6 +154,7 @@ final class WebControlDialog {
                 standing.setEnabled(!busy);
                 autoShare.setEnabled(true);
                 regen.setEnabled(!busy && !ids.isEmpty());
+                shareAll.setEnabled(!ids.isEmpty());
                 int codePosition = selector.getSelectedItemPosition();
                 if (codePosition >= 0 && codePosition < ids.size()) {
                     String code = roomCodeFor(prefs, ids.get(codePosition), false);
@@ -227,6 +232,26 @@ final class WebControlDialog {
             });
             main.removeCallbacks(refresh);
             refresh.run();
+        });
+        shareAll.setOnClickListener(view -> {
+            String publisherKey = key.getText().toString().trim();
+            if (publisherKey.length() < 24 || publisherKey.length() > 512 || publisherKey.matches("(?s).*\\s.*")) {
+                key.setError("Nhập khóa tạo phiên do máy chủ cấp.");
+                return;
+            }
+            String address = server.getText().toString().trim();
+            try {
+                new WebControlSignaling(address);
+            } catch (IOException error) {
+                server.setError(error.getMessage());
+                return;
+            }
+            prefs.edit().putString(LAST_SERVER, address).putString(PUBLISHER_KEY, publisherKey).apply();
+            autoShare.setChecked(true);
+            WebControlAutoShare.shareAllOpen(appContext);
+            int count = VirtualDisplayManager.getActiveRegionIds().size();
+            OverlayDisplayContext.showToast(appContext,
+                    "Đã bật chia sẻ thường trực cho " + count + " vùng đang mở.", Toast.LENGTH_SHORT);
         });
         copy.setOnClickListener(view -> {
             int selected = selector.getSelectedItemPosition();

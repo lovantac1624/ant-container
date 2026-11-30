@@ -53,6 +53,15 @@ final class WebControlAutoShare {
         }, 5, 60, TimeUnit.SECONDS);
     }
 
+    /** Starts standing sharing for every currently open display; used by the
+     * dialog's share-all button. start() applies all the usual guards, so
+     * regions already sharing are skipped. */
+    static void shareAllOpen(Context appContext) {
+        for (int regionId : VirtualDisplayManager.getActiveRegionIds()) {
+            WORKER.execute(() -> start(appContext, regionId));
+        }
+    }
+
     private static void start(Context appContext, int regionId) {
         if (!STARTING.add(regionId)) return;
         try {
