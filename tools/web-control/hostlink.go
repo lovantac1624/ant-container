@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"time"
 )
@@ -47,6 +48,9 @@ func (r *relay) queueOpenRegion(region int) {
 
 // hostPoll is the app's long-poll: it marks the host reachable, then waits
 // until an open command is queued or the wait elapses (204: poll again).
+// Responses also carry the current watch-region set (regions with
+// view-only watchers) whenever it changed since the last report, so the
+// app knows where to publish preview snapshots.
 func (r *relay) hostPoll(w http.ResponseWriter, q *http.Request) {
 	if !tokenMatches(r.publisherKey, q) {
 		http.Error(w, "publisher key rejected", http.StatusUnauthorized)
@@ -54,13 +58,33 @@ func (r *relay) hostPoll(w http.ResponseWriter, q *http.Request) {
 	}
 	deadline := time.Now().Add(hostPollWait)
 	for {
+		r.mu.Lock()
+		watch := r.watchRegionsLocked()
+		r.mu.Unlock()
+		// The empty set's signature is the zero value, so a fresh relay
+		// starts out in sync with "nobody is watching".
+		watchSig := ""
+		if len(watch) > 0 {
+			watchSig = fmt.Sprint(watch)
+		}
 		r.hostMu.Lock()
 		r.hostSeen = time.Now()
 		if len(r.hostQueue) > 0 {
 			regions := r.hostQueue
 			r.hostQueue = nil
+			r.watchSent = watchSig
 			r.hostMu.Unlock()
-			writeJSON(w, http.StatusOK, map[string]any{"openRegions": regions})
+			writeJSON(w, http.StatusOK, map[string]any{
+				"openRegions": regions, "watchRegions": watch,
+			})
+			return
+		}
+		if watchSig != r.watchSent {
+			r.watchSent = watchSig
+			r.hostMu.Unlock()
+			writeJSON(w, http.StatusOK, map[string]any{
+				"openRegions": []int{}, "watchRegions": watch,
+			})
 			return
 		}
 		if r.hostSignal == nil {

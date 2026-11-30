@@ -50,6 +50,12 @@ type session struct {
 	// keySince is when the current controller claim started; metered keys
 	// accrue play time from it, settled on renew/disconnect/removal.
 	keySince time.Time
+	// watchers holds view-only tokens (the peek feature): their holders
+	// may read the session's preview snapshots but never send input.
+	watchers map[string]bool
+	// preview is the host's latest snapshot JPEG for watchers.
+	preview   []byte
+	previewAt time.Time
 	// drainingSince marks when the viewer left a standing room. The host
 	// needs a few seconds to notice the dead peer and rotate to a fresh
 	// session; claims in that window would land on the dying session and
@@ -81,6 +87,9 @@ type relay struct {
 	hostQueue  []int
 	hostSignal chan struct{}
 	hostSeen   time.Time
+	// watchSent is the signature of the watch-region set last reported to
+	// the host, so polls only answer early when it actually changes.
+	watchSent string
 }
 
 func main() {
@@ -164,6 +173,10 @@ func (r *relay) handler() http.Handler {
 	mux.HandleFunc("POST /api/keys/{key}/claim", r.claimByKey)
 	mux.HandleFunc("POST /api/keys/{key}/info", r.keyInfoByKey)
 	mux.HandleFunc("POST /api/keys/{key}/open", r.openByKey)
+	mux.HandleFunc("POST /api/keys/{key}/watch", r.claimWatch)
+	mux.HandleFunc("POST /api/sessions/{id}/preview", r.publishPreview)
+	mux.HandleFunc("GET /api/sessions/{id}/preview.jpg", r.servePreview)
+	mux.HandleFunc("DELETE /api/sessions/{id}/watch", r.leaveWatch)
 	mux.HandleFunc("POST /api/host/poll", r.hostPoll)
 	mux.HandleFunc("GET /api/admin/keys", r.adminListKeys)
 	mux.HandleFunc("POST /api/admin/keys", r.adminCreateKey)

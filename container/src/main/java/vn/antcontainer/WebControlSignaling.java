@@ -149,6 +149,11 @@ final class WebControlSignaling {
         return requestBytes("POST", room.endpoint + "/frame", room.hostToken, jpeg, "image/jpeg");
     }
 
+    /** Publishes a view-only preview snapshot for watchers of this room. */
+    void uploadPreview(Room room, byte[] jpeg) throws IOException {
+        requestBytes("POST", room.endpoint + "/preview", room.hostToken, jpeg, "image/jpeg");
+    }
+
     WebControlFrameSocket openFrameSocket(Room room, Consumer<ByteBuffer> input) throws InterruptedException {
         return WebControlFrameSocket.open(origin + room.endpoint + "/publisher", room.hostToken, input);
     }

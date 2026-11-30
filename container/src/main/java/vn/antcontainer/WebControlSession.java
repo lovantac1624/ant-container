@@ -118,6 +118,10 @@ final class WebControlSession {
     private volatile int statsHeadroomChecks;
     private volatile boolean gpuFramesReceived;
     private final AtomicLong framesDelivered = new AtomicLong();
+    // View-only preview snapshots: published at most every 5 s, and only
+    // while the relay reports watchers for this region.
+    private long lastPreviewAt;
+    private volatile boolean previewBusy;
     private volatile long sessionStartedAt;
     private volatile long iceReadyMs = -1;
     private volatile String capturePath = "none";
@@ -314,7 +318,7 @@ final class WebControlSession {
             } while (answer == null);
             SessionDescription remote = answer;
             sdp(observer -> rtc.setRemoteDescription(observer, remote), false);
-            captureUntilClosed(peer, source, width, height, egl.getEglBaseContext());
+            captureUntilClosed(peer, source, width, height, egl.getEglBaseContext(), room);
         } catch (IOException error) {
             if (!stopped.get()) {
                 if (transientFailure()) {
@@ -659,6 +663,21 @@ final class WebControlSession {
                     } else {
                         actions = signaling.sendHttpsFrame(room, packet);
                     }
+                    // The HTTPS path already produces JPEGs: reuse one as
+                    // the watcher preview every few seconds while watched.
+                    if (now - lastPreviewAt >= 5_000 && WebControlHostLink.isWatchWanted(regionId)) {
+                        lastPreviewAt = now;
+                        byte[] snapshot = packet;
+                        Thread previewThread = new Thread(() -> {
+                            try {
+                                signaling.uploadPreview(room, snapshot);
+                            } catch (Exception ignored) {
+                                // Best-effort, like the WebRTC preview tap.
+                            }
+                        }, "AntWebPreview");
+                        previewThread.setDaemon(true);
+                        previewThread.start();
+                    }
                     framesDelivered.incrementAndGet();
                     lastFrame = now;
                     setInputEnabled(true);
@@ -693,7 +712,8 @@ final class WebControlSession {
     }
 
     private void captureUntilClosed(PeerConnection peer, VideoSource source, int width, int height,
-                                    EglBase.Context eglContext) throws InterruptedException, IOException {
+                                    EglBase.Context eglContext, WebControlSignaling.Room room)
+            throws InterruptedException, IOException {
         ByteBuffer rgba = ByteBuffer.allocateDirect(Math.multiplyExact(Math.multiplyExact(width, height), 4));
         long waitSince = SystemClock.elapsedRealtime();
         long lastFrame = 0;
@@ -772,6 +792,7 @@ final class WebControlSession {
                 }
                 if (display.capture(rgba)) {
                     sendFrame(source, rgba, width, height);
+                    maybePublishPreview(room, rgba, width, height);
                     framesDelivered.incrementAndGet();
                     lastFrame = now;
                     setInputEnabled(true);
@@ -786,6 +807,45 @@ final class WebControlSession {
             display.stopGpuCapture();
             source.getCapturerObserver().onCapturerStopped();
         }
+    }
+
+    /**
+     * Taps the CPU capture stream for a watcher preview: throttled, off
+     * the capture thread, and only while someone is actually watching.
+     * The GPU zero-copy path has no CPU frames to tap, so watchers of a
+     * GPU-captured session simply see no snapshots.
+     */
+    private void maybePublishPreview(WebControlSignaling.Room room, ByteBuffer rgba, int width, int height) {
+        long now = SystemClock.elapsedRealtime();
+        if (previewBusy || now - lastPreviewAt < 5_000) return;
+        if (!WebControlHostLink.isWatchWanted(regionId)) return;
+        lastPreviewAt = now;
+        previewBusy = true;
+        byte[] copy = new byte[rgba.capacity()];
+        ByteBuffer dup = rgba.duplicate();
+        dup.rewind();
+        dup.get(copy);
+        Thread thread = new Thread(() -> {
+            try {
+                Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(copy));
+                double scale = Math.min(1, 640.0 / Math.max(width, height));
+                Bitmap scaled = scale < 1 ? Bitmap.createScaledBitmap(bitmap,
+                        evenDimension(width, scale), evenDimension(height, scale), true) : bitmap;
+                ByteArrayOutputStream jpeg = new ByteArrayOutputStream(64 * 1024);
+                if (scaled.compress(Bitmap.CompressFormat.JPEG, 55, jpeg)) {
+                    signaling.uploadPreview(room, jpeg.toByteArray());
+                }
+                if (scaled != bitmap) scaled.recycle();
+                bitmap.recycle();
+            } catch (Exception ignored) {
+                // Preview is best-effort; the control stream never depends on it.
+            } finally {
+                previewBusy = false;
+            }
+        }, "AntWebPreview");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     private static void sendFrame(VideoSource source, ByteBuffer rgba, int width, int height) {

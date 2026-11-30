@@ -53,11 +53,15 @@ button:disabled { color: #788095; cursor: default; }
 .machines-actions button[data-active="true"] { border-color: var(--accent); color: var(--accent); }
 .stage { background: #090b10; }
 .stage iframe { display: block; width: 100%; border: 0; background: #090b10; }
-.stage[data-mode="list"] iframe, .stage[data-mode="list"] .open-tile { height: min(74dvh, 56rem); }
+.stage[data-mode="list"] iframe, .stage[data-mode="list"] .open-tile, .stage[data-mode="list"] .watch-tile { height: min(74dvh, 56rem); }
 .stage[data-mode="grid"] { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: 2px; }
-.stage[data-mode="grid"] iframe, .stage[data-mode="grid"] .open-tile { height: min(52dvh, 34rem); }
+.stage[data-mode="grid"] iframe, .stage[data-mode="grid"] .open-tile, .stage[data-mode="grid"] .watch-tile { height: min(52dvh, 34rem); }
 .open-tile { display: grid; place-items: center; align-content: center; gap: .8rem; padding: 1rem; background: #090b10; color: var(--muted); text-align: center; }
 .open-tile p { margin: 0; line-height: 1.45; }
+.watch-tile { position: relative; display: grid; place-items: center; background: #090b10; color: var(--muted); text-align: center; overflow: hidden; }
+.watch-tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.watch-tile p { position: relative; margin: 0; padding: .4rem .6rem; background: rgba(9, 11, 16, .72); line-height: 1.45; }
+.watch-tile button { position: relative; margin-top: .5rem; }
 
 body.embed .shell { max-width: none; padding: 0; }
 body.embed header, body.embed .join, body.embed .machines { display: none; }

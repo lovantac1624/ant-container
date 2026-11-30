@@ -29,8 +29,18 @@ final class WebControlHostLink {
     // MainActivity.EXTRA_LAUNCH_REGION (private to the activity).
     private static final String EXTRA_LAUNCH_REGION = "launch_region";
     private static boolean installed;
+    // Regions whose live sessions currently have view-only watchers, as
+    // last reported by the host poll; WebControlSession checks this before
+    // spending cycles on preview snapshots.
+    private static final java.util.Set<Integer> watchRegions = new java.util.HashSet<>();
 
     private WebControlHostLink() {}
+
+    static boolean isWatchWanted(int regionId) {
+        synchronized (watchRegions) {
+            return watchRegions.contains(regionId);
+        }
+    }
 
     static synchronized void install(Context appContext) {
         if (installed) return;
@@ -112,10 +122,20 @@ final class WebControlHostLink {
                 }
                 body = buffer.toString(StandardCharsets.UTF_8.name());
             }
-            JSONArray regions = new JSONObject(body).optJSONArray("openRegions");
+            JSONObject payload = new JSONObject(body);
+            JSONArray regions = payload.optJSONArray("openRegions");
             if (regions != null) {
                 for (int i = 0; i < regions.length(); i++) {
                     openRegion(appContext, regions.optInt(i));
+                }
+            }
+            JSONArray watched = payload.optJSONArray("watchRegions");
+            if (watched != null) {
+                synchronized (watchRegions) {
+                    watchRegions.clear();
+                    for (int i = 0; i < watched.length(); i++) {
+                        watchRegions.add(watched.optInt(i));
+                    }
                 }
             }
             return status;

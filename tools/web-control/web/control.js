@@ -572,6 +572,89 @@ async function claimByKey(keyValue, regionId = 0) {
   startKeyCountdown();
 }
 
+// claimWatch registers a view-only watcher on a region's live session:
+// the page receives snapshots of the machine's screen without taking its
+// controller slot, so it can peek while someone else plays.
+async function claimWatch(keyValue, regionId = 0) {
+  const response = await fetch(`/api/keys/${encodeURIComponent(keyValue)}/watch`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ region: regionId }), signal: aborter.signal,
+  });
+  if (response.status === 404) {
+    const offline = new Error("Máy đang ngoại tuyến nên chưa xem được.");
+    offline.offline = true;
+    throw offline;
+  }
+  if (response.status === 403) {
+    const text = await response.text();
+    if (text.includes("outside window")) throw windowClosedError(keyWindow);
+    throw deadKeyError(text);
+  }
+  if (response.status === 429) throw new Error("Bạn đã thử quá nhiều lần. Đợi ít phút rồi thử lại.");
+  if (!response.ok) throw new Error("Không kết nối được tới máy chủ.");
+  return response.json();
+}
+
+// createWatchView polls a watched session's preview snapshots into an
+// img element. When the session rotates (the phone restarts sharing) it
+// re-claims the watch against the region's current session a few times
+// before giving up. stop() releases the watch on the server.
+function createWatchView(keyValue, regionId, img, onMessage) {
+  let stopped = false, timer = 0, sessionId = "", token = "", url = "", failures = 0;
+  async function tick() {
+    if (stopped) return;
+    try {
+      if (!token) {
+        const data = await claimWatch(keyValue, regionId);
+        sessionId = data.id;
+        token = data.watchToken;
+      }
+      const response = await fetch(`/api/sessions/${sessionId}/preview.jpg`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (response.status === 404) {
+        token = "";
+        sessionId = "";
+        if (++failures > 5) {
+          onMessage("Máy đã ngắt chia sẻ nên phiên xem kết thúc.");
+          stop();
+          return;
+        }
+      } else if (response.ok) {
+        failures = 0;
+        const blob = await response.blob();
+        const next = URL.createObjectURL(blob);
+        img.src = next;
+        img.hidden = false;
+        if (url) URL.revokeObjectURL(url);
+        url = next;
+      }
+      // 204: the phone has not published a snapshot yet — keep waiting.
+    } catch (error) {
+      if (error.keyDead || error.windowClosed) {
+        onMessage(error.message);
+        stop();
+        return;
+      }
+      // Transient failures retry on the next tick.
+    }
+    if (!stopped) timer = setTimeout(tick, 2_500);
+  }
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    clearTimeout(timer);
+    if (url) URL.revokeObjectURL(url);
+    if (sessionId && token) {
+      fetch(`/api/sessions/${sessionId}/watch`, {
+        method: "DELETE", headers: { Authorization: `Bearer ${token}` }, keepalive: true,
+      }).catch(() => {});
+    }
+  }
+  tick();
+  return { stop };
+}
+
 // fetchKeyInfo lists the regions a key rents (with live flags) without
 // claiming any of them; the hub uses it to lay out the buyer's machines.
 async function fetchKeyInfo(keyValue) {
@@ -602,7 +685,68 @@ async function enterWithKey(keyValue) {
     showOpenPrompt(keyValue, only);
     return;
   }
-  await claimByKey(keyValue, only?.region ?? 0);
+  try {
+    await claimByKey(keyValue, only?.region ?? 0);
+  } catch (error) {
+    // Someone else is playing this machine: offer the view-only peek
+    // instead of a dead end.
+    if (error.conflict && only) {
+      showWatchPrompt(keyValue, only);
+      return;
+    }
+    throw error;
+  }
+}
+
+let pendingWatch = null;
+let singleWatch = null;
+
+function showWatchPrompt(keyValue, entry) {
+  pendingWatch = { key: keyValue, region: entry.region, label: regionLabel(entry) };
+  pendingOpen = null;
+  try { localStorage.setItem("ant-customer-key", keyValue); } catch { /* storage unavailable */ }
+  join.hidden = true;
+  openText.textContent = `${regionLabel(entry)} đang có người khác điều khiển. Bạn có thể xem trực tiếp (chỉ xem) trong lúc chờ họ thoát ra.`;
+  openError.textContent = "";
+  openButton.disabled = false;
+  openButton.textContent = "Xem máy (chỉ xem)";
+  openPrompt.hidden = false;
+  setStatus("waiting", "Máy đang bận");
+  notice.hidden = true;
+}
+
+function startSingleWatch() {
+  const { key: keyValue, region: regionId, label } = pendingWatch;
+  pendingWatch = null;
+  openPrompt.hidden = true;
+  workspaceEl.hidden = false;
+  machinesEl.hidden = true;
+  video.hidden = true;
+  frameImage.hidden = true;
+  notice.textContent = "Đang chờ hình xem trước từ máy…";
+  notice.hidden = false;
+  back.disabled = true;
+  disconnect.disabled = false;
+  setStatus("connected", `Đang xem ${label} (chỉ xem)`);
+  singleWatch = createWatchView(keyValue, regionId, frameImage, message => {
+    stopSingleWatch(message);
+  });
+  frameImage.addEventListener("load", function onLoad() {
+    notice.hidden = true;
+    frameImage.removeEventListener("load", onLoad);
+  });
+}
+
+function stopSingleWatch(message) {
+  singleWatch?.stop();
+  singleWatch = null;
+  frameImage.removeAttribute("src");
+  frameImage.hidden = true;
+  video.hidden = false;
+  workspaceEl.hidden = true;
+  disconnect.disabled = true;
+  showJoinForm();
+  if (message) joinError.textContent = message;
 }
 
 // regionLabel is how a machine is named for buyers: its in-app name when
@@ -647,6 +791,7 @@ let pendingOpen = null;
 
 function showOpenPrompt(keyValue, entry) {
   pendingOpen = { key: keyValue, region: entry.region };
+  pendingWatch = null;
   try { localStorage.setItem("ant-customer-key", keyValue); } catch { /* storage unavailable */ }
   join.hidden = true;
   openText.textContent = `${regionLabel(entry)} của key này đang tắt. Bấm "Mở máy" để mở vùng ngay trên điện thoại — máy chia sẻ xong trang sẽ tự kết nối.`;
@@ -659,6 +804,10 @@ function showOpenPrompt(keyValue, entry) {
 }
 
 openButton.addEventListener("click", async () => {
+  if (pendingWatch) {
+    startSingleWatch();
+    return;
+  }
   if (!pendingOpen) return;
   const { key: keyValue, region: regionId } = pendingOpen;
   openButton.disabled = true;
@@ -1096,6 +1245,13 @@ function hubTile(entry) {
   if (entry.live) { // live but held by another viewer
     tile.dataset.kind = "busy";
     label.textContent = `${regionLabel(entry)} đang có người khác điều khiển. Đợi họ thoát ra rồi quay lại.`;
+    const watchButton = document.createElement("button");
+    watchButton.type = "button";
+    watchButton.textContent = "Xem trực tiếp (chỉ xem)";
+    watchButton.addEventListener("click", () => {
+      tile.replaceWith(hubWatchTile(entry));
+    });
+    tile.append(watchButton);
     return tile;
   }
   tile.dataset.kind = "off";
@@ -1141,6 +1297,36 @@ function hubTile(entry) {
   return tile;
 }
 
+// hubWatchTile is the busy machine's peek view: preview snapshots in
+// place of the control stream, with a way back to the busy placeholder.
+function hubWatchTile(entry) {
+  const tile = document.createElement("div");
+  tile.className = "watch-tile";
+  tile.dataset.region = entry.region;
+  tile.dataset.kind = "watch";
+  const img = document.createElement("img");
+  img.alt = regionLabel(entry);
+  img.hidden = true;
+  const note = document.createElement("p");
+  note.textContent = `Đang xem ${regionLabel(entry)} (chỉ xem) — đang chờ hình…`;
+  const view = createWatchView(hub.key, entry.region, img, message => {
+    note.textContent = message;
+  });
+  tile._watchView = view;
+  img.addEventListener("load", () => {
+    note.textContent = `Đang xem ${regionLabel(entry)} — chỉ xem, không điều khiển được.`;
+  });
+  const stopButton = document.createElement("button");
+  stopButton.type = "button";
+  stopButton.textContent = "Ngừng xem";
+  stopButton.addEventListener("click", () => {
+    view.stop();
+    tile.replaceWith(hubTile(entry));
+  });
+  tile.append(img, note, stopButton);
+  return tile;
+}
+
 // renderHubStage syncs the stage with the hub state tile by tile, so a
 // machine flipping online or offline never reloads the other machines'
 // live streams.
@@ -1153,13 +1339,17 @@ function renderHubStage() {
     const regionId = Number(child.dataset.region);
     const entry = byRegion.get(regionId);
     if (!entry || !shown.includes(entry)) {
+      child._watchView?.stop();
       child.remove();
       continue;
     }
     // A live tile this page already holds is never swapped for the busy
     // placeholder: from the server's side our own claim looks "busy" too.
+    // A watch tile is kept while its machine stays live: peeking is the
+    // buyer's explicit choice, not a state the sync should undo.
     let wantKind;
     if (hub.window && !hub.window.active) wantKind = "window";
+    else if (child.dataset.kind === "watch" && entry.live) wantKind = "watch";
     else if (!entry.live) wantKind = "off";
     else if (entry.busy && child.dataset.kind !== "live") wantKind = "busy";
     else wantKind = "live";
@@ -1167,6 +1357,7 @@ function renderHubStage() {
     // it must gain or lose its remote-open button.
     const staleOff = wantKind === "off" && Boolean(child.querySelector("button")) !== hub.hostOnline;
     if (child.dataset.kind !== wantKind || staleOff) {
+      child._watchView?.stop();
       child.replaceWith(hubTile(entry));
     }
   }
@@ -1207,6 +1398,7 @@ window.addEventListener("message", event => {
 function exitHub(message) {
   if (!hub) return;
   clearInterval(hub.statusTimer);
+  for (const child of stage.children) child._watchView?.stop();
   hub = null;
   clearInterval(keyTimer);
   clearTimeout(keyEndTimer);
@@ -1232,6 +1424,10 @@ fullscreenButton.addEventListener("click", () => {
 
 back.addEventListener("click", () => { cancelPointer(); send("back"); });
 disconnect.addEventListener("click", () => {
+  if (singleWatch) {
+    stopSingleWatch("");
+    return;
+  }
   userEnded = true;
   end(roomCode || customerKey
     ? "Đã ngắt điều khiển. Tải lại trang và nhập mã để kết nối lại."
