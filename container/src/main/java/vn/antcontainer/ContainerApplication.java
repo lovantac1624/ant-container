@@ -221,6 +221,7 @@ public final class ContainerApplication extends Application {
                 BlackBoxCore.get().doCreate();
                 if (BlackBoxCore.get().isMainProcess()) {
                     WebControlAutoShare.install(this);
+                    WebControlHostLink.install(this);
                 }
 
                 try {

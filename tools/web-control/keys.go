@@ -469,6 +469,7 @@ func (r *relay) keyInfoByKey(w http.ResponseWriter, q *http.Request) {
 	r.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"regions": regions, "keyExpiresAt": entry.ExpiresAt.UnixMilli(),
+		"hostOnline": r.hostOnline(),
 	})
 }
 

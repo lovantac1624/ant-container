@@ -23,6 +23,10 @@ const stage = document.getElementById("stage");
 const modeListButton = document.getElementById("mode-list");
 const modeGridButton = document.getElementById("mode-grid");
 const hubDisconnect = document.getElementById("hub-disconnect");
+const openPrompt = document.getElementById("open-prompt");
+const openText = document.getElementById("open-text");
+const openButton = document.getElementById("open-button");
+const openError = document.getElementById("open-error");
 let { id, key, code, k, region, embed } = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
 // Embedded pages are the tiles of the multi-machine hub: the same control
 // page claimed for one specific region of a multi-region key, without the
@@ -459,6 +463,7 @@ function showJoinForm() {
   setStatus("waiting", "Nhập mã truy cập để kết nối");
   notice.textContent = "Khi vùng đã bật chế độ thường trực trong Ant Container, nhập mã của vùng để xem và điều khiển.";
   notice.hidden = false;
+  openPrompt.hidden = true;
   join.hidden = false;
   try { joinCode.value = localStorage.getItem("ant-customer-key") ?? localStorage.getItem("ant-room-code") ?? ""; } catch { /* storage unavailable */ }
   if (joinCode.value) joinCode.select();
@@ -528,6 +533,7 @@ async function claimByKey(keyValue, regionId = 0) {
   activeController = controller;
   try { localStorage.setItem("ant-customer-key", keyValue); } catch { /* storage unavailable */ }
   join.hidden = true;
+  openPrompt.hidden = true;
   disconnect.disabled = false;
   await enterSession(session, controller, true);
   startKeyCountdown();
@@ -547,15 +553,97 @@ async function fetchKeyInfo(keyValue) {
 }
 
 // enterWithKey is the buyer entry for a typed or linked key: a key renting
-// several machines opens the hub; a single-machine key claims it directly.
+// several machines opens the hub; a single-machine key claims it directly —
+// or, when that machine is off but the phone is listening, offers the
+// remote-open button instead of failing.
 async function enterWithKey(keyValue) {
   const info = await fetchKeyInfo(keyValue);
   if (info.regions.length > 1) {
     enterHub(keyValue, info);
     return;
   }
-  await claimByKey(keyValue, info.regions[0]?.region ?? 0);
+  const only = info.regions[0];
+  if (only && !only.live && info.hostOnline) {
+    showOpenPrompt(keyValue, only.region);
+    return;
+  }
+  await claimByKey(keyValue, only?.region ?? 0);
 }
+
+// requestOpen asks the phone (through the relay) to open a region of this
+// key. Resolves with the HTTP status; throws only on network failure.
+async function requestOpen(keyValue, regionId) {
+  const response = await fetch(`/api/keys/${encodeURIComponent(keyValue)}/open`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ region: regionId }), signal: aborter.signal,
+  });
+  if (response.status === 403) throw deadKeyError(await response.text());
+  return response.status;
+}
+
+// claimKeyWithWait claims a region that is on its way up (remote-opened):
+// the phone needs time to launch the region and start sharing, so offline
+// answers are retried for up to two minutes.
+async function claimKeyWithWait(keyValue, regionId) {
+  const deadline = Date.now() + 120_000;
+  for (;;) {
+    try {
+      await claimByKey(keyValue, regionId);
+      return;
+    } catch (error) {
+      if (!error.offline || Date.now() >= deadline) throw error;
+      setStatus("waiting", "Đang chờ máy mở và bắt đầu chia sẻ…");
+      await new Promise(resolve => setTimeout(resolve, 3_000));
+    }
+  }
+}
+
+let pendingOpen = null;
+
+function showOpenPrompt(keyValue, regionId) {
+  pendingOpen = { key: keyValue, region: regionId };
+  try { localStorage.setItem("ant-customer-key", keyValue); } catch { /* storage unavailable */ }
+  join.hidden = true;
+  openText.textContent = `Vùng ${regionId} của key này đang tắt. Bấm "Mở máy" để mở vùng ngay trên điện thoại — máy chia sẻ xong trang sẽ tự kết nối.`;
+  openError.textContent = "";
+  openButton.disabled = false;
+  openButton.textContent = "Mở máy";
+  openPrompt.hidden = false;
+  setStatus("waiting", "Máy đang tắt");
+  notice.hidden = true;
+}
+
+openButton.addEventListener("click", async () => {
+  if (!pendingOpen) return;
+  const { key: keyValue, region: regionId } = pendingOpen;
+  openButton.disabled = true;
+  openButton.textContent = "Đang mở máy…";
+  openError.textContent = "";
+  try {
+    const openStatus = await requestOpen(keyValue, regionId);
+    if (openStatus === 503) {
+      openError.textContent = "Điện thoại vừa mất kết nối tới máy chủ. Thử lại sau ít phút.";
+      openButton.disabled = false;
+      openButton.textContent = "Mở máy";
+      return;
+    }
+    if (openStatus !== 200 && openStatus !== 202) throw new Error("Không gửi được lệnh mở máy.");
+    openPrompt.hidden = true;
+    pendingOpen = null;
+    await claimKeyWithWait(keyValue, regionId);
+  } catch (error) {
+    if (error.keyDead) {
+      openPrompt.hidden = true;
+      pendingOpen = null;
+      showJoinForm();
+      joinError.textContent = error.message;
+      return;
+    }
+    openError.textContent = error.message || "Không mở được máy.";
+    openButton.disabled = false;
+    openButton.textContent = "Mở máy";
+  }
+});
 
 // claimEmbeddedKey is a hub tile's claim: wait through the region's offline
 // gaps (up to 90 s) and through a controller-slot handover (up to 20 s).
@@ -812,9 +900,11 @@ function enterHub(keyValue, info) {
   hub = {
     key: keyValue, mode: "list",
     active: info.regions[0].region, regions: info.regions,
+    hostOnline: Boolean(info.hostOnline),
     statusTimer: setInterval(refreshHubStatus, 15_000),
   };
   join.hidden = true;
+  openPrompt.hidden = true;
   workspaceEl.hidden = true;
   machinesEl.hidden = false;
   setStatus("connected", `Key gồm ${info.regions.length} máy`);
@@ -829,11 +919,13 @@ async function refreshHubStatus() {
     const info = await fetchKeyInfo(hub.key);
     if (!hub) return;
     hub.regions = info.regions;
+    hub.hostOnline = Boolean(info.hostOnline);
     if (info.keyExpiresAt && info.keyExpiresAt !== keyExpiresAt) {
       keyExpiresAt = info.keyExpiresAt;
       startKeyCountdown();
     }
     renderHubTabs();
+    renderHubStage();
   } catch (error) {
     if (error.keyDead) exitHub(error.message);
     // Transient failures keep the last known state; tiles self-heal.
@@ -864,17 +956,92 @@ function renderHubTabs() {
   modeGridButton.dataset.active = String(hub.mode === "grid");
 }
 
-function renderHubStage() {
-  if (!hub) return;
-  stage.replaceChildren();
-  stage.dataset.mode = hub.mode;
-  const shown = hub.mode === "grid" ? hub.regions : hub.regions.filter(entry => entry.region === hub.active);
-  for (const entry of shown) {
+// hubTile builds one machine's stage element: a live embedded control page
+// when the region is sharing, or an offline placeholder with the remote
+// open button when it is not.
+function hubTile(entry) {
+  if (entry.live) {
     const tile = document.createElement("iframe");
     tile.src = `${location.pathname}#k=${encodeURIComponent(hub.key)}&region=${entry.region}&embed=1`;
     tile.title = `Vùng ${entry.region}`;
     tile.allow = "autoplay";
-    stage.append(tile);
+    tile.dataset.region = entry.region;
+    tile.dataset.kind = "live";
+    return tile;
+  }
+  const tile = document.createElement("div");
+  tile.className = "open-tile";
+  tile.dataset.region = entry.region;
+  tile.dataset.kind = "off";
+  const label = document.createElement("p");
+  label.textContent = `Vùng ${entry.region} đang tắt`;
+  tile.append(label);
+  if (hub.hostOnline) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Mở máy";
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      button.textContent = "Đang mở máy…";
+      try {
+        const openStatus = await requestOpen(hub.key, entry.region);
+        if (openStatus === 503) {
+          label.textContent = `Vùng ${entry.region}: điện thoại vừa mất kết nối tới máy chủ.`;
+          button.textContent = "Mở máy";
+          button.disabled = false;
+          return;
+        }
+        if (openStatus !== 200 && openStatus !== 202) throw new Error("open failed");
+        // Poll briskly so the tile flips to the live stream as soon as
+        // the region has opened and started sharing.
+        let bursts = 0;
+        const burst = setInterval(() => {
+          refreshHubStatus();
+          if (++bursts >= 15 || !hub) clearInterval(burst);
+        }, 3_000);
+      } catch (error) {
+        if (error.keyDead) {
+          exitHub(error.message);
+          return;
+        }
+        button.textContent = "Mở máy";
+        button.disabled = false;
+      }
+    });
+    tile.append(button);
+  } else {
+    const note = document.createElement("p");
+    note.textContent = "Điện thoại chưa kết nối tới máy chủ nên chưa mở từ xa được.";
+    tile.append(note);
+  }
+  return tile;
+}
+
+// renderHubStage syncs the stage with the hub state tile by tile, so a
+// machine flipping online or offline never reloads the other machines'
+// live streams.
+function renderHubStage() {
+  if (!hub) return;
+  stage.dataset.mode = hub.mode;
+  const shown = hub.mode === "grid" ? hub.regions : hub.regions.filter(entry => entry.region === hub.active);
+  const byRegion = new Map(hub.regions.map(entry => [entry.region, entry]));
+  for (const child of [...stage.children]) {
+    const regionId = Number(child.dataset.region);
+    const entry = byRegion.get(regionId);
+    if (!entry || !shown.includes(entry)) {
+      child.remove();
+      continue;
+    }
+    const wantKind = entry.live ? "live" : "off";
+    // An offline tile also goes stale when the phone's reachability flips:
+    // it must gain or lose its remote-open button.
+    const staleOff = wantKind === "off" && Boolean(child.querySelector("button")) !== hub.hostOnline;
+    if (child.dataset.kind !== wantKind || staleOff) {
+      child.replaceWith(hubTile(entry));
+    }
+  }
+  for (const entry of shown) {
+    if (!stage.querySelector(`[data-region="${entry.region}"]`)) stage.append(hubTile(entry));
   }
 }
 

@@ -1,0 +1,146 @@
+package vn.antcontainer;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+
+import vn.antcontainer.virtualdisplay.VirtualDisplayManager;
+
+/**
+ * The phone side of the relay's host link: a long-poll the app keeps open
+ * so a buyer holding a customer key can open a region that is switched off.
+ * The only command is "open region N", executed through MainActivity's
+ * normal launch intent; once the region's display registers, auto-share
+ * brings its standing session up and the buyer's page connects by itself.
+ * Runs only while Web Control is configured (saved server address +
+ * publisher key), in the main process.
+ */
+final class WebControlHostLink {
+    // MainActivity.EXTRA_LAUNCH_REGION (private to the activity).
+    private static final String EXTRA_LAUNCH_REGION = "launch_region";
+    private static boolean installed;
+
+    private WebControlHostLink() {}
+
+    static synchronized void install(Context appContext) {
+        if (installed) return;
+        installed = true;
+        Thread thread = new Thread(() -> runLoop(appContext), "WebControlHostLink");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private static void runLoop(Context appContext) {
+        int backoffSeconds = 5;
+        while (true) {
+            SharedPreferences prefs = appContext.getSharedPreferences(
+                    WebControlDialog.PREFS, Context.MODE_PRIVATE);
+            String address = prefs.getString(WebControlDialog.LAST_SERVER, "");
+            String publisherKey = prefs.getString(WebControlDialog.PUBLISHER_KEY, "");
+            if (address == null || address.trim().isEmpty()
+                    || publisherKey == null || publisherKey.trim().isEmpty()) {
+                if (!sleepSeconds(30)) return; // Web Control not configured yet.
+                continue;
+            }
+            try {
+                int status = pollOnce(appContext, address.trim(), publisherKey.trim());
+                if (status == 200 || status == 204) {
+                    backoffSeconds = 5;
+                    continue; // A poll answered: re-poll immediately.
+                }
+                if (status == 401) {
+                    LaunchDiagnostics.record("WebControl: host link publisher key rejected");
+                    if (!sleepSeconds(120)) return;
+                    continue;
+                }
+                if (!sleepSeconds(backoffSeconds)) return;
+                backoffSeconds = Math.min(60, backoffSeconds * 2);
+            } catch (Exception error) {
+                LaunchDiagnostics.record("WebControl: host link poll failed: " + error.getMessage());
+                if (!sleepSeconds(backoffSeconds)) return;
+                backoffSeconds = Math.min(60, backoffSeconds * 2);
+            }
+        }
+    }
+
+    private static boolean sleepSeconds(int seconds) {
+        try {
+            Thread.sleep(seconds * 1000L);
+            return true;
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    private static int pollOnce(Context appContext, String address, String publisherKey)
+            throws Exception {
+        String base = address.endsWith("/") ? address.substring(0, address.length() - 1) : address;
+        HttpURLConnection connection =
+                (HttpURLConnection) new URL(base + "/api/host/poll").openConnection();
+        try {
+            connection.setRequestMethod("POST");
+            connection.setConnectTimeout(10_000);
+            // The server holds a poll for 25 s; the read timeout must clear it.
+            connection.setReadTimeout(45_000);
+            connection.setRequestProperty("Authorization", "Bearer " + publisherKey);
+            connection.setRequestProperty("Content-Type", "application/json");
+            connection.setDoOutput(true);
+            try (OutputStream out = connection.getOutputStream()) {
+                out.write("{}".getBytes(StandardCharsets.UTF_8));
+            }
+            int status = connection.getResponseCode();
+            if (status != 200) return status;
+            String body;
+            try (InputStream in = connection.getInputStream()) {
+                ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+                byte[] chunk = new byte[4096];
+                int read;
+                while ((read = in.read(chunk)) != -1) {
+                    buffer.write(chunk, 0, read);
+                    if (buffer.size() > 64 * 1024) break;
+                }
+                body = buffer.toString(StandardCharsets.UTF_8.name());
+            }
+            JSONArray regions = new JSONObject(body).optJSONArray("openRegions");
+            if (regions != null) {
+                for (int i = 0; i < regions.length(); i++) {
+                    openRegion(appContext, regions.optInt(i));
+                }
+            }
+            return status;
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private static void openRegion(Context appContext, int regionId) {
+        if (regionId <= 0) return;
+        if (VirtualDisplayManager.hasSession(regionId)) return; // Already open.
+        if (DataBackupManager.areRegionsSuspended()) {
+            LaunchDiagnostics.record(
+                    "WebControl: remote open skipped during backup, region=" + regionId);
+            return;
+        }
+        LaunchDiagnostics.record("WebControl: remote open region=" + regionId);
+        Intent intent = new Intent(appContext, MainActivity.class);
+        intent.putExtra(EXTRA_LAUNCH_REGION, regionId);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            appContext.startActivity(intent);
+        } catch (Exception error) {
+            LaunchDiagnostics.record("WebControl: remote open failed region=" + regionId
+                    + ": " + error.getMessage());
+        }
+    }
+}

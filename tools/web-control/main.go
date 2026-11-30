@@ -72,6 +72,11 @@ type relay struct {
 	keys         *keyStore
 	logDir       string
 	useHTTPS     bool
+
+	hostMu     sync.Mutex
+	hostQueue  []int
+	hostSignal chan struct{}
+	hostSeen   time.Time
 }
 
 func main() {
@@ -154,6 +159,8 @@ func (r *relay) handler() http.Handler {
 	mux.HandleFunc("POST /api/rooms/{code}/claim", r.claimByCode)
 	mux.HandleFunc("POST /api/keys/{key}/claim", r.claimByKey)
 	mux.HandleFunc("POST /api/keys/{key}/info", r.keyInfoByKey)
+	mux.HandleFunc("POST /api/keys/{key}/open", r.openByKey)
+	mux.HandleFunc("POST /api/host/poll", r.hostPoll)
 	mux.HandleFunc("GET /api/admin/keys", r.adminListKeys)
 	mux.HandleFunc("POST /api/admin/keys", r.adminCreateKey)
 	mux.HandleFunc("POST /api/admin/keys/{id}/revoke", r.adminRevokeKey)
