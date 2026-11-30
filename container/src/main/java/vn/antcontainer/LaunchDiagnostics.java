@@ -154,6 +154,8 @@ public final class LaunchDiagnostics {
     private static void captureExceptionTrace(Context context, boolean googleUi) {
         File snapshot = null;
         java.lang.Process reader = null;
+        long dumpBytes = -1L;
+        int dumpLines = -1;
         try {
             long cutoff = logCutoff();
             snapshot = File.createTempFile("account-exception-", ".txt", context.getCacheDir());
@@ -170,11 +172,19 @@ public final class LaunchDiagnostics {
             String trace;
             if (reader.waitFor(5, TimeUnit.SECONDS)) {
                 try (RandomAccessFile input = new RandomAccessFile(snapshot, "r")) {
+                    dumpBytes = input.length();
                     long offset = Math.max(0, input.length() - (googleUi ? 2097152 : 524288));
                     input.seek(offset);
                     byte[] data = new byte[(int) (input.length() - offset)];
                     input.readFully(data);
                     String raw = new String(data, StandardCharsets.UTF_8);
+                    int lines = 0;
+                    for (int i = 0; i < raw.length(); i++) {
+                        if (raw.charAt(i) == '\n') {
+                            lines++;
+                        }
+                    }
+                    dumpLines = lines;
                     trace = googleUi ? AuthenticatorTrace.sanitizeWarnings(raw) : AuthenticatorTrace.sanitize(raw);
                 }
             } else {
@@ -191,7 +201,7 @@ public final class LaunchDiagnostics {
             if (trace.equals(AuthenticatorTrace.EMPTY_GOOGLE_UI)
                     || trace.equals(AuthenticatorTrace.EMPTY_AUTHENTICATOR)) {
                 record("Google exception trace capture EMPTY (no matching log lines); googleUi="
-                        + googleUi);
+                        + googleUi + "; dumpBytes=" + dumpBytes + "; dumpLines=" + dumpLines);
             } else {
                 record("Google exception trace captured; googleUi=" + googleUi + "; code locations only");
             }
