@@ -81,6 +81,14 @@ public class DataBackupArchiveTest {
         writeText(new File(src.bbUserRootDir(), "33/com.google.android.gms/files/fonts/Noto.ttf"), "FONT_SKIP");
         writeText(new File(src.bbUserRootDir(), "33/com.google.android.gms/app_webview_33_gms/cookies"), "WEBVIEW_SKIP");
         assertTrue(DataBackupArchive.shouldSkipVirtualRelativePath("com.google.android.gms/app_webview_33:gms/cookies", false));
+        writeText(new File(src.bbUserRootDir(), "33/com.global.antgameru/no_backup/.webview_33:com.global.antgameru:com.global.antgameru/BrowserMetrics-spare.pma"), "PMA_SKIP");
+        writeText(new File(src.bbUserDeRootDir(), "33/com.google.android.gms/files/locale_patches/locale_split-1-vi.apk"), "LOCALE_SKIP");
+        assertTrue(DataBackupArchive.shouldSkipVirtualRelativePath(
+                "com.global.antgameru/no_backup/.webview_33:x/BrowserMetrics-spare.pma", false));
+        assertTrue(DataBackupArchive.shouldSkipVirtualRelativePath(
+                "com.google.android.gms/files/locale_patches/locale_split-1-vi.apk", false));
+        assertFalse(DataBackupArchive.shouldSkipVirtualRelativePath(
+                "com.global.antgameru/databases/game.db", false));
         writeText(new File(src.bbUserDeRootDir(), "33/com.google.android.gms/files/state.bin"), "DE_STATE");
         writeText(new File(src.bbUserDeRootDir(), "33/com.google.android.gms/app_chimera/big.apk"), "CHIMERA_SKIP");
 
@@ -131,6 +139,8 @@ public class DataBackupArchiveTest {
             assertFalse("Chimera should be skipped: " + p, p.contains("app_chimera"));
             assertFalse("GMS fonts should be skipped: " + p, p.contains("/files/fonts/"));
             assertFalse("WebView cache should be skipped: " + p, p.contains("app_webview"));
+            assertFalse("BrowserMetrics should be skipped: " + p, p.contains("BrowserMetrics"));
+            assertFalse("GMS locale patches should be skipped: " + p, p.contains("locale_patches"));
             assertFalse("river_logs should be skipped: " + p, p.contains("river_logs"));
             assertFalse("shared assets must never be included: " + p, p.contains("/shared/"));
         }

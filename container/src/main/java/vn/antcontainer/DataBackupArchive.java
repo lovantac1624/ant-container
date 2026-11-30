@@ -119,7 +119,10 @@ public final class DataBackupArchive {
     private static final Set<String> SKIPPED_GMS_FILES_SUBDIRS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "fonts",
             "unpacked",
-            "clearcut"
+            "clearcut",
+            // Downloaded language splits (~1.5 MB per region, identical in
+            // every region); GMS fetches them again on demand.
+            "locale_patches"
     )));
 
     private DataBackupArchive() {}
@@ -345,6 +348,12 @@ public final class DataBackupArchive {
         String last = parts[parts.length - 1];
         if (!isDirectory) {
             if (last.endsWith(".lock") || last.endsWith(".tmp") || last.endsWith(".bak")) {
+                return true;
+            }
+            // Chromium WebView metrics scratch files: a fixed 4 MB per WebView
+            // profile in every region (~128 MB across 31 regions of pure
+            // telemetry that Chromium recreates on first use).
+            if (last.startsWith("BrowserMetrics") && last.endsWith(".pma")) {
                 return true;
             }
         }
