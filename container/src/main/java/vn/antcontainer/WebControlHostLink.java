@@ -185,10 +185,29 @@ final class WebControlHostLink {
             return;
         }
         LaunchDiagnostics.record("WebControl: remote close region=" + regionId);
-        // The close path is the floating menu's own; it expects the main
-        // thread, like the broadcast receiver that normally triggers it.
-        new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
-                FloatingBubbleManager.closeRequestedWindow(appContext, regionId, -1));
+        // The close runs on the main thread, like the floating menu's own
+        // close. It must go through closeSingleWindow with the region's
+        // real window entry: the broadcast entry point (closeRequested-
+        // Window) rejects any request whose task id is not the running
+        // window's, so a placeholder id silently closes nothing.
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+            FloatingBubbleManager.WindowEntry target = null;
+            for (FloatingBubbleManager.WindowEntry entry
+                    : RegionSessionCoordinator.getRunningWindowsSnapshot()) {
+                if (entry.regionId == regionId) {
+                    target = entry;
+                    break;
+                }
+            }
+            if (target == null) {
+                SharedPreferences prefs = appContext.getSharedPreferences(
+                        "regions_v1", Context.MODE_PRIVATE);
+                target = new FloatingBubbleManager.WindowEntry(regionId, -1,
+                        RegionGame.get(prefs, regionId),
+                        FloatingBubbleManager.getRegionName(appContext, regionId, null), false);
+            }
+            FloatingBubbleManager.closeSingleWindow(appContext, target);
+        });
     }
 
     private static void openRegion(Context appContext, int regionId) {
@@ -208,6 +227,26 @@ final class WebControlHostLink {
         } catch (Exception error) {
             LaunchDiagnostics.record("WebControl: remote open failed region=" + regionId
                     + ": " + error.getMessage());
+            return;
+        }
+        maximizeWhenShown(regionId);
+    }
+
+    /** A region opened from the web should come up fullscreen, not as a
+     * floating window: once its overlay window exists, restore and
+     * maximize it — the same two steps the app itself takes when a
+     * running region is opened from the floating menu. Launch takes a
+     * few seconds, so the check runs twice. */
+    private static void maximizeWhenShown(int regionId) {
+        android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        for (long delay : new long[]{3_000L, 8_000L}) {
+            main.postDelayed(() -> {
+                vn.antcontainer.virtualdisplay.VirtualDisplayOverlayWindow window =
+                        vn.antcontainer.virtualdisplay.VirtualDisplayOverlayWindow.get(regionId);
+                if (window == null) return;
+                if (window.isMinimized()) window.doRestore();
+                if (!window.isMaximized()) window.toggleMaximize();
+            }, delay);
         }
     }
 }
