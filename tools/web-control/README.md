@@ -55,6 +55,8 @@ Key có hai biến thể bán hàng, đặt lúc tạo và kết hợp được 
 
 Khách còn có **chế độ chỉ xem**: khi máy của key đang có người khác điều khiển (hoặc khách chỉ muốn ngó qua), trang cho xem trực tiếp hình máy dạng ảnh chụp cập nhật vài giây một lần mà không chiếm quyền điều khiển và không trừ giờ chơi — điện thoại chỉ gửi ảnh xem trước cho vùng đang có người xem (đường truyền CPU/HTTPS; phiên dùng GPU zero-copy thì không có ảnh xem trước).
 
+Trang quản lý còn có bảng **Tất cả vùng**: app báo cáo toàn bộ vùng (tên + đang mở hay đang tắt) kèm mỗi lần chờ lệnh, nên /admin liệt kê mọi máy với trạng thái trực tuyến / đang mở / đang tắt và nút **Mở máy / Đóng máy** cho từng vùng — lệnh đóng đi qua cùng kênh chờ lệnh với lệnh mở và app đóng vùng bằng đúng đường đóng của menu nổi.
+
 Trang quản lý ở địa chỉ `/admin` đăng nhập bằng **khóa quản trị riêng** — không phải khóa tạo phiên (khóa tạo phiên nằm trong app và các script, không nên đồng thời là khóa đúc/thu hồi key bán). Máy chủ tự sinh khóa quản trị ở lần chạy đầu và lưu vào `ant-admin.txt` cạnh file exe (bảng trạng thái cũng in ra), hoặc đặt sẵn qua biến môi trường `ANT_WEB_ADMIN_KEY`. Nếu không sinh/lưu được khóa quản trị thì /admin mới quay về dùng khóa tạo phiên như trước.
 
 Về độ tin cậy kết nối: app gia hạn phòng mỗi 4 phút (hạn phòng 15 phút) và tự thử lại có giãn cách khi rớt; máy chủ còn theo dõi kênh lệnh của app — app im lặng quá 3 phút (crash, bị tắt, mất điện thoại) thì các vùng của nó hiện là đang tắt thay vì để khách ghép nối vào phiên chết cho tới khi hết hạn 15 phút.
