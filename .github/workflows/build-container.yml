@@ -1,10 +1,7 @@
 name: Build & Test Ant Container
 
+# Chi chay thu cong tu tab Actions; da tat chay tu dong khi push/PR theo yeu cau cua Joshua.
 on:
-  push:
-    branches: [main, master, develop]
-  pull_request:
-    branches: [main, master, develop]
   workflow_dispatch:
 
 permissions:
