@@ -56,6 +56,7 @@ final class WebControlHostLink {
     private static void runLoop(Context appContext) {
         int backoffSeconds = 5;
         while (true) {
+            AutoBackupManager.maybeRun(appContext);
             SharedPreferences prefs = appContext.getSharedPreferences(
                     WebControlDialog.PREFS, Context.MODE_PRIVATE);
             String address = prefs.getString(WebControlDialog.LAST_SERVER, "");

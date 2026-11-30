@@ -560,6 +560,85 @@ public final class FloatingSettingsDialog {
         root.addView(importCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // Tự động sao lưu định kỳ: công tắc + chu kỳ (bấm để đổi) + lần chạy gần nhất.
+        final boolean[] autoBackupOn = {AutoBackupManager.isEnabled(appCtx)};
+        final int[] autoBackupDays = {AutoBackupManager.intervalDays(appCtx)};
+        LinearLayout autoBackupCard = buildCardContainer(dialogCtx, "#132033", "#253954", density);
+        autoBackupCard.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout autoBackupRow = new LinearLayout(dialogCtx);
+        autoBackupRow.setOrientation(LinearLayout.HORIZONTAL);
+        autoBackupRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout autoBackupTextCol = new LinearLayout(dialogCtx);
+        autoBackupTextCol.setOrientation(LinearLayout.VERTICAL);
+        TextView autoBackupTitle = new TextView(dialogCtx);
+        autoBackupTitle.setText("Tự động sao lưu định kỳ");
+        autoBackupTitle.setTextColor(Color.WHITE);
+        autoBackupTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        autoBackupTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        autoBackupTextCol.addView(autoBackupTitle);
+        TextView autoBackupSub = new TextView(dialogCtx);
+        autoBackupSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        autoBackupSub.setPadding(0, Math.round(2 * density), 0, 0);
+        autoBackupTextCol.addView(autoBackupSub);
+        autoBackupRow.addView(autoBackupTextCol, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch autoBackupSwitch = new Switch(dialogCtx);
+        autoBackupSwitch.setChecked(autoBackupOn[0]);
+        autoBackupSwitch.setContentDescription("Tự động sao lưu định kỳ");
+        autoBackupRow.addView(autoBackupSwitch);
+        autoBackupCard.addView(autoBackupRow);
+
+        TextView autoBackupMeta = new TextView(dialogCtx);
+        autoBackupMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        autoBackupMeta.setTextColor(Color.parseColor("#38BDF8"));
+        autoBackupMeta.setPadding(0, Math.round(6 * density), 0, 0);
+        autoBackupCard.addView(autoBackupMeta);
+
+        final Runnable[] refreshAutoBackup = new Runnable[1];
+        refreshAutoBackup[0] = () -> {
+            if (autoBackupOn[0]) {
+                autoBackupSub.setText("Đang bật · " + AutoBackupManager.intervalLabel(autoBackupDays[0])
+                        + " · chỉ chạy khi không có vùng nào đang mở (bấm để đổi chu kỳ)");
+                autoBackupSub.setTextColor(Color.parseColor("#34D399"));
+                String last = AutoBackupManager.lastResult(appCtx);
+                long lastMs = AutoBackupManager.lastAttemptMs(appCtx);
+                autoBackupMeta.setText(lastMs > 0
+                        ? "Lần gần nhất: " + new java.text.SimpleDateFormat("HH:mm dd/MM",
+                                java.util.Locale.US).format(new java.util.Date(lastMs))
+                                + (last.isEmpty() ? "" : " · " + last)
+                        : "Chưa chạy lần nào — sẽ chạy ngay khi đủ điều kiện");
+                autoBackupMeta.setVisibility(android.view.View.VISIBLE);
+            } else {
+                autoBackupSub.setText("Đang tắt · App tự xuất bản sao lưu toàn bộ, giữ 3 bản gần nhất");
+                autoBackupSub.setTextColor(Color.parseColor("#94A3B8"));
+                autoBackupMeta.setVisibility(android.view.View.GONE);
+            }
+        };
+        refreshAutoBackup[0].run();
+        autoBackupSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            autoBackupOn[0] = isChecked;
+            AutoBackupManager.setEnabled(appCtx, isChecked);
+            refreshAutoBackup[0].run();
+            if (isChecked) {
+                AutoBackupManager.maybeRun(appCtx);
+            }
+        });
+        autoBackupCard.setOnClickListener(v -> {
+            if (!autoBackupOn[0]) {
+                autoBackupSwitch.toggle();
+                return;
+            }
+            autoBackupDays[0] = autoBackupDays[0] == AutoBackupManager.INTERVAL_WEEKLY
+                    ? AutoBackupManager.INTERVAL_DAILY : AutoBackupManager.INTERVAL_WEEKLY;
+            AutoBackupManager.setIntervalDays(appCtx, autoBackupDays[0]);
+            refreshAutoBackup[0].run();
+        });
+        LinearLayout.LayoutParams autoBackupLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        autoBackupLp.topMargin = Math.round(8 * density);
+        root.addView(autoBackupCard, autoBackupLp);
+
         LinearLayout webControlCard = buildActionCard(
                 dialogCtx,
                 "Điều khiển trên web",
