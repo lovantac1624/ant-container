@@ -58,3 +58,5 @@ Trang quản lý ở địa chỉ `/admin` (đăng nhập bằng khóa tạo phi
 ```sh
 go test ./...
 ```
+
+Trong app, hộp thoại Nhật Ký có thêm lựa chọn "Gửi lên máy chủ Windows" (menu của nút Xuất .txt): báo cáo chẩn đoán được tải thẳng lên server bằng khóa tạo phiên và lưu trong thư mục `ant-logs` cạnh file exe (đổi chỗ bằng biến `ANT_WEB_LOG_DIR`), tên file kèm thời gian nhận.

@@ -70,6 +70,7 @@ type relay struct {
 	turn         *turnSource
 	regions      *regionRegistry
 	keys         *keyStore
+	logDir       string
 	useHTTPS     bool
 }
 
@@ -92,7 +93,7 @@ func main() {
 	r := &relay{publisherKey: publisherKey, sessions: make(map[string]*session),
 		byCode: make(map[string]string), codeFails: make(map[string][]time.Time),
 		ice: []iceServer{}, regions: loadRegionRegistry(defaultRegionRegistryPath()),
-		keys:     loadKeyStore(defaultKeyStorePath()),
+		keys: loadKeyStore(defaultKeyStorePath()), logDir: defaultLogDir(),
 		useHTTPS: *transport == "https"}
 	if raw := os.Getenv("ANT_WEB_ICE_SERVERS"); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &r.ice); err != nil || !validICE(r.ice) {
@@ -156,6 +157,7 @@ func (r *relay) handler() http.Handler {
 	mux.HandleFunc("POST /api/admin/keys", r.adminCreateKey)
 	mux.HandleFunc("POST /api/admin/keys/{id}/revoke", r.adminRevokeKey)
 	mux.HandleFunc("POST /api/admin/keys/{id}/extend", r.adminExtendKey)
+	mux.HandleFunc("POST /api/diagnostics", r.receiveDiagnostics)
 	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, q *http.Request) {
 		page, err := fs.ReadFile(assets, "web/admin.html")
 		if err != nil {

@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -14,8 +15,18 @@ import android.view.LayoutInflater;
 import android.view.WindowManager;
 import android.widget.Toast;
 
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.ref.WeakReference;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -168,11 +179,16 @@ public final class DiagnosticsDialog {
             AtomicBoolean exporting) {
         final CharSequence[] options = new CharSequence[]{
                 "📁 Chọn nơi lưu (.txt)",
-                "📤 Gửi file (.txt)"
+                "📤 Gửi file (.txt)",
+                "🖥 Gửi lên máy chủ Windows"
         };
         AlertDialog chooser = new AlertDialog.Builder(dialogCtx)
                 .setTitle("Xuất nhật ký (.txt)")
                 .setItems(options, (d, which) -> {
+                    if (which == 2) {
+                        startServerUpload(appCtx, resolvedPkg, diagBinding, exporting);
+                        return;
+                    }
                     String mode = (which == 1)
                             ? DiagnosticsExportActivity.MODE_SHARE
                             : DiagnosticsExportActivity.MODE_SAVE_AS;
@@ -252,6 +268,89 @@ public final class DiagnosticsDialog {
                 }
             });
         });
+    }
+
+    /** Uploads the staged diagnostics report straight to the Windows Web
+     * Control server, using the address + publisher key saved by that dialog. */
+    private static void startServerUpload(
+            Context appCtx,
+            String resolvedPkg,
+            DialogDiagnosticsBinding diagBinding,
+            AtomicBoolean exporting) {
+        if (!exporting.compareAndSet(false, true)) {
+            return;
+        }
+        SharedPreferences prefs = appCtx.getSharedPreferences(WebControlDialog.PREFS, Context.MODE_PRIVATE);
+        String address = prefs.getString(WebControlDialog.LAST_SERVER, "");
+        String publisherKey = prefs.getString(WebControlDialog.PUBLISHER_KEY, "");
+        if (address == null || address.trim().isEmpty()
+                || publisherKey == null || publisherKey.trim().isEmpty()) {
+            exporting.set(false);
+            diagBinding.tvDiagnosticsExportStatus.setText(
+                    "Chưa cấu hình máy chủ: mở Điều khiển trên web, nhập địa chỉ + khóa tạo phiên trước.");
+            return;
+        }
+        diagBinding.btnExportTxt.setEnabled(false);
+        diagBinding.btnExportTxt.setText("Đang gửi...");
+        diagBinding.tvDiagnosticsExportStatus.setText("Đang gửi nhật ký lên máy chủ Windows...");
+        final String serverAddress = address.trim();
+        final String serverKey = publisherKey.trim();
+        WORKER.execute(() -> {
+            String result;
+            try {
+                File stagedFile = LaunchDiagnostics.stageReportForExport(appCtx, resolvedPkg);
+                result = uploadDiagnostics(serverAddress, serverKey, stagedFile);
+            } catch (Throwable err) {
+                result = "Gửi thất bại: " + (err.getMessage() != null
+                        ? err.getMessage() : err.getClass().getSimpleName());
+            }
+            final String finalResult = result;
+            MAIN.post(() -> {
+                exporting.set(false);
+                diagBinding.btnExportTxt.setEnabled(true);
+                diagBinding.btnExportTxt.setText("Xuất .txt");
+                diagBinding.tvDiagnosticsExportStatus.setText(finalResult);
+            });
+        });
+    }
+
+    private static String uploadDiagnostics(String address, String publisherKey, File file)
+            throws IOException {
+        byte[] body = Files.readAllBytes(file.toPath());
+        String base = address.endsWith("/") ? address.substring(0, address.length() - 1) : address;
+        HttpURLConnection connection =
+                (HttpURLConnection) new URL(base + "/api/diagnostics").openConnection();
+        connection.setConnectTimeout(10_000);
+        connection.setReadTimeout(60_000);
+        connection.setRequestMethod("POST");
+        connection.setDoOutput(true);
+        connection.setRequestProperty("Authorization", "Bearer " + publisherKey);
+        connection.setRequestProperty("X-Ant-Log-Name", file.getName());
+        connection.setRequestProperty("Content-Type", "text/plain; charset=utf-8");
+        connection.setFixedLengthStreamingMode(body.length);
+        try (OutputStream out = connection.getOutputStream()) {
+            out.write(body);
+        }
+        int code = connection.getResponseCode();
+        if (code != HttpURLConnection.HTTP_CREATED) {
+            throw new IOException("Máy chủ trả lỗi HTTP " + code + ".");
+        }
+        String saved = "";
+        try (InputStream in = connection.getInputStream()) {
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            byte[] chunk = new byte[4096];
+            int read;
+            while ((read = in.read(chunk)) != -1) {
+                buffer.write(chunk, 0, read);
+            }
+            saved = new JSONObject(buffer.toString(StandardCharsets.UTF_8.name()))
+                    .optString("saved", "");
+        } catch (Exception ignored) {
+            // The upload already succeeded; only the echo of the name failed.
+        }
+        return saved.isEmpty()
+                ? "Đã gửi nhật ký lên máy chủ Windows."
+                : "Đã gửi lên máy chủ, lưu thành: ant-logs/" + saved;
     }
 
     private static void dismissActive() {
