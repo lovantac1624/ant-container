@@ -189,6 +189,10 @@ final class RegionSessionCoordinator {
         sStops.await(region, 20, TimeUnit.SECONDS);
     }
 
+    static void runWhenRegionStopped(int region, Runnable action) {
+        sStops.whenStopped(region, action);
+    }
+
     static void regionStopped(Context context, int region, int task) {
         FloatingBubbleManager.WindowEntry existing = sWindows.get(region);
         int retiredTask = task > 0 ? task : existing != null ? existing.taskId : -1;
@@ -347,7 +351,13 @@ final class RegionSessionCoordinator {
         if (taskId > 0 && entry.taskId > 0 && entry.taskId != taskId) {
             return;
         }
-
+        // Every path that removes a window (VD close, controller release,
+        // reconcile) is terminal for that incarnation. The worker stop
+        // path already marked the region closed; the VD paths did not,
+        // so a guest created/resumed broadcast still in flight could
+        // re-register the region as running while its process was being
+        // killed — a phantom entry nothing removed afterwards.
+        sWindowState.close(region, taskId > 0 ? taskId : entry.taskId);
         sWindows.remove(region);
         RegionMemoryOptimizer.onRegionClosed(region);
         if (context != null) {
@@ -520,8 +530,13 @@ final class RegionSessionCoordinator {
             return;
         }
         if (!vn.antcontainer.adb.LocalAdbClient.getInstance().isConnected()) {
-            RegionMemoryOptimizer.enforceWindowRotationBeforeOpen(context, regionId);
-            openFullscreenWithoutAdb(context, regionId);
+            int victim = RegionMemoryOptimizer.enforceWindowRotationBeforeOpen(context, regionId);
+            if (victim > 0) {
+                final Context ctx = context;
+                runWhenRegionStopped(victim, () -> openFullscreenWithoutAdb(ctx, regionId));
+            } else {
+                openFullscreenWithoutAdb(context, regionId);
+            }
             return;
         }
         String pkg = RegionGame.get(context.getSharedPreferences("regions_v1", Context.MODE_PRIVATE), regionId);
@@ -536,8 +551,14 @@ final class RegionSessionCoordinator {
             WindowBoundsReceiver.request(context, entry.taskId, null, true);
             return;
         }
-        RegionMemoryOptimizer.enforceWindowRotationBeforeOpen(context, regionId);
-        context.startActivity(MainActivity.regionLaunchIntent(context, regionId));
+        int victim = RegionMemoryOptimizer.enforceWindowRotationBeforeOpen(context, regionId);
+        if (victim > 0) {
+            final Context ctx = context;
+            runWhenRegionStopped(victim,
+                    () -> ctx.startActivity(MainActivity.regionLaunchIntent(ctx, regionId)));
+        } else {
+            context.startActivity(MainActivity.regionLaunchIntent(context, regionId));
+        }
     }
 
     static List<Integer> getUnopenedRegions(Context context) {

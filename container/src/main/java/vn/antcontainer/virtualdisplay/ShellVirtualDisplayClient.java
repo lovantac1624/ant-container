@@ -217,9 +217,18 @@ public final class ShellVirtualDisplayClient {
                 return null;
             }
 
-            OpenSlotResult slot = openDisplaySlot(conn, regionId, width, height, dpi);
+            OpenAttempt openAttempt = openDisplaySlot(conn, regionId, width, height, dpi);
+            OpenSlotResult slot = openAttempt.slot;
             if (slot == null) {
                 conn.closeQuietly();
+                if (openAttempt.daemonResponded) {
+                    // The daemon is alive and refused THIS slot (e.g. a
+                    // display limit). Other regions share the daemon;
+                    // killing it would drop every open display.
+                    LaunchDiagnostics.record("ShellVD open display refused by live daemon: region="
+                            + regionId);
+                    return null;
+                }
                 invalidateSharedDaemon(host);
                 if (reused) {
                     LaunchDiagnostics.record("ShellVD open display failed on reused daemon, respawning: region="
@@ -341,8 +350,18 @@ public final class ShellVirtualDisplayClient {
         return null;
     }
 
-    private static OpenSlotResult openDisplaySlot(
+    private static final class OpenAttempt {
+        OpenSlotResult slot;
+        // True when the daemon answered the open request at all (even
+        // with an error): the daemon is alive, so a refusal is specific
+        // to this region's slot and must not tear the daemon down for
+        // every other region sharing it.
+        boolean daemonResponded;
+    }
+
+    private static OpenAttempt openDisplaySlot(
             RpcConn conn, int regionId, int width, int height, int dpi) {
+        OpenAttempt attempt = new OpenAttempt();
         try {
             conn.out.writeInt(ShellVirtualDisplayProtocol.CMD_OPEN_DISPLAY);
             conn.out.writeInt(regionId);
@@ -352,8 +371,9 @@ public final class ShellVirtualDisplayClient {
             conn.out.flush();
 
             int status = conn.in.readInt();
+            attempt.daemonResponded = true;
             if (status != ShellVirtualDisplayProtocol.STATUS_OK) {
-                return null;
+                return attempt;
             }
             int displayId = conn.in.readInt();
             int groupId = conn.in.readInt();
@@ -361,13 +381,14 @@ public final class ShellVirtualDisplayClient {
             String combo = conn.in.readUTF();
             boolean independent = conn.in.readBoolean();
             if (displayId <= 0) {
-                return null;
+                return attempt;
             }
-            return new OpenSlotResult(displayId, groupId, state, combo, independent);
+            attempt.slot = new OpenSlotResult(displayId, groupId, state, combo, independent);
+            return attempt;
         } catch (Throwable err) {
             LaunchDiagnostics.record("ShellVD CMD_OPEN_DISPLAY error (region=" + regionId + "): "
                     + err.getClass().getSimpleName());
-            return null;
+            return attempt;
         }
     }
 
@@ -588,6 +609,7 @@ public final class ShellVirtualDisplayClient {
             if (conn != null) {
                 conn.out.writeInt(ShellVirtualDisplayProtocol.CMD_CLOSE_DISPLAY);
                 conn.out.writeInt(regionId);
+                conn.out.writeInt(displayId);
                 conn.out.flush();
                 conn.in.readInt();
                 if (shutdownDaemon) {
@@ -600,6 +622,29 @@ public final class ShellVirtualDisplayClient {
         } finally {
             if (conn != null) {
                 conn.closeQuietly();
+            }
+        }
+    }
+
+    // Any well-formed reply to a ping - OK or error - proves the shared
+    // daemon process is alive and answering.
+    private boolean probeDaemonAlive() {
+        RpcConn probe = null;
+        try {
+            probe = openAuthenticatedConnection(1_000, 1_000);
+            if (probe == null) {
+                return false;
+            }
+            probe.out.writeInt(ShellVirtualDisplayProtocol.CMD_PING_REGION);
+            probe.out.writeInt(regionId);
+            probe.out.flush();
+            probe.in.readInt();
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (probe != null) {
+                probe.closeQuietly();
             }
         }
     }
@@ -897,9 +942,16 @@ public final class ShellVirtualDisplayClient {
                     consecutiveFailures++;
                     if (consecutiveFailures >= 4) {
                         daemonAlive = false;
-                        invalidateSharedDaemon(sharedHost);
-                        LaunchDiagnostics.record("ShellVD pump stopped after repeated errors: region=" + regionId
-                                + "; err=" + err.getClass().getSimpleName());
+                        if (probeDaemonAlive()) {
+                            // Only this region's slot is gone; the daemon
+                            // still serves the other regions and stays up.
+                            LaunchDiagnostics.record("ShellVD pump stopped (slot lost, daemon alive): region="
+                                    + regionId + "; err=" + err.getClass().getSimpleName());
+                        } else {
+                            invalidateSharedDaemon(sharedHost);
+                            LaunchDiagnostics.record("ShellVD pump stopped after repeated errors: region=" + regionId
+                                    + "; err=" + err.getClass().getSimpleName());
+                        }
                         break;
                     }
                     sleepQuietly(150L);

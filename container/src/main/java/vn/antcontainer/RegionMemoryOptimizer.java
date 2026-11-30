@@ -537,14 +537,15 @@ public final class RegionMemoryOptimizer {
     /**
      * Nếu bật giới hạn xoay vòng cửa sổ, đóng cửa sổ nền lâu nhất trước khi mở {@code incomingRegionId}.
      */
-    public static void enforceWindowRotationBeforeOpen(Context context, int incomingRegionId) {
-        if (context == null || incomingRegionId <= 0) return;
+    // Returns the region closed to make room, or -1 when none was.
+    public static int enforceWindowRotationBeforeOpen(Context context, int incomingRegionId) {
+        if (context == null || incomingRegionId <= 0) return -1;
         Context appCtx = context.getApplicationContext();
         int limit = getMaxConcurrentWindows(appCtx);
-        if (limit <= 0) return;
+        if (limit <= 0) return -1;
 
         List<FloatingBubbleManager.WindowEntry> running = RegionSessionCoordinator.getRunningWindowsSnapshot();
-        if (running.size() < limit) return;
+        if (running.size() < limit) return -1;
 
         List<Integer> runningIds = new ArrayList<>(running.size());
         Map<Integer, Long> focusSeqs = new HashMap<>();
@@ -572,8 +573,10 @@ public final class RegionMemoryOptimizer {
                 LaunchDiagnostics.record("Window rotation closing oldest idle region=" + victimId
                         + " for incoming region=" + incomingRegionId + "; limit=" + limit);
                 RegionSessionCoordinator.closeSingleWindow(appCtx, victim);
+                return victimId;
             }
         }
+        return -1;
     }
 
     /**

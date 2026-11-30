@@ -226,7 +226,25 @@ public final class VirtualDisplayManager {
     /**
      * Tạo một VirtualDisplay mới cho regionId gắn kết với Surface truyền vào.
      */
+    // Create/destroy of a region's session is serialized per region:
+    // two controllers racing to create (overlay + fullscreen overlap)
+    // used to overwrite each other's session in the registry without
+    // releasing it, leaking the client, its pump thread and its daemon
+    // slot for the process lifetime.
+    private static final java.util.concurrent.ConcurrentHashMap<Integer, Object> sRegionLocks =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static Object regionLock(int regionId) {
+        return sRegionLocks.computeIfAbsent(regionId, k -> new Object());
+    }
+
     public static Session createSession(Context context, int regionId, int width, int height, int dpi, Surface surface) {
+        synchronized (regionLock(regionId)) {
+            return createSessionLocked(context, regionId, width, height, dpi, surface);
+        }
+    }
+
+    private static Session createSessionLocked(Context context, int regionId, int width, int height, int dpi, Surface surface) {
         destroySession(regionId);
 
         DisplayManager dm = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
@@ -252,6 +270,12 @@ public final class VirtualDisplayManager {
         }
 
         if (vd == null || vd.getDisplay() == null) {
+            if (vd != null) {
+                // The first display object is unusable; release it before
+                // overwriting the reference or it leaks for the process.
+                vd.release();
+                vd = null;
+            }
             try {
                 // Fallback về cờ 0 (private display thông thường)
                 vd = dm.createVirtualDisplay(
@@ -270,6 +294,9 @@ public final class VirtualDisplayManager {
         }
 
         if (vd == null || vd.getDisplay() == null) {
+            if (vd != null) {
+                vd.release();
+            }
             LaunchDiagnostics.record("Failed to create VirtualDisplay for region " + regionId);
             return null;
         }
@@ -291,21 +318,28 @@ public final class VirtualDisplayManager {
      * Phải gọi trên luồng nền (không gọi trên UI thread).
      */
     public static Session createShellSession(Context context, int regionId, int width, int height, int dpi) {
-        destroySession(regionId);
+        // The daemon start can take seconds and runs UNLOCKED so a close
+        // is never blocked behind it; only the registry swap below is
+        // serialized per region. If two creates race, the loser's client
+        // is released by the winner's destroySession under the lock (and
+        // its daemon slot close is displayId-guarded on the daemon).
         ShellVirtualDisplayClient client = ShellVirtualDisplayClient.start(context, regionId, width, height, dpi);
         if (client == null) {
             return null;
         }
-        Session session = new Session(regionId, client);
-        sSessions.put(regionId, session);
-        setActiveMarker(regionId, true);
-        LaunchDiagnostics.record("Shell VirtualDisplay session registered: region=" + regionId
-                + "; displayId=" + session.displayId
-                + "; groupId=" + session.displayGroupId
-                + "; independent=" + session.independentScreenOff
-                + " (" + width + "x" + height + "@" + dpi + "dpi)");
-        notifySessionRegistered(regionId);
-        return session;
+        synchronized (regionLock(regionId)) {
+            destroySession(regionId);
+            Session session = new Session(regionId, client);
+            sSessions.put(regionId, session);
+            setActiveMarker(regionId, true);
+            LaunchDiagnostics.record("Shell VirtualDisplay session registered: region=" + regionId
+                    + "; displayId=" + session.displayId
+                    + "; groupId=" + session.displayGroupId
+                    + "; independent=" + session.independentScreenOff
+                    + " (" + width + "x" + height + "@" + dpi + "dpi)");
+            notifySessionRegistered(regionId);
+            return session;
+        }
     }
 
     public static Session getSession(int regionId) {
@@ -332,10 +366,29 @@ public final class VirtualDisplayManager {
     }
 
     public static void destroySession(int regionId) {
-        VirtualDisplayTouchBridge.clearActiveTarget(regionId);
-        Session s = sSessions.remove(regionId);
-        if (s != null) {
-            s.release();
+        synchronized (regionLock(regionId)) {
+            VirtualDisplayTouchBridge.clearActiveTarget(regionId);
+            Session s = sSessions.remove(regionId);
+            if (s != null) {
+                s.release();
+            }
+        }
+    }
+
+    // Owner-scoped destroy: a stale controller releasing after its
+    // region was reopened must not tear down the NEW live session.
+    public static void destroySessionIfCurrent(int regionId, Session expected) {
+        if (expected == null) {
+            destroySession(regionId);
+            return;
+        }
+        synchronized (regionLock(regionId)) {
+            if (sSessions.get(regionId) != expected) {
+                return;
+            }
+            VirtualDisplayTouchBridge.clearActiveTarget(regionId);
+            sSessions.remove(regionId);
+            expected.release();
         }
     }
 

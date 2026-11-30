@@ -382,6 +382,28 @@ public final class ShellVirtualDisplayDaemon {
         return slot;
     }
 
+    // A close names the display it was issued for. The client's close
+    // RPC is asynchronous: if the region was reopened in the meantime,
+    // its slot is a new incarnation with a different displayId, and the
+    // stale close must not kill it (the host would still believe the
+    // region is live, leaving a black display nothing detects).
+    private void closeSlotIfDisplayMatches(int regionId, int expectedDisplayId) {
+        synchronized (slotLifecycleLock) {
+            DisplaySlot slot = slots.get(regionId);
+            if (slot == null) {
+                return;
+            }
+            if (expectedDisplayId > 0 && slot.displayId != expectedDisplayId) {
+                return;
+            }
+            slots.remove(regionId);
+            slot.close();
+            if (slots.isEmpty()) {
+                emptySinceMs = SystemClock.uptimeMillis();
+            }
+        }
+    }
+
     private void closeSlot(int regionId) {
         synchronized (slotLifecycleLock) {
             DisplaySlot slot = slots.remove(regionId);
@@ -570,7 +592,8 @@ public final class ShellVirtualDisplayDaemon {
                     }
                 } else if (cmd == ShellVirtualDisplayProtocol.CMD_CLOSE_DISPLAY) {
                     int rid = in.readInt();
-                    closeSlot(rid);
+                    int expectedDisplayId = in.readInt();
+                    closeSlotIfDisplayMatches(rid, expectedDisplayId);
                     sendBufRef[0] = null;
                     out.writeInt(ShellVirtualDisplayProtocol.STATUS_OK);
                     out.flush();

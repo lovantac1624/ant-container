@@ -361,7 +361,12 @@ final class VirtualDisplaySessionController {
         }
         attachedTextureView = null;
         touchBridgeClient.close();
-        VirtualDisplayManager.destroySession(regionId);
+        if (displaySession != null) {
+            VirtualDisplayManager.destroySessionIfCurrent(regionId, displaySession);
+            displaySession = null;
+        } else {
+            VirtualDisplayManager.destroySession(regionId);
+        }
         if (surfaceTexture != null) {
             try {
                 surfaceTexture.release();
