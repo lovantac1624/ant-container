@@ -33,18 +33,83 @@ final class RegionStorageStats {
         return root != null ? new File(root, name) : null;
     }
 
+    /**
+     * Deletes the contents of every cache / code_cache directory inside the
+     * region's three roots and returns the freed bytes. Game data and account
+     * data are never touched; caches are recreated by the apps on next use.
+     * Symlinked directories are never entered, so the shared game assets
+     * linked into the region cannot be wiped through one region.
+     */
+    static long cleanCacheBytes(Context context, int regionId) {
+        DataBackupArchive.StorageLayout layout = DataBackupManager.buildStorageLayout(context);
+        String id = String.valueOf(regionId);
+        long freed = 0L;
+        freed += cleanCacheIn(childOf(layout.bbUserRootDir(), id));
+        freed += cleanCacheIn(childOf(layout.bbUserDeRootDir(), id));
+        freed += cleanCacheIn(childOf(layout.bbExtEmulatedRootDir(), id));
+        return freed;
+    }
+
+    private static long cleanCacheIn(File dir) {
+        if (dir == null || !dir.isDirectory() || isSymlink(dir)) {
+            return 0L;
+        }
+        File[] children = dir.listFiles();
+        if (children == null) {
+            return 0L;
+        }
+        long freed = 0L;
+        for (File child : children) {
+            if (!child.isDirectory() || isSymlink(child)) {
+                continue;
+            }
+            String name = child.getName();
+            if (name.equals("cache") || name.equals("code_cache")) {
+                freed += deleteContents(child);
+            } else {
+                freed += cleanCacheIn(child);
+            }
+        }
+        return freed;
+    }
+
+    private static long deleteContents(File dir) {
+        File[] children = dir.listFiles();
+        if (children == null) {
+            return 0L;
+        }
+        long freed = 0L;
+        for (File child : children) {
+            if (isSymlink(child)) {
+                continue;
+            }
+            if (child.isDirectory()) {
+                freed += deleteContents(child);
+                child.delete();
+            } else if (child.isFile()) {
+                long len = child.length();
+                if (child.delete()) {
+                    freed += len;
+                }
+            }
+        }
+        return freed;
+    }
+
+    static boolean isSymlink(File file) {
+        try {
+            return Files.isSymbolicLink(file.toPath());
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     static long dirSize(File dir) {
         if (dir == null || !dir.exists()) {
             return 0L;
         }
-        try {
-            if (Files.isSymbolicLink(dir.toPath())) {
-                return 0L;
-            }
-        } catch (Throwable ignored) {
-            // If the link check itself fails, fall through and treat it as a
-            // plain file/dir; listFiles on a link still terminates because
-            // children are checked individually.
+        if (isSymlink(dir)) {
+            return 0L;
         }
         if (dir.isFile()) {
             return dir.length();

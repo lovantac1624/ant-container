@@ -631,11 +631,38 @@ public final class FloatingSettingsDialog {
         totalText.setTextColor(Color.WHITE);
         totalText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         totalText.setTypeface(Typeface.DEFAULT_BOLD);
-        totalText.setPadding(0, 0, 0, Math.round(8 * density));
         root.addView(totalText);
 
+        TextView cleanAllBtn = new TextView(dialogCtx);
+        cleanAllBtn.setText("🧹  Dọn cache tất cả vùng");
+        cleanAllBtn.setTextColor(Color.parseColor("#38BDF8"));
+        cleanAllBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        cleanAllBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        cleanAllBtn.setGravity(Gravity.CENTER);
+        cleanAllBtn.setPadding(Math.round(8 * density), Math.round(6 * density),
+                Math.round(8 * density), Math.round(6 * density));
+        GradientDrawable cleanAllBg = new GradientDrawable();
+        cleanAllBg.setColor(Color.parseColor("#16283E"));
+        cleanAllBg.setCornerRadius(8 * density);
+        cleanAllBtn.setBackground(cleanAllBg);
+        LinearLayout.LayoutParams cleanAllLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cleanAllLp.topMargin = Math.round(6 * density);
+        cleanAllLp.bottomMargin = Math.round(8 * density);
+        root.addView(cleanAllBtn, cleanAllLp);
+
         java.util.List<Integer> regionIds = RegionSessionCoordinator.getAllCreatedRegions(appCtx);
-        java.util.List<TextView> sizeViews = new java.util.ArrayList<>();
+        int count = regionIds.size();
+        final long[] sizes = new long[count];
+        final boolean[] sized = new boolean[count];
+        final long[] totalBytes = {0L};
+        final java.util.List<TextView> sizeViews = new java.util.ArrayList<>();
+        final java.util.List<TextView> cleanBtns = new java.util.ArrayList<>();
+        final java.util.concurrent.atomic.AtomicBoolean cancelled =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicBoolean cleaning =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+
         if (regionIds.isEmpty()) {
             TextView empty = new TextView(dialogCtx);
             empty.setText("Chưa có vùng nào");
@@ -643,16 +670,22 @@ public final class FloatingSettingsDialog {
             empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
             root.addView(empty);
             totalText.setText("Tổng: 0 B");
+            cleanAllBtn.setVisibility(android.view.View.GONE);
         }
-        for (int regionId : regionIds) {
+        for (int i = 0; i < count; i++) {
+            final int index = i;
+            final int regionId = regionIds.get(i);
+            final String regionName = RegionSessionCoordinator.getRegionName(
+                    appCtx, regionId, "ACC " + regionId);
+            final boolean running = VirtualDisplayOverlayWindow.isRunning(regionId);
+
             LinearLayout row = new LinearLayout(dialogCtx);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(0, Math.round(5 * density), 0, Math.round(5 * density));
 
             TextView nameView = new TextView(dialogCtx);
-            nameView.setText(RegionSessionCoordinator.getRegionName(
-                    appCtx, regionId, "ACC " + regionId) + "  ·  Vùng " + regionId);
+            nameView.setText(regionName + "  ·  Vùng " + regionId);
             nameView.setTextColor(Color.parseColor("#E2E8F0"));
             nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
             row.addView(nameView, new LinearLayout.LayoutParams(
@@ -665,8 +698,128 @@ public final class FloatingSettingsDialog {
             sizeView.setTypeface(Typeface.DEFAULT_BOLD);
             row.addView(sizeView);
             sizeViews.add(sizeView);
+
+            TextView cleanBtn = new TextView(dialogCtx);
+            cleanBtn.setText(running ? "Đang chạy" : "Dọn");
+            cleanBtn.setTextColor(Color.parseColor(running ? "#64748B" : "#38BDF8"));
+            cleanBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            cleanBtn.setTypeface(Typeface.DEFAULT_BOLD);
+            cleanBtn.setGravity(Gravity.CENTER);
+            cleanBtn.setPadding(Math.round(8 * density), Math.round(4 * density),
+                    Math.round(8 * density), Math.round(4 * density));
+            GradientDrawable cleanBg = new GradientDrawable();
+            cleanBg.setColor(Color.parseColor("#16283E"));
+            cleanBg.setCornerRadius(7 * density);
+            cleanBtn.setBackground(cleanBg);
+            LinearLayout.LayoutParams cleanLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cleanLp.setMarginStart(Math.round(8 * density));
+            row.addView(cleanBtn, cleanLp);
+            cleanBtns.add(cleanBtn);
             root.addView(row);
+
+            cleanBtn.setOnClickListener(v -> {
+                if (running) {
+                    showStorageNotice(dialogCtx, useOverlay, "Vùng đang chạy",
+                            "Hãy đóng vùng " + regionName
+                                    + " trước khi dọn cache để tránh lỗi game.");
+                    return;
+                }
+                if (!sized[index] || cleaning.get()) {
+                    return;
+                }
+                confirmCleanRegion(dialogCtx, appCtx, useOverlay, regionId, regionName, () -> {
+                    if (!cleaning.compareAndSet(false, true)) {
+                        return;
+                    }
+                    cleanBtn.setEnabled(false);
+                    cleanBtn.setText("Đang dọn…");
+                    LaunchDiagnostics.runBackground("region-storage-clean", () -> {
+                        long freed = RegionStorageStats.cleanCacheBytes(appCtx, regionId);
+                        long newSize = RegionStorageStats.sizeBytes(appCtx, regionId);
+                        cleanBtn.post(() -> {
+                            cleaning.set(false);
+                            if (cancelled.get()) {
+                                return;
+                            }
+                            totalBytes[0] -= Math.max(0L, sizes[index] - newSize);
+                            sizes[index] = newSize;
+                            sizeView.setText(RegionStorageStats.formatSize(newSize));
+                            totalText.setText("Tổng: " + RegionStorageStats.formatSize(totalBytes[0]));
+                            cleanBtn.setEnabled(true);
+                            cleanBtn.setText("✓ Đã dọn " + RegionStorageStats.formatSize(freed));
+                            cleanBtn.postDelayed(() -> {
+                                if (!cancelled.get()) {
+                                    cleanBtn.setText("Dọn");
+                                }
+                            }, 2500L);
+                        });
+                    });
+                });
+            });
         }
+
+        cleanAllBtn.setOnClickListener(v -> {
+            if (cleaning.get()) {
+                return;
+            }
+            for (boolean isSized : sized) {
+                if (!isSized) {
+                    return;
+                }
+            }
+            confirmCleanRegion(dialogCtx, appCtx, useOverlay, -1, null, () -> {
+                if (!cleaning.compareAndSet(false, true)) {
+                    return;
+                }
+                cleanAllBtn.setEnabled(false);
+                LaunchDiagnostics.runBackground("region-storage-clean-all", () -> {
+                    for (int i = 0; i < count; i++) {
+                        if (cancelled.get()) {
+                            return;
+                        }
+                        final int index = i;
+                        final int regionId = regionIds.get(i);
+                        if (VirtualDisplayOverlayWindow.isRunning(regionId)) {
+                            continue;
+                        }
+                        cleanAllBtn.post(() -> {
+                            if (!cancelled.get()) {
+                                cleanAllBtn.setText("Đang dọn… " + (index + 1) + "/" + count);
+                            }
+                        });
+                        RegionStorageStats.cleanCacheBytes(appCtx, regionId);
+                        long newSize = RegionStorageStats.sizeBytes(appCtx, regionId);
+                        final long delta = Math.max(0L, sizes[index] - newSize);
+                        final long updatedSize = newSize;
+                        cleanAllBtn.post(() -> {
+                            if (cancelled.get()) {
+                                return;
+                            }
+                            sizes[index] = updatedSize;
+                            totalBytes[0] -= delta;
+                            sizeViews.get(index).setText(
+                                    RegionStorageStats.formatSize(updatedSize));
+                            totalText.setText(
+                                    "Tổng: " + RegionStorageStats.formatSize(totalBytes[0]));
+                        });
+                    }
+                    cleanAllBtn.post(() -> {
+                        cleaning.set(false);
+                        if (cancelled.get()) {
+                            return;
+                        }
+                        cleanAllBtn.setEnabled(true);
+                        cleanAllBtn.setText("✓  Đã dọn cache tất cả vùng");
+                        cleanAllBtn.postDelayed(() -> {
+                            if (!cancelled.get()) {
+                                cleanAllBtn.setText("🧹  Dọn cache tất cả vùng");
+                            }
+                        }, 2500L);
+                    });
+                });
+            });
+        });
 
         AlertDialog dialog = new AlertDialog.Builder(dialogCtx)
                 .setTitle("Dung lượng từng vùng")
@@ -676,8 +829,6 @@ public final class FloatingSettingsDialog {
         if (useOverlay && dialog.getWindow() != null) {
             dialog.getWindow().setType(AutoClickUiKit.getOverlayWindowType());
         }
-        final java.util.concurrent.atomic.AtomicBoolean cancelled =
-                new java.util.concurrent.atomic.AtomicBoolean(false);
         dialog.setOnDismissListener(d -> cancelled.set(true));
         try {
             dialog.show();
@@ -690,17 +841,19 @@ public final class FloatingSettingsDialog {
             return;
         }
         LaunchDiagnostics.runBackground("region-storage", () -> {
-            long total = 0L;
-            for (int i = 0; i < regionIds.size(); i++) {
+            for (int i = 0; i < count; i++) {
                 if (cancelled.get()) {
                     return;
                 }
                 long bytes = RegionStorageStats.sizeBytes(appCtx, regionIds.get(i));
-                total += bytes;
-                final TextView sizeView = sizeViews.get(i);
+                final int index = i;
+                final boolean done = i == count - 1;
+                totalBytes[0] += bytes;
+                sizes[index] = bytes;
+                sized[index] = true;
+                final TextView sizeView = sizeViews.get(index);
                 final String sizeText = RegionStorageStats.formatSize(bytes);
-                final long totalSoFar = total;
-                final boolean done = i == regionIds.size() - 1;
+                final long totalSoFar = totalBytes[0];
                 sizeView.post(() -> {
                     if (cancelled.get()) {
                         return;
@@ -712,6 +865,38 @@ public final class FloatingSettingsDialog {
                 });
             }
         });
+    }
+
+    private static void confirmCleanRegion(Context dialogCtx, Context appCtx, boolean useOverlay,
+                                           int regionId, String regionName, Runnable onConfirm) {
+        String title = regionId > 0 ? "Dọn cache vùng này?" : "Dọn cache tất cả vùng?";
+        String message = regionId > 0
+                ? "Chỉ xóa cache của " + regionName
+                        + " (các thư mục cache / code_cache). Dữ liệu game và tài khoản không bị đụng; cache sẽ được tạo lại khi chơi."
+                : "Chỉ xóa cache của mọi vùng đang đóng (các thư mục cache / code_cache). Vùng đang chạy sẽ được bỏ qua. Dữ liệu game và tài khoản không bị đụng.";
+        AlertDialog confirm = new AlertDialog.Builder(dialogCtx)
+                .setTitle(title)
+                .setMessage(message)
+                .setNegativeButton("Hủy", null)
+                .setPositiveButton("Dọn", (d, which) -> onConfirm.run())
+                .create();
+        if (useOverlay && confirm.getWindow() != null) {
+            confirm.getWindow().setType(AutoClickUiKit.getOverlayWindowType());
+        }
+        confirm.show();
+    }
+
+    private static void showStorageNotice(Context dialogCtx, boolean useOverlay,
+                                          String title, String message) {
+        AlertDialog notice = new AlertDialog.Builder(dialogCtx)
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton("Đã hiểu", null)
+                .create();
+        if (useOverlay && notice.getWindow() != null) {
+            notice.getWindow().setType(AutoClickUiKit.getOverlayWindowType());
+        }
+        notice.show();
     }
 
     private static LinearLayout buildCardContainer(Context ctx, String fillHex, String strokeHex,
