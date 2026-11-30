@@ -67,9 +67,16 @@ final class WebControlHostLink {
                 continue;
             }
             try {
+                long pollStartMs = System.currentTimeMillis();
                 int status = pollOnce(appContext, address.trim(), publisherKey.trim());
                 if (status == 200 || status == 204) {
                     backoffSeconds = 5;
+                    // The server holds a poll ~25 s, so an instant answer
+                    // means a proxy/tunnel short-circuited it; without a
+                    // floor the loop would spin at full speed, draining
+                    // the battery and hammering the relay.
+                    long elapsedMs = System.currentTimeMillis() - pollStartMs;
+                    if (elapsedMs < 2_000L && !sleepMillis(2_000L - elapsedMs)) return;
                     continue; // A poll answered: re-poll immediately.
                 }
                 if (status == 401) {
@@ -84,6 +91,16 @@ final class WebControlHostLink {
                 if (!sleepSeconds(backoffSeconds)) return;
                 backoffSeconds = Math.min(60, backoffSeconds * 2);
             }
+        }
+    }
+
+    private static boolean sleepMillis(long millis) {
+        try {
+            Thread.sleep(millis);
+            return true;
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 

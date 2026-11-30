@@ -472,10 +472,25 @@ public final class RegionMemoryOptimizer {
         sStates.remove(regionId);
     }
 
+    // A Google UI count can latch above zero when the guest process dies
+    // before its activity-destroyed callback runs. The event timestamp is
+    // the reconciliation: no Google UI event for this long means the count
+    // is stale and the region is no longer treated as mid-sign-in (which
+    // otherwise blocked GMS reaping and the region watchdog forever).
+    private static final long GOOGLE_UI_STALE_MS = 10 * 60_000L;
+
+    static boolean googleUiActiveNow(RegionState st) {
+        if (st == null || st.googleUiActiveCount <= 0) {
+            return false;
+        }
+        long last = st.lastGoogleUiMs;
+        return last > 0L
+                && (SystemClock.uptimeMillis() - last) < GOOGLE_UI_STALE_MS;
+    }
+
     /** True while a Google sign-in/account UI is up inside the region. */
     static boolean isGoogleUiActive(int regionId) {
-        RegionState st = sStates.get(regionId);
-        return st != null && st.googleUiActiveCount > 0;
+        return googleUiActiveNow(sStates.get(regionId));
     }
 
     public static void onGoogleUiStateChanged(Context context, int regionId, boolean active, boolean gameResumed) {
@@ -584,7 +599,7 @@ public final class RegionMemoryOptimizer {
             int reapedRegions = 0;
             for (FloatingBubbleManager.WindowEntry entry : running) {
                 RegionState st = sStates.get(entry.regionId);
-                if (st != null && st.googleUiActiveCount > 0) {
+                if (googleUiActiveNow(st)) {
                     continue;
                 }
                 if (reapIdleGmsProcessNow(appCtx, entry.regionId)) {
@@ -690,7 +705,7 @@ public final class RegionMemoryOptimizer {
         if (st == null) return;
         boolean running = isRegionActiveWindow(regionId);
         long now = SystemClock.uptimeMillis();
-        if (!shouldReapGms(true, running, st.googleUiActiveCount, now,
+        if (!shouldReapGms(true, running, googleUiActiveNow(st) ? st.googleUiActiveCount : 0, now,
                 st.lastGameActiveMs, st.lastGoogleUiMs, st.lastGmsReapMs)) {
             if (running && st.googleUiActiveCount == 0 && st.lastGameActiveMs > 0L) {
                 long remainingGame = GMS_IDLE_GRACE_MS - (now - st.lastGameActiveMs);
@@ -705,7 +720,7 @@ public final class RegionMemoryOptimizer {
             return;
         }
         sWorker.execute(() -> {
-            if (!isAutoReapGmsEnabled(appCtx) || st.googleUiActiveCount > 0 || !isRegionActiveWindow(regionId)) {
+            if (!isAutoReapGmsEnabled(appCtx) || googleUiActiveNow(st) || !isRegionActiveWindow(regionId)) {
                 return;
             }
             if (reapIdleGmsProcessNow(appCtx, regionId)) {

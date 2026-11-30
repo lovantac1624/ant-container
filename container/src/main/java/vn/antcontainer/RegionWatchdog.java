@@ -21,8 +21,17 @@ import vn.antcontainer.virtualdisplay.VirtualDisplayManager;
  * <p>The judgement is deliberately conservative so a healthy region is
  * never restarted: a grace period after the display opens, a sustained-dead
  * window, an exemption while a Google sign-in UI is up in the region (the
- * game activity is legitimately finished then), no action during backup
- * suspend, and a hard cap of restarts per region per hour.
+ * game activity is legitimately finished then), an exemption for the
+ * region the operator is actively using on the phone itself, no action
+ * during backup suspend, and a hard cap of restarts per region per hour.
+ *
+ * <p>Restarts are state-machine driven, never blocking: the watchdog
+ * issues the close, then a pending-reopen entry tracks the region across
+ * ticks (waiting for the close to land, issuing the open, waiting for the
+ * session to appear). A reopen deferred by a backup is retried until it
+ * lands instead of being silently dropped, and the restart budget is
+ * charged when the close is issued — the disruptive act — from a history
+ * map that survives the region's own close/reopen cycle.
  */
 final class RegionWatchdog {
 
@@ -34,16 +43,32 @@ final class RegionWatchdog {
     private static final long DEAD_SUSTAIN_MS = 180_000L;
     private static final long RESTART_WINDOW_MS = 60L * 60L * 1000L;
     private static final int MAX_RESTARTS_PER_WINDOW = 3;
+    private static final long CLOSE_WAIT_GIVE_UP_MS = 90_000L;
+    private static final long REOPEN_GIVE_UP_MS = 5L * 60_000L;
+    private static final long REOPEN_RETRY_MS = 30_000L;
 
     private static boolean installed;
 
     private static final class State {
         long firstSeenMs;
         long deadSinceMs;
-        final ArrayDeque<Long> restartTimes = new ArrayDeque<>();
+    }
+
+    private static final class PendingReopen {
+        final long sinceMs;
+        boolean openIssued;
+        long lastOpenAttemptMs;
+
+        PendingReopen(long sinceMs) {
+            this.sinceMs = sinceMs;
+        }
     }
 
     private static final ConcurrentHashMap<Integer, State> sStates = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Integer, ArrayDeque<Long>> sRestartHistory =
+            new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Integer, PendingReopen> sPendingReopen =
+            new ConcurrentHashMap<>();
 
     private RegionWatchdog() {
     }
@@ -92,17 +117,27 @@ final class RegionWatchdog {
     private static void tick(Context appCtx) {
         if (!isEnabled(appCtx)) {
             sStates.clear();
+            sPendingReopen.clear();
             return;
         }
         if (DataBackupManager.areRegionsSuspended()) {
             return;
         }
+        long now = System.currentTimeMillis();
+        processPendingReopens(appCtx, now);
         List<Integer> active = VirtualDisplayManager.getActiveRegionIds();
         sStates.keySet().retainAll(new HashSet<>(active));
         SharedPreferences regionPrefs = appCtx.getSharedPreferences(
                 "regions_v1", Context.MODE_PRIVATE);
-        long now = System.currentTimeMillis();
+        int phoneActiveRegion = -1;
+        try {
+            phoneActiveRegion = FloatingBubbleManager.getActiveRegion();
+        } catch (Throwable ignored) {
+        }
         for (int regionId : active) {
+            if (sPendingReopen.containsKey(regionId)) {
+                continue;
+            }
             State state = sStates.get(regionId);
             if (state == null) {
                 state = new State();
@@ -126,6 +161,12 @@ final class RegionWatchdog {
             if (!alive && RegionMemoryOptimizer.isGoogleUiActive(regionId)) {
                 alive = true; // A sign-in flow owns the region right now.
             }
+            if (!alive && regionId == phoneActiveRegion) {
+                // The operator is using this very window on the phone —
+                // whatever is on its screen (game exited to the VD home,
+                // a handoff to another app) is in active use, not a crash.
+                alive = true;
+            }
             if (alive) {
                 state.deadSinceMs = 0L;
                 continue;
@@ -139,53 +180,88 @@ final class RegionWatchdog {
             if (now - state.deadSinceMs < DEAD_SUSTAIN_MS) {
                 continue;
             }
-            while (!state.restartTimes.isEmpty()
-                    && now - state.restartTimes.peekFirst() > RESTART_WINDOW_MS) {
-                state.restartTimes.pollFirst();
+            ArrayDeque<Long> history = sRestartHistory.computeIfAbsent(
+                    regionId, k -> new ArrayDeque<>());
+            synchronized (history) {
+                while (!history.isEmpty() && now - history.peekFirst() > RESTART_WINDOW_MS) {
+                    history.pollFirst();
+                }
+                if (history.size() >= MAX_RESTARTS_PER_WINDOW) {
+                    LaunchDiagnostics.recordThrottled("region_watchdog_gaveup_" + regionId,
+                            "Watchdog: region=" + regionId + " already restarted "
+                                    + MAX_RESTARTS_PER_WINDOW + " times in an hour; leaving it",
+                            600_000L);
+                    state.deadSinceMs = now;
+                    continue;
+                }
+                history.addLast(now);
             }
-            if (state.restartTimes.size() >= MAX_RESTARTS_PER_WINDOW) {
-                LaunchDiagnostics.recordThrottled("region_watchdog_gaveup_" + regionId,
-                        "Watchdog: region=" + regionId + " already restarted "
-                                + MAX_RESTARTS_PER_WINDOW + " times in an hour; leaving it",
-                        600_000L);
-                state.deadSinceMs = now;
-                continue;
-            }
-            state.restartTimes.addLast(now);
             LaunchDiagnostics.record("Watchdog: restarting region=" + regionId
                     + " (game dead for over " + (DEAD_SUSTAIN_MS / 60_000L) + " minutes)");
-            restartRegion(appCtx, regionId);
-            state.firstSeenMs = System.currentTimeMillis();
-            state.deadSinceMs = 0L;
+            WebControlHostLink.closeRegion(appCtx, regionId);
+            sPendingReopen.put(regionId, new PendingReopen(now));
+            sStates.remove(regionId);
         }
+        // Restart history for regions that no longer exist at all is
+        // dropped once every entry has aged out of the window.
+        sRestartHistory.entrySet().removeIf(entry -> {
+            synchronized (entry.getValue()) {
+                while (!entry.getValue().isEmpty()
+                        && now - entry.getValue().peekFirst() > RESTART_WINDOW_MS) {
+                    entry.getValue().pollFirst();
+                }
+                return entry.getValue().isEmpty()
+                        && !VirtualDisplayManager.hasSession(entry.getKey());
+            }
+        });
     }
 
-    private static void restartRegion(Context appCtx, int regionId) {
-        WebControlHostLink.closeRegion(appCtx, regionId);
-        // The close is posted to the main thread; wait for the session to
-        // actually go away before reopening, like an operator would.
-        for (int i = 0; i < 20; i++) {
-            if (!VirtualDisplayManager.hasSession(regionId)) {
-                break;
-            }
-            try {
-                Thread.sleep(3_000L);
-            } catch (InterruptedException error) {
-                Thread.currentThread().interrupt();
-                return;
-            }
-        }
-        if (VirtualDisplayManager.hasSession(regionId)) {
-            LaunchDiagnostics.record("Watchdog: region=" + regionId
-                    + " did not close; reopen skipped");
+    private static void processPendingReopens(Context appCtx, long now) {
+        if (sPendingReopen.isEmpty()) {
             return;
         }
-        try {
-            Thread.sleep(2_000L);
-        } catch (InterruptedException error) {
-            Thread.currentThread().interrupt();
-            return;
+        boolean backupBusy = DataBackupManager.isBackupOperationActive();
+        for (java.util.Map.Entry<Integer, PendingReopen> entry
+                : sPendingReopen.entrySet()) {
+            int regionId = entry.getKey();
+            PendingReopen pending = entry.getValue();
+            boolean hasSession = VirtualDisplayManager.hasSession(regionId);
+            if (!pending.openIssued) {
+                if (hasSession) {
+                    if (now - pending.sinceMs > CLOSE_WAIT_GIVE_UP_MS) {
+                        LaunchDiagnostics.record("Watchdog: region=" + regionId
+                                + " did not close; reopen abandoned");
+                        sPendingReopen.remove(regionId);
+                    }
+                    continue; // Still closing.
+                }
+                if (backupBusy) {
+                    continue; // The open would be refused while suspended.
+                }
+                WebControlHostLink.openRegion(appCtx, regionId);
+                pending.openIssued = true;
+                pending.lastOpenAttemptMs = now;
+                continue;
+            }
+            if (hasSession) {
+                // Reopen landed: fresh grace period for the new session.
+                State state = new State();
+                state.firstSeenMs = now;
+                sStates.put(regionId, state);
+                sPendingReopen.remove(regionId);
+                LaunchDiagnostics.record("Watchdog: region=" + regionId + " reopened");
+                continue;
+            }
+            if (now - pending.sinceMs > REOPEN_GIVE_UP_MS) {
+                LaunchDiagnostics.record("Watchdog: region=" + regionId
+                        + " reopen never landed; giving up until it is opened again");
+                sPendingReopen.remove(regionId);
+                continue;
+            }
+            if (!backupBusy && now - pending.lastOpenAttemptMs > REOPEN_RETRY_MS) {
+                WebControlHostLink.openRegion(appCtx, regionId);
+                pending.lastOpenAttemptMs = now;
+            }
         }
-        WebControlHostLink.openRegion(appCtx, regionId);
     }
 }
