@@ -327,10 +327,22 @@ func (r *relay) create(w http.ResponseWriter, q *http.Request) {
 		if r.byCode == nil {
 			r.byCode = make(map[string]string)
 		}
-		if _, taken := r.byCode[code]; taken {
-			r.mu.Unlock()
-			http.Error(w, "room code already in use", http.StatusConflict)
-			return
+		if oldID, taken := r.byCode[code]; taken {
+			// The code's previous session blocks a new one only while a
+			// viewer is actually connected to it. An orphaned session —
+			// the app restarted, or its close never reached the relay —
+			// would otherwise lock the region out until the TTL lapses:
+			// up to 15 minutes of failed re-share attempts (seen in the
+			// field as HTTP 409 on every standing attempt).
+			old := r.find(oldID)
+			if old != nil && old.controller != "" && (old.answer != nil || old.https != nil) {
+				r.mu.Unlock()
+				http.Error(w, "room code already in use", http.StatusConflict)
+				return
+			}
+			if old != nil {
+				r.remove(oldID, old)
+			}
 		}
 		r.byCode[code] = id
 	}

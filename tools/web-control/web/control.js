@@ -1213,6 +1213,34 @@ function renderHubTabs() {
   modeGridButton.dataset.active = String(hub.mode === "grid");
 }
 
+// A live tile whose page never reports a picture (the embedded page
+// posts antReady once it is displaying) most likely never finished
+// loading at all — the tunnel dropping the iframe's page load is the
+// usual cause, and it otherwise leaves a dead white stage forever.
+// The hub reloads such a tile, at most twice per tile.
+function armTileWatchdog(tile) {
+  let reloads = 0;
+  const arm = () => {
+    tile._watchdog = setTimeout(() => {
+      if (tile._tileReady || !tile.isConnected || reloads >= 2) return;
+      reloads++;
+      tile.src = tile.src;
+      arm();
+    }, 25_000);
+  };
+  arm();
+}
+
+window.addEventListener("message", event => {
+  if (event.origin !== location.origin || !event.data?.antReady) return;
+  for (const tile of stage.querySelectorAll("iframe")) {
+    if (tile.contentWindow === event.source) {
+      tile._tileReady = true;
+      clearTimeout(tile._watchdog);
+    }
+  }
+});
+
 // hubTile builds one machine's stage element: a live embedded control page
 // when the region is sharing, a "busy" placeholder when someone else holds
 // it, or an offline placeholder with the remote open button when it is off.
@@ -1235,6 +1263,7 @@ function hubTile(entry) {
     tile.allowFullscreen = true;
     tile.dataset.region = entry.region;
     tile.dataset.kind = "live";
+    armTileWatchdog(tile);
     return tile;
   }
   const tile = document.createElement("div");

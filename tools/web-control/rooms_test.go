@@ -63,8 +63,13 @@ func TestStandingRoomLifecycle(t *testing.T) {
 	if err := json.Unmarshal(created.Body.Bytes(), &info); err != nil {
 		t.Fatal(err)
 	}
-	// The code stays bound while its session lives.
-	roomRequest(t, h, "POST", "/api/sessions", r.publisherKey, code, nil, http.StatusConflict)
+	// A duplicate create replaces a session no viewer has connected to:
+	// an orphaned room must not lock its region out until the TTL
+	// lapses. The replacement is the session later claims reach.
+	second := roomRequest(t, h, "POST", "/api/sessions", r.publisherKey, code, nil, http.StatusCreated)
+	if err := json.Unmarshal(second.Body.Bytes(), &info); err != nil {
+		t.Fatal(err)
+	}
 	// Malformed codes are rejected at creation time.
 	roomRequest(t, h, "POST", "/api/sessions", r.publisherKey, "short", nil, http.StatusBadRequest)
 
@@ -146,4 +151,44 @@ func TestKnownOfflineCodeNeverLocksOut(t *testing.T) {
 	for i := 0; i < codeFailLimit+3; i++ {
 		roomRequest(t, h, "POST", "/api/rooms/"+code+"/claim", "", "", map[string]string{"controller": controller}, http.StatusNotFound)
 	}
+}
+
+func TestStandingRoomRecreateReplacesOrphan(t *testing.T) {
+	r := roomRelay()
+	h := r.handler()
+	code, err := newToken(32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := roomRequest(t, h, "POST", "/api/sessions", r.publisherKey, code, nil, http.StatusCreated)
+	var firstInfo struct{ ID, HostToken string }
+	if err := json.Unmarshal(first.Body.Bytes(), &firstInfo); err != nil {
+		t.Fatal(err)
+	}
+	// No viewer ever connected: a fresh create with the same code (the
+	// app re-sharing after a restart whose close never reached the
+	// relay) takes over instead of failing with 409 until the TTL.
+	second := roomRequest(t, h, "POST", "/api/sessions", r.publisherKey, code, nil, http.StatusCreated)
+	var secondInfo struct{ ID, HostToken string }
+	if err := json.Unmarshal(second.Body.Bytes(), &secondInfo); err != nil {
+		t.Fatal(err)
+	}
+	if secondInfo.ID == firstInfo.ID {
+		t.Fatal("recreate returned the orphaned session")
+	}
+	roomRequest(t, h, "POST", "/api/sessions/"+firstInfo.ID+"/renew", firstInfo.HostToken, "", nil, http.StatusNotFound)
+
+	// A session with a connected viewer stays protected: claim it,
+	// complete the handshake, and a recreate must conflict.
+	controller, err := newToken(32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roomRequest(t, h, "POST", "/api/rooms/"+code+"/claim", "", "",
+		map[string]any{"controller": controller}, http.StatusOK)
+	roomRequest(t, h, "POST", "/api/sessions/"+secondInfo.ID+"/offer", secondInfo.HostToken, "",
+		map[string]any{"type": "offer", "sdp": "v=0\r\noffer"}, http.StatusNoContent)
+	roomRequest(t, h, "POST", "/api/sessions/"+secondInfo.ID+"/answer", controller, "",
+		map[string]any{"type": "answer", "sdp": "v=0\r\nanswer"}, http.StatusNoContent)
+	roomRequest(t, h, "POST", "/api/sessions", r.publisherKey, code, nil, http.StatusConflict)
 }
