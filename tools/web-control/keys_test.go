@@ -99,7 +99,7 @@ func TestCustomerKeyExpiredUnknownAndOffline(t *testing.T) {
 	}
 
 	// An already-lapsed key is refused as expired, not as a wrong guess.
-	lapsed, err := r.keys.create(5, "het han", -time.Hour)
+	lapsed, err := r.keys.create([]int{5}, "het han", -time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestCustomerKeyExpiredUnknownAndOffline(t *testing.T) {
 
 	// A valid key for an offline region stays 404 without ever locking the
 	// buyer out, however often they retry while the region is down.
-	offline, err := r.keys.create(6, "chua mo", 24*time.Hour)
+	offline, err := r.keys.create([]int{6}, "chua mo", 24*time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestKeyClaimDrainsAfterViewerLeaves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := r.keys.create(7, "Khach A", time.Hour)
+	created, err := r.keys.create([]int{7}, "Khach A", time.Hour)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -218,4 +218,64 @@ func TestAdminKeysByTheHour(t *testing.T) {
 	if newExpires.Before(expires.Add(90*time.Minute)) || newExpires.After(expires.Add(150*time.Minute)) {
 		t.Fatalf("extend by hours: expiry = %v, want %v + 2h", newExpires, expires)
 	}
+}
+
+// One key can rent several regions: the info endpoint lists them with live
+// flags, and each region is claimed separately by naming it.
+func TestMultiRegionKeyInfoAndClaims(t *testing.T) {
+	r := keyRelay(t)
+	h := r.handler()
+	liveRoom(t, r, h, 20)
+	liveRoom(t, r, h, 21)
+	controller, err := newToken(32)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := roomRequest(t, h, "POST", "/api/admin/keys", r.publisherKey, "",
+		map[string]any{"regions": []int{20, 21, 22}, "days": 1, "note": "thue 3 may"}, http.StatusCreated)
+	created := decodeBody(t, w)
+	if regions := created["regions"].([]any); len(regions) != 3 {
+		t.Fatalf("created key regions = %v, want 3 entries", created["regions"])
+	}
+	formatted := created["key"].(string)
+
+	// Info lists all three regions; 22 has no session, so it is offline.
+	w = roomRequest(t, h, "POST", "/api/keys/"+formatted+"/info", "", "", nil, http.StatusOK)
+	info := decodeBody(t, w)
+	byRegion := map[int]bool{}
+	for _, raw := range info["regions"].([]any) {
+		entry := raw.(map[string]any)
+		byRegion[int(entry["region"].(float64))] = entry["live"].(bool)
+	}
+	if !byRegion[20] || !byRegion[21] || byRegion[22] {
+		t.Fatalf("info live flags = %v, want 20/21 live and 22 offline", byRegion)
+	}
+	if _, ok := info["keyExpiresAt"]; !ok {
+		t.Fatal("info response is missing keyExpiresAt")
+	}
+
+	// A multi-region key cannot claim without naming a region...
+	roomRequest(t, h, "POST", "/api/keys/"+formatted+"/claim", "", "",
+		map[string]string{"controller": controller}, http.StatusBadRequest)
+	// ...nor claim a region it does not cover.
+	roomRequest(t, h, "POST", "/api/keys/"+formatted+"/claim", "", "",
+		map[string]any{"controller": controller, "region": 7}, http.StatusBadRequest)
+	// Each covered region claims independently.
+	w = roomRequest(t, h, "POST", "/api/keys/"+formatted+"/claim", "", "",
+		map[string]any{"controller": controller, "region": 21}, http.StatusOK)
+	if claim := decodeBody(t, w); claim["region"] != float64(21) {
+		t.Fatalf("claim region = %v, want 21", claim["region"])
+	}
+	// The offline covered region stays a plain 404.
+	roomRequest(t, h, "POST", "/api/keys/"+formatted+"/claim", "", "",
+		map[string]any{"controller": controller, "region": 22}, http.StatusNotFound)
+
+	// Invalid region sets are refused at creation.
+	roomRequest(t, h, "POST", "/api/admin/keys", r.publisherKey, "",
+		map[string]any{"regions": []int{20, 20}, "days": 1}, http.StatusBadRequest)
+	roomRequest(t, h, "POST", "/api/admin/keys", r.publisherKey, "",
+		map[string]any{"regions": []int{}, "days": 1}, http.StatusBadRequest)
+	roomRequest(t, h, "POST", "/api/admin/keys", r.publisherKey, "",
+		map[string]any{"regions": []int{65}, "days": 1}, http.StatusBadRequest)
 }

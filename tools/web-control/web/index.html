@@ -30,7 +30,19 @@
       </form>
     </section>
 
-    <section class="workspace" aria-label="Màn hình và thao tác điều khiển">
+    <section class="machines" id="machines" hidden>
+      <div class="machines-bar">
+        <div class="machine-tabs" id="machine-tabs" role="tablist" aria-label="Các máy đã thuê"></div>
+        <div class="machines-actions">
+          <button id="mode-list" type="button" data-active="true">Danh sách</button>
+          <button id="mode-grid" type="button" data-active="false">Lưới</button>
+          <button id="hub-disconnect" type="button">Ngắt kết nối</button>
+        </div>
+      </div>
+      <div class="stage" id="stage" data-mode="list"></div>
+    </section>
+
+    <section class="workspace" id="workspace" aria-label="Màn hình và thao tác điều khiển">
       <div class="display" id="display">
         <video id="video" autoplay playsinline muted aria-label="Màn hình ảo đang chia sẻ"></video>
         <img id="frame" draggable="false" alt="Màn hình ảo đang chia sẻ" hidden>

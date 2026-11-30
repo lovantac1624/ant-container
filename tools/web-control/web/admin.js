@@ -7,7 +7,7 @@ const loginForm = document.getElementById("login-form");
 const loginKey = document.getElementById("login-key");
 const loginError = document.getElementById("login-error");
 const createForm = document.getElementById("create-form");
-const createRegion = document.getElementById("create-region");
+const createRegions = document.getElementById("create-regions");
 const createDays = document.getElementById("create-days");
 const createUnit = document.getElementById("create-unit");
 const createNote = document.getElementById("create-note");
@@ -91,8 +91,9 @@ async function refresh() {
     revokeButton.className = "danger";
     revokeButton.textContent = "Thu hồi";
     revokeButton.disabled = entry.status === "revoked";
+    const entryRegions = entry.regions ?? [entry.region];
     revokeButton.addEventListener("click", async () => {
-      if (!confirm(`Thu hồi key ${entry.key} của vùng ${entry.region}? Khách sẽ bị ngắt và không vào lại được.`)) return;
+      if (!confirm(`Thu hồi key ${entry.key} của vùng ${entryRegions.join(", ")}? Khách sẽ bị ngắt và không vào lại được.`)) return;
       revokeButton.disabled = true;
       try {
         await api(`/api/admin/keys/${encodeURIComponent(entry.id)}/revoke`, { method: "POST", body: "{}" });
@@ -110,7 +111,7 @@ async function refresh() {
     code.textContent = entry.key;
     keyCell.append(code);
     const cells = [keyCell,
-      Object.assign(document.createElement("td"), { textContent: String(entry.region) }),
+      Object.assign(document.createElement("td"), { textContent: entryRegions.join(", ") }),
       Object.assign(document.createElement("td"), { textContent: entry.note || "—" }),
       Object.assign(document.createElement("td"), { textContent: fmtTime(entry.expiresAt) }),
       (() => { const td = document.createElement("td"); td.append(status); return td; })(),
@@ -154,14 +155,19 @@ logoutButton.addEventListener("click", () => {
 createForm.addEventListener("submit", async event => {
   event.preventDefault();
   createError.textContent = "";
+  const regions = [...new Set(createRegions.value.split(/[,\s]+/).filter(Boolean).map(Number))];
+  if (!regions.length || regions.some(region => !Number.isInteger(region) || region < 1 || region > 64)) {
+    createError.textContent = "Nhập các vùng cách nhau dấu phẩy, mỗi vùng từ 1 đến 64. Ví dụ: 20, 21, 22";
+    return;
+  }
   try {
     const entry = await api("/api/admin/keys", {
       method: "POST",
-      body: JSON.stringify({ region: Number(createRegion.value), note: createNote.value.trim(),
+      body: JSON.stringify({ regions, note: createNote.value.trim(),
         ...(createUnit.value === "hours" ? { hours: Number(createDays.value) } : { days: Number(createDays.value) }) }),
     });
     createdKey.textContent = entry.key;
-    createdInfo.textContent = `Vùng ${entry.region} — hết hạn ${fmtTime(entry.expiresAt)} — Link vào thẳng: ${location.origin}/#k=${entry.key}`;
+    createdInfo.textContent = `Vùng ${(entry.regions ?? [entry.region]).join(", ")} — hết hạn ${fmtTime(entry.expiresAt)} — Link vào thẳng: ${location.origin}/#k=${entry.key}`;
     createdBox.hidden = false;
     await refresh();
   } catch (error) {

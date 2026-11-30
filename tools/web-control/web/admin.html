@@ -25,8 +25,8 @@
   <section class="card">
     <h2>Tạo key mới</h2>
     <form id="create-form">
-      <label>Vùng
-        <input id="create-region" type="number" min="1" max="64" required>
+      <label>Các vùng (cách nhau dấu phẩy — 1 key có thể gồm nhiều vùng)
+        <input id="create-regions" type="text" inputmode="numeric" placeholder="vd: 20, 21, 22" required>
       </label>
       <label>Thời hạn
         <span class="row">
@@ -54,7 +54,7 @@
     <h2>Danh sách key</h2>
     <table>
       <thead>
-        <tr><th>Key</th><th>Vùng</th><th>Khách</th><th>Hết hạn</th><th>Trạng thái</th><th>Dùng lần cuối</th><th>Thao tác</th></tr>
+        <tr><th>Key</th><th>Các vùng</th><th>Khách</th><th>Hết hạn</th><th>Trạng thái</th><th>Dùng lần cuối</th><th>Thao tác</th></tr>
       </thead>
       <tbody id="keys-body"></tbody>
     </table>

@@ -153,6 +153,7 @@ func (r *relay) handler() http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/claim", r.claim)
 	mux.HandleFunc("POST /api/rooms/{code}/claim", r.claimByCode)
 	mux.HandleFunc("POST /api/keys/{key}/claim", r.claimByKey)
+	mux.HandleFunc("POST /api/keys/{key}/info", r.keyInfoByKey)
 	mux.HandleFunc("GET /api/admin/keys", r.adminListKeys)
 	mux.HandleFunc("POST /api/admin/keys", r.adminCreateKey)
 	mux.HandleFunc("POST /api/admin/keys/{id}/revoke", r.adminRevokeKey)

@@ -16,11 +16,26 @@ const joinCode = document.getElementById("join-code");
 const joinError = document.getElementById("join-error");
 const joinSubmit = document.getElementById("join-submit");
 const keyTime = document.getElementById("keytime");
-let { id, key, code, k } = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+const workspaceEl = document.getElementById("workspace");
+const machinesEl = document.getElementById("machines");
+const machineTabs = document.getElementById("machine-tabs");
+const stage = document.getElementById("stage");
+const modeListButton = document.getElementById("mode-list");
+const modeGridButton = document.getElementById("mode-grid");
+const hubDisconnect = document.getElementById("hub-disconnect");
+let { id, key, code, k, region, embed } = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+// Embedded pages are the tiles of the multi-machine hub: the same control
+// page claimed for one specific region of a multi-region key, without the
+// page chrome and without ever entering hub mode itself.
+const embedded = embed === "1";
+if (embedded) document.body.classList.add("embed");
 // Standing-room state: set when this page claimed a room by access code.
 let roomCode, activeController;
 // Customer-key state: set when this page claimed a region with a bought key.
-let customerKey, keyExpiresAt = 0, keyTimer, keyEndTimer;
+let customerKey, keyExpiresAt = 0, keyTimer, keyEndTimer, keyRegion = 0;
+// Multi-machine hub state (top-level page only): one key, several regions,
+// shown one at a time (list) or all at once (grid) via embedded tiles.
+let hub = null;
 let aborter = new AbortController();
 let userEnded = false;
 let reconnectAttempts = 0;
@@ -95,7 +110,10 @@ function end(message) {
     // Standing room: the phone keeps the room alive and rotates to a fresh
     // session whenever an attempt dies, so re-claim by code and carry on
     // instead of leaving the viewer stranded on a dead session id.
-    if (reconnectAttempts >= 3) {
+    // Embedded tiles skip the give-up branch entirely: a valid key's offline
+    // claims never count toward the server lockout, so a tile may keep
+    // retrying (at the capped backoff) until its machine comes back.
+    if (reconnectAttempts >= 3 && !embedded) {
       // Stop hammering: every 404 claim counts toward the server's
       // 5-failures-per-5-minutes room-code lockout, and all viewers arrive
       // through the same tunnel address, so the lockout is effectively
@@ -117,7 +135,7 @@ function end(message) {
       if (userEnded || !ended) return;
       ended = false;
       aborter = new AbortController();
-      const reclaim = customerKey ? claimByKey(customerKey) : claimByCode(roomCode);
+      const reclaim = customerKey ? claimByKey(customerKey, keyRegion) : claimByCode(roomCode);
       reclaim.catch(error => {
         if (error.keyDead) {
           // A lapsed key never comes back by retrying: stop for good.
@@ -379,6 +397,22 @@ function waitForGathering(connection) {
 }
 
 async function connect() {
+  if (embedded) {
+    // A hub tile: claim exactly the region it was created for (or fall back
+    // to the key's only region), retrying through offline gaps and through
+    // the brief slot handover when the hub switches machines.
+    history.replaceState(null, "", location.pathname);
+    if (k) {
+      await claimEmbeddedKey(k.toUpperCase().replace(/[\s-]/g, ""));
+      return;
+    }
+    if (code) {
+      await claimByCode(code);
+      return;
+    }
+    end("Liên kết máy không hợp lệ.");
+    return;
+  }
   if (/^[\w-]{22}$/.test(id ?? "") && /^[\w-]{43}$/.test(key ?? "")) {
     history.replaceState(null, "", location.pathname);
     disconnect.disabled = false;
@@ -395,7 +429,7 @@ async function connect() {
     // Direct customer link (/#k=<key>): enter straight away; fall back to
     // the form, prefilled with the key, when the region is not live yet.
     try {
-      await claimByKey(k.toUpperCase().replace(/[\s-]/g, ""));
+      await enterWithKey(k.toUpperCase().replace(/[\s-]/g, ""));
       history.replaceState(null, "", location.pathname);
       return;
     } catch (error) {
@@ -456,31 +490,39 @@ async function claimByCode(code) {
   await enterSession(session, controller, true);
 }
 
-async function claimByKey(keyValue) {
+function deadKeyError(text) {
+  const dead = new Error(text.includes("revoked")
+    ? "Key đã bị thu hồi. Liên hệ người bán để được hỗ trợ."
+    : "Key đã hết hạn. Gia hạn key để chơi tiếp.");
+  dead.keyDead = true;
+  return dead;
+}
+
+async function claimByKey(keyValue, regionId = 0) {
   const controller = controllerToken();
+  const payload = { controller };
+  if (regionId) payload.region = regionId;
   const response = await fetch(`/api/keys/${encodeURIComponent(keyValue)}/claim`, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ controller }), signal: aborter.signal,
+    body: JSON.stringify(payload), signal: aborter.signal,
   });
   if (response.status === 404) {
     const offline = new Error("Vùng của key này đang ngoại tuyến. Đợi vùng mở chia sẻ rồi thử lại.");
     offline.offline = true;
     throw offline;
   }
-  if (response.status === 403) {
-    const text = await response.text();
-    const dead = new Error(text.includes("revoked")
-      ? "Key đã bị thu hồi. Liên hệ người bán để được hỗ trợ."
-      : "Key đã hết hạn. Gia hạn key để chơi tiếp.");
-    dead.keyDead = true;
-    throw dead;
-  }
+  if (response.status === 403) throw deadKeyError(await response.text());
   if (response.status === 429) throw new Error("Bạn đã thử quá nhiều lần. Đợi ít phút rồi thử lại.");
-  if (response.status === 409) throw new Error("Vùng này đang có người khác điều khiển.");
+  if (response.status === 409) {
+    const conflict = new Error("Vùng này đang có người khác điều khiển.");
+    conflict.conflict = true;
+    throw conflict;
+  }
   if (!response.ok) throw new Error("Không kết nối được tới máy chủ.");
   const session = await response.json();
   id = session.id;
   customerKey = keyValue;
+  keyRegion = session.region ?? regionId;
   keyExpiresAt = session.keyExpiresAt ?? 0;
   reconnectAttempts = 0;
   activeController = controller;
@@ -489,6 +531,56 @@ async function claimByKey(keyValue) {
   disconnect.disabled = false;
   await enterSession(session, controller, true);
   startKeyCountdown();
+}
+
+// fetchKeyInfo lists the regions a key rents (with live flags) without
+// claiming any of them; the hub uses it to lay out the buyer's machines.
+async function fetchKeyInfo(keyValue) {
+  const response = await fetch(`/api/keys/${encodeURIComponent(keyValue)}/info`, {
+    method: "POST", signal: aborter.signal,
+  });
+  if (response.status === 404) throw new Error("Key không đúng.");
+  if (response.status === 403) throw deadKeyError(await response.text());
+  if (response.status === 429) throw new Error("Bạn đã thử quá nhiều lần. Đợi ít phút rồi thử lại.");
+  if (!response.ok) throw new Error("Không kết nối được tới máy chủ.");
+  return response.json();
+}
+
+// enterWithKey is the buyer entry for a typed or linked key: a key renting
+// several machines opens the hub; a single-machine key claims it directly.
+async function enterWithKey(keyValue) {
+  const info = await fetchKeyInfo(keyValue);
+  if (info.regions.length > 1) {
+    enterHub(keyValue, info);
+    return;
+  }
+  await claimByKey(keyValue, info.regions[0]?.region ?? 0);
+}
+
+// claimEmbeddedKey is a hub tile's claim: wait through the region's offline
+// gaps (up to 90 s) and through a controller-slot handover (up to 20 s).
+async function claimEmbeddedKey(keyValue) {
+  const target = Number(region) || 0;
+  const offlineDeadline = Date.now() + 90_000;
+  const conflictDeadline = Date.now() + 20_000;
+  for (;;) {
+    try {
+      await claimByKey(keyValue, target);
+      return;
+    } catch (error) {
+      if (error.keyDead) throw error;
+      if (error.offline && Date.now() < offlineDeadline) {
+        setStatus("waiting", "Đang chờ máy trực tuyến…");
+        await new Promise(resolve => setTimeout(resolve, 3_000));
+        continue;
+      }
+      if (error.conflict && Date.now() < conflictDeadline) {
+        await new Promise(resolve => setTimeout(resolve, 1_500));
+        continue;
+      }
+      throw error;
+    }
+  }
 }
 
 function formatRemaining(ms) {
@@ -514,7 +606,11 @@ function startKeyCountdown() {
   update();
   keyTimer = setInterval(update, 15_000);
   keyEndTimer = setTimeout(() => {
-    if (!ended) end("Key đã hết hạn. Gia hạn key để chơi tiếp.");
+    if (hub) {
+      exitHub("Key đã hết hạn. Gia hạn key để chơi tiếp.");
+    } else if (!ended) {
+      end("Key đã hết hạn. Gia hạn key để chơi tiếp.");
+    }
   }, Math.max(0, keyExpiresAt - Date.now()));
 }
 
@@ -531,7 +627,7 @@ joinForm.addEventListener("submit", async event => {
     joinError.textContent = "Key gồm 12 ký tự (dạng XXXX-XXXX-XXXX); mã vùng gồm 16–64 ký tự chữ, số, dấu - hoặc _.";
     return;
   }
-  const claim = isKey ? () => claimByKey(keyCandidate) : () => claimByCode(raw);
+  const claim = isKey ? () => enterWithKey(keyCandidate) : () => claimByCode(raw);
   joinError.textContent = "";
   joinSubmit.disabled = true;
   reconnectAttempts = 0;
@@ -701,6 +797,111 @@ window.addEventListener("pagehide", () => { userEnded = true; end("Phiên đã �
 window.addEventListener("hashchange", () => {
   if (new URLSearchParams(location.hash.slice(1)).has("key")) location.reload();
 });
+
+// --- Multi-machine hub -------------------------------------------------
+// The hub itself holds no session: each tile is this same page embedded
+// with #embed=1, claiming one region of the key. List mode keeps a single
+// tile (switching machines unloads the old tile, which frees its controller
+// slot on pagehide); grid mode keeps every tile live at once, and each
+// tile takes pointer input directly.
+
+function enterHub(keyValue, info) {
+  customerKey = keyValue;
+  keyExpiresAt = info.keyExpiresAt ?? 0;
+  try { localStorage.setItem("ant-customer-key", keyValue); } catch { /* storage unavailable */ }
+  hub = {
+    key: keyValue, mode: "list",
+    active: info.regions[0].region, regions: info.regions,
+    statusTimer: setInterval(refreshHubStatus, 15_000),
+  };
+  join.hidden = true;
+  workspaceEl.hidden = true;
+  machinesEl.hidden = false;
+  setStatus("connected", `Key gồm ${info.regions.length} máy`);
+  startKeyCountdown();
+  renderHubTabs();
+  renderHubStage();
+}
+
+async function refreshHubStatus() {
+  if (!hub) return;
+  try {
+    const info = await fetchKeyInfo(hub.key);
+    if (!hub) return;
+    hub.regions = info.regions;
+    if (info.keyExpiresAt && info.keyExpiresAt !== keyExpiresAt) {
+      keyExpiresAt = info.keyExpiresAt;
+      startKeyCountdown();
+    }
+    renderHubTabs();
+  } catch (error) {
+    if (error.keyDead) exitHub(error.message);
+    // Transient failures keep the last known state; tiles self-heal.
+  }
+}
+
+function renderHubTabs() {
+  if (!hub) return;
+  machineTabs.replaceChildren();
+  for (const entry of hub.regions) {
+    const tab = document.createElement("button");
+    tab.type = "button";
+    tab.className = "machine-tab";
+    tab.dataset.active = String(hub.mode === "list" && entry.region === hub.active);
+    const dot = document.createElement("span");
+    dot.className = "dot";
+    dot.dataset.live = String(entry.live);
+    tab.append(dot, `Vùng ${entry.region}`);
+    tab.addEventListener("click", () => {
+      hub.active = entry.region;
+      if (hub.mode !== "list") setHubMode("list");
+      renderHubTabs();
+      renderHubStage();
+    });
+    machineTabs.append(tab);
+  }
+  modeListButton.dataset.active = String(hub.mode === "list");
+  modeGridButton.dataset.active = String(hub.mode === "grid");
+}
+
+function renderHubStage() {
+  if (!hub) return;
+  stage.replaceChildren();
+  stage.dataset.mode = hub.mode;
+  const shown = hub.mode === "grid" ? hub.regions : hub.regions.filter(entry => entry.region === hub.active);
+  for (const entry of shown) {
+    const tile = document.createElement("iframe");
+    tile.src = `${location.pathname}#k=${encodeURIComponent(hub.key)}&region=${entry.region}&embed=1`;
+    tile.title = `Vùng ${entry.region}`;
+    tile.allow = "autoplay";
+    stage.append(tile);
+  }
+}
+
+function setHubMode(mode) {
+  if (!hub || hub.mode === mode) return;
+  hub.mode = mode;
+  renderHubTabs();
+  renderHubStage();
+}
+
+function exitHub(message) {
+  if (!hub) return;
+  clearInterval(hub.statusTimer);
+  hub = null;
+  clearInterval(keyTimer);
+  clearTimeout(keyEndTimer);
+  keyTime.hidden = true;
+  stage.replaceChildren();
+  machinesEl.hidden = true;
+  workspaceEl.hidden = false;
+  showJoinForm();
+  joinError.textContent = message;
+}
+
+modeListButton.addEventListener("click", () => setHubMode("list"));
+modeGridButton.addEventListener("click", () => setHubMode("grid"));
+hubDisconnect.addEventListener("click", () => exitHub("Đã ngắt kết nối. Nhập key để kết nối lại."));
 
 back.addEventListener("click", () => { cancelPointer(); send("back"); });
 disconnect.addEventListener("click", () => {

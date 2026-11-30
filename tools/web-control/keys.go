@@ -16,8 +16,8 @@ import (
 )
 
 // Customer keys are the sellable credential for the standing rooms: one key
-// opens one region until its expiry, and the key — never the region's own
-// room code — is what a buyer types into the web page. Keys live server-side
+// opens one or more regions until its expiry, and the key — never a region's
+// own room code — is what a buyer types into the web page. Keys live server-side
 // (ant-keys.json next to the executable) so the admin page can create,
 // revoke and extend them, and so expiry is enforced by the server: claims
 // check it up front, and the host's periodic room renewal learns about a
@@ -28,14 +28,38 @@ const customerKeyLength = 12
 const keyAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
 type customerKey struct {
-	ID         string    `json:"id"`
-	Key        string    `json:"key"` // normalized: uppercase, no separators
+	ID string `json:"id"`
+	Key string `json:"key"` // normalized: uppercase, no separators
+	// Region is the legacy single-region field, kept in sync with the first
+	// entry of Regions so older servers can still read newer key files.
 	Region     int       `json:"region"`
+	Regions    []int     `json:"regions,omitempty"`
 	Note       string    `json:"note,omitempty"`
 	CreatedAt  time.Time `json:"createdAt"`
 	ExpiresAt  time.Time `json:"expiresAt"`
 	Revoked    bool      `json:"revoked,omitempty"`
 	LastUsedAt time.Time `json:"lastUsedAt,omitempty"`
+}
+
+// regionList is the key's region set: the multi-region field when present,
+// otherwise the legacy single region.
+func (k customerKey) regionList() []int {
+	if len(k.Regions) > 0 {
+		return k.Regions
+	}
+	if k.Region > 0 {
+		return []int{k.Region}
+	}
+	return nil
+}
+
+func (k customerKey) covers(region int) bool {
+	for _, candidate := range k.regionList() {
+		if candidate == region {
+			return true
+		}
+	}
+	return false
 }
 
 func (k customerKey) status(now time.Time) string {
@@ -85,6 +109,11 @@ func loadKeyStore(path string) *keyStore {
 		entry := stored.Keys[i]
 		if entry.ID == "" || entry.Key == "" {
 			continue
+		}
+		// Migrate pre-multi-region files in memory: the region set is the
+		// single stored region until the entry is saved again.
+		if len(entry.Regions) == 0 && entry.Region > 0 {
+			entry.Regions = []int{entry.Region}
 		}
 		store.byID[entry.ID] = &entry
 		store.byKey[entry.Key] = &entry
@@ -162,7 +191,23 @@ func formatKey(normalized string) string {
 	return normalized[0:4] + "-" + normalized[4:8] + "-" + normalized[8:12]
 }
 
-func (s *keyStore) create(region int, note string, ttl time.Duration) (customerKey, error) {
+// validRegionSet reports whether regions is a sellable set: 1–64 distinct
+// region ids in the customer-key range.
+func validRegionSet(regions []int) bool {
+	if len(regions) == 0 || len(regions) > 64 {
+		return false
+	}
+	seen := make(map[int]bool, len(regions))
+	for _, region := range regions {
+		if region < 1 || region > 64 || seen[region] {
+			return false
+		}
+		seen[region] = true
+	}
+	return true
+}
+
+func (s *keyStore) create(regions []int, note string, ttl time.Duration) (customerKey, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var key string
@@ -182,7 +227,8 @@ func (s *keyStore) create(region int, note string, ttl time.Duration) (customerK
 	}
 	now := time.Now()
 	entry := &customerKey{
-		ID: base64.RawURLEncoding.EncodeToString(idBytes), Key: key, Region: region,
+		ID: base64.RawURLEncoding.EncodeToString(idBytes), Key: key,
+		Region: regions[0], Regions: append([]int(nil), regions...),
 		Note: note, CreatedAt: now, ExpiresAt: now.Add(ttl),
 	}
 	s.byID[entry.ID] = entry
@@ -270,7 +316,8 @@ func (s *keyStore) live(id string) bool {
 func keyInfo(entry customerKey, now time.Time) map[string]any {
 	info := map[string]any{
 		"id": entry.ID, "key": formatKey(entry.Key), "region": entry.Region,
-		"note": entry.Note, "createdAt": entry.CreatedAt.UnixMilli(),
+		"regions": entry.regionList(),
+		"note":    entry.Note, "createdAt": entry.CreatedAt.UnixMilli(),
 		"expiresAt": entry.ExpiresAt.UnixMilli(), "status": entry.status(now),
 	}
 	if !entry.LastUsedAt.IsZero() {
@@ -279,12 +326,53 @@ func keyInfo(entry customerKey, now time.Time) map[string]any {
 	return info
 }
 
-// claimByKey is the buyer entry point: the key resolves to its region's live
-// standing session. Unknown keys count toward the same guess lockout as room
-// codes; a valid key whose region is offline does not.
+// lookupKey resolves a typed key under the relay lock, applying the shared
+// guess lockout. It returns an HTTP status to fail with (0 when the key is
+// live): unknown keys count toward the lockout, known ones never do.
+func (r *relay) lookupKey(normalized, ip string) (customerKey, int) {
+	if r.codeFailCount(ip) >= codeFailLimit {
+		return customerKey{}, http.StatusTooManyRequests
+	}
+	var entry customerKey
+	var found bool
+	if r.keys != nil && validKeyShape(normalized) {
+		entry, found = r.keys.find(normalized)
+	}
+	if !found {
+		r.noteCodeFailure(ip)
+		return customerKey{}, http.StatusNotFound
+	}
+	switch entry.status(time.Now()) {
+	case "revoked", "expired":
+		return entry, http.StatusForbidden
+	}
+	return entry, 0
+}
+
+func writeKeyLookupError(w http.ResponseWriter, q *http.Request, entry customerKey, status int) {
+	switch status {
+	case http.StatusTooManyRequests:
+		http.Error(w, "too many failed attempts, try again later", status)
+	case http.StatusForbidden:
+		if entry.status(time.Now()) == "revoked" {
+			http.Error(w, "key revoked", status)
+		} else {
+			http.Error(w, "key expired", status)
+		}
+	default:
+		http.NotFound(w, q)
+	}
+}
+
+// claimByKey is the buyer entry point: the key resolves to one of its
+// regions' live standing sessions. A multi-region key must name the region
+// (the buyer page's hub claims each rented machine separately); a
+// single-region key may omit it. Unknown keys count toward the same guess
+// lockout as room codes; a valid key whose region is offline does not.
 func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 	var body struct {
 		Controller string `json:"controller"`
+		Region     int    `json:"region"`
 	}
 	if !decodeJSON(w, q, &body) {
 		return
@@ -297,36 +385,27 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 	normalized := normalizeKey(q.PathValue("key"))
 	ip := clientIP(q)
 	r.mu.Lock()
-	if r.codeFailCount(ip) >= codeFailLimit {
+	entry, lookupStatus := r.lookupKey(normalized, ip)
+	if lookupStatus != 0 {
 		r.mu.Unlock()
-		http.Error(w, "too many failed attempts, try again later", http.StatusTooManyRequests)
+		writeKeyLookupError(w, q, entry, lookupStatus)
 		return
 	}
-	var entry customerKey
-	var found bool
-	if r.keys != nil && validKeyShape(normalized) {
-		entry, found = r.keys.find(normalized)
+	target := body.Region
+	if target == 0 {
+		if regions := entry.regionList(); len(regions) == 1 {
+			target = regions[0]
+		}
 	}
-	if !found {
-		r.noteCodeFailure(ip)
+	if target == 0 || !entry.covers(target) {
 		r.mu.Unlock()
-		http.NotFound(w, q)
-		return
-	}
-	switch entry.status(time.Now()) {
-	case "revoked":
-		r.mu.Unlock()
-		http.Error(w, "key revoked", http.StatusForbidden)
-		return
-	case "expired":
-		r.mu.Unlock()
-		http.Error(w, "key expired", http.StatusForbidden)
+		http.Error(w, "region not covered by this key", http.StatusBadRequest)
 		return
 	}
 	var s *session
 	var id string
 	if r.regions != nil {
-		if code, ok := r.regions.codeOf(entry.Region); ok {
+		if code, ok := r.regions.codeOf(target); ok {
 			if liveID, ok := r.byCode[code]; ok {
 				s = r.find(liveID)
 				id = liveID
@@ -357,8 +436,40 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 	r.keys.touch(entry.ID)
 	info := r.sessionInfo(s)
 	info["id"] = id
+	info["region"] = target
 	info["keyExpiresAt"] = entry.ExpiresAt.UnixMilli()
 	writeJSON(w, http.StatusOK, info)
+}
+
+// keyInfoByKey backs the buyer page's multi-machine hub: given a live key it
+// lists the regions the key rents and which of them are online right now,
+// without claiming any controller slot. Claiming stays per region.
+func (r *relay) keyInfoByKey(w http.ResponseWriter, q *http.Request) {
+	normalized := normalizeKey(q.PathValue("key"))
+	ip := clientIP(q)
+	r.mu.Lock()
+	entry, lookupStatus := r.lookupKey(normalized, ip)
+	if lookupStatus != 0 {
+		r.mu.Unlock()
+		writeKeyLookupError(w, q, entry, lookupStatus)
+		return
+	}
+	regions := make([]map[string]any, 0, len(entry.regionList()))
+	for _, region := range entry.regionList() {
+		live := false
+		if r.regions != nil {
+			if code, ok := r.regions.codeOf(region); ok {
+				if liveID, ok := r.byCode[code]; ok {
+					live = r.claimable(r.find(liveID))
+				}
+			}
+		}
+		regions = append(regions, map[string]any{"region": region, "live": live})
+	}
+	r.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"regions": regions, "keyExpiresAt": entry.ExpiresAt.UnixMilli(),
+	})
 }
 
 func (r *relay) adminListKeys(w http.ResponseWriter, q *http.Request) {
@@ -393,20 +504,25 @@ func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	var body struct {
-		Region int     `json:"region"`
-		Note   string  `json:"note"`
-		Days   float64 `json:"days"`
-		Hours  float64 `json:"hours"`
+		Region  int     `json:"region"`
+		Regions []int   `json:"regions"`
+		Note    string  `json:"note"`
+		Days    float64 `json:"days"`
+		Hours   float64 `json:"hours"`
 	}
 	if !decodeJSON(w, q, &body) {
 		return
 	}
+	regions := body.Regions
+	if len(regions) == 0 && body.Region > 0 {
+		regions = []int{body.Region}
+	}
 	duration, valid := keyDuration(body.Days, body.Hours)
-	if r.keys == nil || body.Region < 1 || body.Region > 64 || !valid {
+	if r.keys == nil || !validRegionSet(regions) || !valid {
 		http.Error(w, "invalid key request", http.StatusBadRequest)
 		return
 	}
-	entry, err := r.keys.create(body.Region, strings.TrimSpace(body.Note), duration)
+	entry, err := r.keys.create(regions, strings.TrimSpace(body.Note), duration)
 	if err != nil {
 		http.Error(w, "unable to create key", http.StatusInternalServerError)
 		return
