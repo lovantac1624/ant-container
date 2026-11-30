@@ -101,6 +101,21 @@ final class WebControlSignaling {
                 roomCode);
     }
 
+    /**
+     * Returns the standing room code the server assigned to this region, or
+     * null when the server does not provide one (older server, no code yet).
+     */
+    String fetchRegionCode(String publisherKey, int regionId, String regionName)
+            throws IOException, JSONException {
+        JSONObject payload = new JSONObject();
+        payload.put("region", regionId);
+        if (regionName != null) payload.put("name", regionName);
+        JSONObject value = request("POST", "/api/regions/code", publisherKey, payload);
+        if (value == null) return null;
+        String code = value.optString("code", null);
+        return code != null && code.matches("[A-Za-z0-9_-]{16,64}") ? code : null;
+    }
+
     /** Extends a standing room's server-side expiry; false once the room is gone. */
     boolean renew(Room room) {
         try {

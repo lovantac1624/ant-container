@@ -219,6 +219,9 @@ public final class ContainerApplication extends Application {
         if (startupError == null) {
             try {
                 BlackBoxCore.get().doCreate();
+                if (BlackBoxCore.get().isMainProcess()) {
+                    WebControlAutoShare.install(this);
+                }
 
                 try {
                     android.content.BroadcastReceiver minimizeReceiver = new android.content.BroadcastReceiver() {

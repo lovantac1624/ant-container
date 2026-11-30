@@ -26,6 +26,28 @@ import vn.antcontainer.LaunchDiagnostics;
 public final class VirtualDisplayManager {
     private static final String TAG = "VirtualDisplayManager";
 
+    /** Notified after a region's virtual-display session is registered. */
+    public interface SessionListener {
+        void onSessionRegistered(int regionId);
+    }
+
+    private static final java.util.List<SessionListener> sSessionListeners =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    public static void addSessionListener(SessionListener listener) {
+        if (listener != null) sSessionListeners.add(listener);
+    }
+
+    private static void notifySessionRegistered(int regionId) {
+        for (SessionListener listener : sSessionListeners) {
+            try {
+                listener.onSessionRegistered(regionId);
+            } catch (Throwable ignored) {
+                // A listener must never break display creation.
+            }
+        }
+    }
+
     public static class Session {
         public final int regionId;
         public final int displayId;
@@ -259,6 +281,7 @@ public final class VirtualDisplayManager {
 
         LaunchDiagnostics.record("VirtualDisplay created: region=" + regionId
                 + "; displayId=" + displayId + " (" + width + "x" + height + "@" + dpi + "dpi)");
+        notifySessionRegistered(regionId);
         return session;
     }
 
@@ -281,6 +304,7 @@ public final class VirtualDisplayManager {
                 + "; groupId=" + session.displayGroupId
                 + "; independent=" + session.independentScreenOff
                 + " (" + width + "x" + height + "@" + dpi + "dpi)");
+        notifySessionRegistered(regionId);
         return session;
     }
 

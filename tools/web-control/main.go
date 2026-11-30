@@ -58,6 +58,7 @@ type relay struct {
 	publisherKey string
 	ice          []iceServer
 	turn         *turnSource
+	regions      *regionRegistry
 	useHTTPS     bool
 }
 
@@ -79,7 +80,8 @@ func main() {
 	}
 	r := &relay{publisherKey: publisherKey, sessions: make(map[string]*session),
 		byCode: make(map[string]string), codeFails: make(map[string][]time.Time),
-		ice: []iceServer{}, useHTTPS: *transport == "https"}
+		ice: []iceServer{}, regions: loadRegionRegistry(defaultRegionRegistryPath()),
+		useHTTPS: *transport == "https"}
 	if raw := os.Getenv("ANT_WEB_ICE_SERVERS"); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &r.ice); err != nil || !validICE(r.ice) {
 			log.Fatal("ANT_WEB_ICE_SERVERS must be a JSON array of STUN/TURN configurations")
@@ -132,6 +134,8 @@ func (r *relay) handler() http.Handler {
 		panic(err)
 	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/regions/code", r.assignRegionCode)
+	mux.HandleFunc("GET /api/regions", r.listRegions)
 	mux.HandleFunc("POST /api/sessions", r.create)
 	mux.HandleFunc("POST /api/sessions/{id}/claim", r.claim)
 	mux.HandleFunc("POST /api/rooms/{code}/claim", r.claimByCode)

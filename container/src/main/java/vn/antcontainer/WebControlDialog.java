@@ -32,11 +32,13 @@ import java.util.concurrent.ExecutorService;
 import vn.antcontainer.virtualdisplay.VirtualDisplayManager;
 
 final class WebControlDialog {
-    private static final String PREFS = "web_control";
-    private static final String LAST_SERVER = "server";
-    private static final String CODE_PREFIX = "code_";
+    static final String PREFS = "web_control";
+    static final String LAST_SERVER = "server";
+    static final String CODE_PREFIX = "code_";
+    static final String PUBLISHER_KEY = "publisher_key";
+    static final String STANDING = "standing";
+    static final String AUTO_SHARE = "auto_share";
     private static final ExecutorService WORKER = LaunchDiagnostics.newNamedDaemonExecutor("WebControl", true);
-    private static WebControlSession active;
 
     private WebControlDialog() {}
 
@@ -47,7 +49,7 @@ final class WebControlDialog {
     }
 
     /** Returns the region's standing room code, generating and storing one when asked. */
-    private static String roomCodeFor(SharedPreferences prefs, int regionId, boolean create) {
+    static String roomCodeFor(SharedPreferences prefs, int regionId, boolean create) {
         String code = prefs.getString(CODE_PREFIX + regionId, null);
         if (code == null && create) {
             code = newRoomCode();
@@ -89,11 +91,18 @@ final class WebControlDialog {
         key.setSingleLine(true);
         key.setSaveEnabled(false);
         key.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        key.setText(prefs.getString(PUBLISHER_KEY, ""));
         content.addView(key);
 
         CheckBox standing = new CheckBox(dialogContext);
         standing.setText("Chế độ thường trực — lên web nhập mã là vào");
+        standing.setChecked(prefs.getBoolean(STANDING, true));
         content.addView(standing);
+
+        CheckBox autoShare = new CheckBox(dialogContext);
+        autoShare.setText("Tự động chia sẻ thường trực khi mở vùng");
+        autoShare.setChecked(prefs.getBoolean(AUTO_SHARE, true));
+        content.addView(autoShare);
 
         TextView codeLabel = new TextView(dialogContext);
         codeLabel.setTextIsSelectable(true);
@@ -131,12 +140,15 @@ final class WebControlDialog {
         Runnable refresh = new Runnable() {
             @Override public void run() {
                 if (!dialog.isShowing()) return;
-                WebControlSession current = active;
+                int selPos = selector.getSelectedItemPosition();
+                int selRegion = selPos >= 0 && selPos < ids.size() ? ids.get(selPos) : -1;
+                WebControlSession current = selRegion >= 0 ? WebControlSessions.get(selRegion) : null;
                 boolean busy = current != null && !current.finished;
-                selector.setEnabled(!busy && !ids.isEmpty());
+                selector.setEnabled(!ids.isEmpty());
                 server.setEnabled(!busy);
                 key.setEnabled(!busy);
                 standing.setEnabled(!busy);
+                autoShare.setEnabled(true);
                 regen.setEnabled(!busy && !ids.isEmpty());
                 int codePosition = selector.getSelectedItemPosition();
                 if (codePosition >= 0 && codePosition < ids.size()) {
@@ -166,18 +178,23 @@ final class WebControlDialog {
                 main.postDelayed(this, 300L);
             }
         };
-        if (active != null) {
-            int selected = ids.indexOf(active.regionId);
-            if (selected >= 0) selector.setSelection(selected);
+        for (int regionId : ids) {
+            if (WebControlSessions.isLive(regionId)) {
+                int selected = ids.indexOf(regionId);
+                if (selected >= 0) selector.setSelection(selected);
+                break;
+            }
         }
         action.setOnClickListener(view -> {
-            if (active != null && !active.finished) {
-                active.stop("Đã dừng chia sẻ.");
-                return;
-            }
             int selected = selector.getSelectedItemPosition();
             if (selected < 0 || selected >= ids.size()) return;
-            VirtualDisplayManager.Session display = VirtualDisplayManager.getSession(ids.get(selected));
+            int regionId = ids.get(selected);
+            WebControlSession existing = WebControlSessions.get(regionId);
+            if (existing != null && !existing.finished) {
+                existing.stop("Đã dừng chia sẻ.");
+                return;
+            }
+            VirtualDisplayManager.Session display = VirtualDisplayManager.getSession(regionId);
             if (display == null || !display.isValid() || DataBackupManager.areRegionsSuspended()) {
                 OverlayDisplayContext.showToast(appContext, "Màn ảo đã đóng hoặc đang sao lưu.", Toast.LENGTH_SHORT);
                 return;
@@ -195,17 +212,27 @@ final class WebControlDialog {
                 server.setError(error.getMessage());
                 return;
             }
-            prefs.edit().putString(LAST_SERVER, address).apply();
-            key.setText("");
+            prefs.edit().putString(LAST_SERVER, address).putString(PUBLISHER_KEY, publisherKey).apply();
             WebControlSession session = new WebControlSession(appContext, display, signaling);
-            if (standing.isChecked()) session.setRoomCode(roomCodeFor(prefs, display.regionId, true));
-            active = session;
-            WORKER.execute(() -> session.run(publisherKey));
+            boolean standingChecked = standing.isChecked();
+            if (standingChecked) session.setRoomCode(roomCodeFor(prefs, regionId, true));
+            WebControlSessions.put(session);
+            String regionName = RegionSessionCoordinator.getRegionName(appContext, regionId, null);
+            WORKER.execute(() -> {
+                if (standingChecked) {
+                    session.setRoomCode(WebControlSessions.resolveRoomCode(
+                            signaling, prefs, publisherKey, regionId, regionName));
+                }
+                session.run(publisherKey);
+            });
             main.removeCallbacks(refresh);
             refresh.run();
         });
         copy.setOnClickListener(view -> {
-            String link = active == null ? null : active.link;
+            int selected = selector.getSelectedItemPosition();
+            WebControlSession current = selected >= 0 && selected < ids.size()
+                    ? WebControlSessions.get(ids.get(selected)) : null;
+            String link = current == null ? null : current.link;
             ClipboardManager clipboard = (ClipboardManager) appContext.getSystemService(Context.CLIPBOARD_SERVICE);
             if (link != null && clipboard != null) {
                 ClipData clip = ClipData.newPlainText("Điều khiển Ant Container", link);
@@ -217,9 +244,12 @@ final class WebControlDialog {
             }
         });
         standing.setOnCheckedChangeListener((button, checked) -> {
+            prefs.edit().putBoolean(STANDING, checked).apply();
             int selected = selector.getSelectedItemPosition();
             if (checked && selected >= 0 && selected < ids.size()) roomCodeFor(prefs, ids.get(selected), true);
         });
+        autoShare.setOnCheckedChangeListener((button, checked) ->
+                prefs.edit().putBoolean(AUTO_SHARE, checked).apply());
         regen.setOnClickListener(view -> {
             int selected = selector.getSelectedItemPosition();
             if (selected < 0 || selected >= ids.size()) return;
@@ -229,7 +259,6 @@ final class WebControlDialog {
         });
         dialog.setOnDismissListener(ignored -> {
             main.removeCallbacks(refresh);
-            key.setText("");
             FloatingBubbleManager.ensureBubbleVisibleAfterDialog(appContext);
         });
         refresh.run();

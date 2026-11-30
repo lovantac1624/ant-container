@@ -27,11 +27,19 @@ Với Android kết nối qua ADB trên cùng máy, chạy `adb reverse tcp:8080
 
 ## Dùng từ VMOS hoặc qua Internet
 
-Chạy bản build Go trên máy chủ có địa chỉ HTTPS mà cả VMOS và trình duyệt truy cập được. Có thể dùng reverse proxy HTTPS trước địa chỉ lắng nghe mặc định, hoặc dùng `-listen`, `-tls-cert` và `-tls-key` để phục vụ TLS trực tiếp. Đặt một khóa tạo phiên ngẫu nhiên riêng cho máy chủ và nhập khóa đó trong app. App lưu địa chỉ máy chủ, còn khóa tạo phiên được nhập lại mỗi lần tạo liên kết.
+Chạy bản build Go trên máy chủ có địa chỉ HTTPS mà cả VMOS và trình duyệt truy cập được. Có thể dùng reverse proxy HTTPS trước địa chỉ lắng nghe mặc định, hoặc dùng `-listen`, `-tls-cert` và `-tls-key` để phục vụ TLS trực tiếp. Đặt một khóa tạo phiên ngẫu nhiên riêng cho máy chủ và nhập khóa đó trong app một lần; app lưu cả địa chỉ máy chủ lẫn khóa tạo phiên cho các lần sau.
 
 Đặt `ANT_WEB_ICE_SERVERS` thành một mảng JSON theo cấu hình STUN/TURN của bạn. Mỗi mục có `urls`, cùng `username` và `credential` cho TURN. Trình duyệt được cấp thông tin ICE sau khi nhận phiên, nên dùng tài khoản TURN dành riêng cho máy chủ này. TURN cần thiết khi hai đầu không tạo được kết nối ngang hàng trực tiếp. Máy chủ Go chỉ chuyển tiếp SDP để thiết lập kết nối. Video và thao tác đi qua WebRTC, trực tiếp hoặc qua TURN.
 
 Nếu dùng Cloudflare Realtime TURN trên Windows, chạy `Enable-Cloudflare-TURN.ps1` cạnh tệp `.cmd` **một lần**. Nhập **TURN Token ID** và **TURN API token** của Realtime; script kiểm tra thông tin, lưu mã hóa bằng DPAPI trên máy rồi khởi động lại máy chủ. Từ đó máy chủ tự xin thông tin TURN mới trước khi hết hạn (mỗi thông tin có hạn một giờ) và mọi lần mở `Start-Ant-Web-Control.cmd` về sau đều tự bật TURN qua TLS cổng 443 — không cần chạy lại script. Cũng có thể đặt trực tiếp hai biến môi trường `ANT_WEB_TURN_KEY_ID` và `ANT_WEB_TURN_API_TOKEN` cho máy chủ. Cửa sổ Cloudflare Tunnel vẫn chạy và địa chỉ HTTPS vẫn dùng được.
+
+### Khởi động 1 click trên Windows và mã truy cập theo vùng
+
+Chạy `Enable-Cloudflare-TURN.ps1` một lần để lưu khóa TURN, sau đó mỗi lần chỉ cần mở **`Start-Ant-All.cmd`**: tệp này khởi động máy chủ (kèm TURN tự làm mới), mở Cloudflare Tunnel nếu có `cloudflared.exe` đặt cạnh, rồi hiện bảng trạng thái gồm **địa chỉ web**, **mã truy cập của từng vùng** và **đường dẫn vào thẳng từng vùng** (dạng `https://…/#code=<mã>` — mở là vào, không cần nhập mã).
+
+Mã truy cập của từng vùng do **máy chủ cấp và lưu bền vững** trong tệp `ant-rooms.json` cạnh tệp thực thi (đổi đường dẫn bằng biến `ANT_WEB_STATE_FILE`). App tự hỏi máy chủ để nhận mã của vùng khi bật chia sẻ thường trực (`POST /api/regions/code`, khóa tạo phiên), nên mã trong app, trên bảng trạng thái và trên web luôn khớp nhau. Danh sách vùng kèm trạng thái trực tuyến xem tại `GET /api/regions` (khóa tạo phiên). Muốn cấp mã mới cho một vùng, xóa mục của vùng đó trong `ant-rooms.json` rồi khởi động lại máy chủ.
+
+Trong app, chế độ thường trực là mặc định và tùy chọn **Tự động chia sẻ thường trực khi mở vùng** (mặc định bật) khiến vùng tự lên sóng ngay khi màn ảo được mở, dùng địa chỉ và khóa tạo phiên đã lưu — không cần mở hộp thoại Điều khiển trên web. Địa chỉ tunnel kiểu dùng thử (trycloudflare) vẫn thay đổi mỗi lần khởi động lại tunnel; nhập địa chỉ mới trong app một lần, hoặc dùng tunnel đặt tên (named tunnel) với tên miền cố định để địa chỉ không đổi nữa.
 
 ### Chia sẻ trực tiếp qua HTTPS
 

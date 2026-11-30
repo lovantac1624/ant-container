@@ -15,7 +15,7 @@ const joinForm = document.getElementById("join-form");
 const joinCode = document.getElementById("join-code");
 const joinError = document.getElementById("join-error");
 const joinSubmit = document.getElementById("join-submit");
-let { id, key } = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+let { id, key, code } = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
 // Standing-room state: set when this page claimed a room by access code.
 let roomCode, activeController;
 let aborter = new AbortController();
@@ -373,6 +373,19 @@ async function connect() {
   if (id || key) {
     end("Mở liên kết điều khiển được tạo từ Ant Container.");
     return;
+  }
+  if (code) {
+    // Direct region link (the Windows launcher prints one per region): enter
+    // straight away; fall back to the code form when the room is not live.
+    try {
+      await claimByCode(code);
+      history.replaceState(null, "", location.pathname);
+      return;
+    } catch (error) {
+      showJoinForm();
+      joinError.textContent = error.message;
+      return;
+    }
   }
   showJoinForm();
 }

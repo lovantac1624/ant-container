@@ -374,7 +374,7 @@ final class WebControlSession {
     /** Distinct ICE URL schemes (stun/turn/turns) the server configured, for diagnostics. */
     private static String iceSchemes(WebControlSignaling.Room room) {
         StringBuilder schemes = new StringBuilder();
-        for (WebControlSignaling.IceServer server : room.iceServers) {
+        for (PeerConnection.IceServer server : room.iceServers) {
             for (String url : server.urls) {
                 String scheme = url.split(":", 2)[0];
                 if (schemes.indexOf(scheme) < 0) {
