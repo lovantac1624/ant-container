@@ -54,6 +54,11 @@ public final class ContainerApplication extends Application {
         final long createdAtMs;
         final CountDownLatch dispatched = new CountDownLatch(1);
         volatile boolean launched = false;
+        // Set the moment a host activity consumes the token, BEFORE its
+        // startActivity runs: the waiter must know the launch is owned
+        // (possibly still in flight on a slow device) so it neither
+        // retries the shell command nor launches the same shadow itself.
+        volatile boolean claimed = false;
 
         PendingVirtualDisplayLaunch(
                 Intent shadow,
@@ -869,6 +874,7 @@ public final class ContainerApplication extends Application {
         if (entry == null || hostActivity == null) {
             return false;
         }
+        entry.claimed = true;
         int hostDisplayId = getActivityDisplayId(hostActivity);
         LaunchDiagnostics.record("VD trampoline launching shadow: display=" + entry.displayId
                 + "; hostDisplay=" + hostDisplayId + "; vpid=" + entry.vpid + "; user=" + entry.userId);
@@ -896,7 +902,7 @@ public final class ContainerApplication extends Application {
             String adbCmd = buildVirtualDisplayTrampolineCommand(getPackageName(), displayId, token, true);
             LaunchDiagnostics.record("ADB VD trampoline dispatched: " + adbCmd);
             String adbOut = LocalAdbClient.getInstance().executeShellForOutput(adbCmd, 4000L);
-            if (!entry.launched && isWindowingModeOptionError(adbOut)) {
+            if (!entry.launched && !entry.claimed && isWindowingModeOptionError(adbOut)) {
                 String retryCmd = buildVirtualDisplayTrampolineCommand(getPackageName(), displayId, token, false);
                 LaunchDiagnostics.record("ADB VD trampoline retry without windowingMode: " + retryCmd);
                 adbOut = LocalAdbClient.getInstance().executeShellForOutput(retryCmd, 4000L);
@@ -911,9 +917,23 @@ public final class ContainerApplication extends Application {
                 }
             }
 
+            if (!entry.launched && entry.claimed) {
+                // The trampoline consumed the token but its
+                // startActivity is still in flight (a loaded low-end
+                // device can block for seconds). Wait for the outcome
+                // instead of launching the same shadow a second time;
+                // fall back only if the claimed launch actually failed.
+                try {
+                    entry.dispatched.await(10_000L, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+
             if (!entry.launched) {
                 sPendingVdLaunches.remove(token);
                 LaunchDiagnostics.record("ADB VD trampoline did not complete (display=" + displayId
+                        + "; claimed=" + entry.claimed
                         + "); falling back to direct same-UID launch");
                 launchValidatedShadowActivity(appCtx, shadow, windowOptions, displayId);
             }

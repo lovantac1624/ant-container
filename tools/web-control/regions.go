@@ -187,6 +187,15 @@ func (r *relay) listRegions(w http.ResponseWriter, q *http.Request) {
 		http.Error(w, "publisher key rejected", http.StatusUnauthorized)
 		return
 	}
+	// Both keys are accepted here, but only the publisher key can create
+	// sessions. Say which one matched so clients (the app's connection
+	// health check) can catch the classic mix-up of saving the admin
+	// key as the publisher key instead of reporting a false pass.
+	role := "admin"
+	if tokenMatches(r.publisherKey, q) {
+		role = "publisher"
+	}
+	w.Header().Set("X-Ant-Key-Role", role)
 	r.mu.Lock()
 	live := make(map[string]string, len(r.byCode))
 	for code, id := range r.byCode {

@@ -66,8 +66,20 @@ final class ConnectionHealthCheck {
             try {
                 HttpResult result = httpGet(origin + "/api/status", null);
                 if (result.code == 200) {
-                    status = new JSONObject(result.body);
-                    listener.onResult(1, OK, "Máy chủ đang trực tuyến");
+                    // Parse separately from the HTTP call: a tunnel
+                    // interstitial page can answer 200 with non-JSON,
+                    // which must not be reported as "server unreachable".
+                    try {
+                        status = new JSONObject(result.body);
+                    } catch (Exception parseError) {
+                        status = null;
+                    }
+                    if (status != null) {
+                        listener.onResult(1, OK, "Máy chủ đang trực tuyến");
+                    } else {
+                        listener.onResult(1, WARN,
+                                "Máy chủ có phản hồi nhưng nội dung lạ — có thể tunnel đang hiện trang trung gian");
+                    }
                 } else {
                     listener.onResult(1, FAIL, "Máy chủ trả lỗi HTTP " + result.code);
                 }
@@ -84,7 +96,13 @@ final class ConnectionHealthCheck {
             }
             try {
                 HttpResult result = httpGet(origin + "/api/regions", key.trim());
-                if (result.code == 200) {
+                if (result.code == 200 && "admin".equals(result.keyRole)) {
+                    // /api/regions accepts both keys; only the publisher
+                    // key can create sessions. The status board prints
+                    // both, so this mix-up is easy to make.
+                    listener.onResult(3, FAIL,
+                            "Khóa đang lưu là khóa ADMIN — vào Điều khiển Web và lưu khóa phát hành");
+                } else if (result.code == 200) {
                     listener.onResult(3, OK, "Khóa đúng" + regionCountSuffix(result.body));
                 } else if (result.code == 401 || result.code == 403) {
                     listener.onResult(3, FAIL,
@@ -157,6 +175,7 @@ final class ConnectionHealthCheck {
     }
 
     private static final class HttpResult {
+        String keyRole;
         final int code;
         final String body;
 
@@ -195,7 +214,9 @@ final class ConnectionHealthCheck {
                     body = bytes.toString(StandardCharsets.UTF_8.name());
                 }
             }
-            return new HttpResult(code, body);
+            HttpResult result = new HttpResult(code, body);
+            result.keyRole = connection.getHeaderField("X-Ant-Key-Role");
+            return result;
         } finally {
             connection.disconnect();
         }
