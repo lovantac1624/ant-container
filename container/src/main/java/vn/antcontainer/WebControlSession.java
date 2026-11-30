@@ -22,12 +22,19 @@ import org.webrtc.IceCandidate;
 import org.webrtc.JavaI420Buffer;
 import org.webrtc.MediaConstraints;
 import org.webrtc.MediaStream;
+import org.webrtc.MediaStreamTrack;
 import org.webrtc.PeerConnection;
 import org.webrtc.PeerConnectionFactory;
+import org.webrtc.RTCStats;
+import org.webrtc.RTCStatsReport;
+import org.webrtc.RtpCapabilities;
+import org.webrtc.RtpParameters;
+import org.webrtc.RtpSender;
 import org.webrtc.RtpTransceiver;
 import org.webrtc.SdpObserver;
 import org.webrtc.SessionDescription;
 import org.webrtc.VideoFrame;
+import org.webrtc.VideoSink;
 import org.webrtc.VideoSource;
 import org.webrtc.VideoTrack;
 import org.webrtc.YuvHelper;
@@ -36,6 +43,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
@@ -43,6 +53,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 import vn.antcontainer.virtualdisplay.VirtualDisplayManager;
@@ -59,6 +70,18 @@ final class WebControlSession {
     private static final int HTTPS_FRAME_INTERVAL_MS = 150;
     private static final int STREAM_FRAME_INTERVAL_MS = 83;
     private static final int MAX_HTTPS_JPEG_BYTES = 256 * 1024;
+    private static final int MAX_BITRATE_BPS = 2_500_000;
+    private static final long ICE_QUIET_MS = 1_200;
+    private static final long ICE_MIN_WAIT_MS = 1_500;
+    private static final long ICE_TIMEOUT_MS = 15_000;
+    private static final long STATS_INTERVAL_MS = 4_000;
+    // Standing mode: the relay room is renewed well before its 15-minute TTL lapses,
+    // and a failed attempt is retried after a short pause instead of ending the share.
+    private static final long RENEW_INTERVAL_MS = 4 * 60_000;
+    private static final long RETRY_DELAY_MS = 5_000;
+    // Capture scale steps applied on top of the base 960px cap when the network reports
+    // bandwidth-limited encoding; the source steps back up after sustained headroom.
+    private static final double[] ADAPTIVE_SCALES = {1.0, 0.75, 0.55};
     private static boolean initialized;
 
     private final Context context;
@@ -67,13 +90,26 @@ final class WebControlSession {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final AtomicBoolean stopped = new AtomicBoolean();
     private final AtomicInteger pendingInput = new AtomicInteger();
-    private final CountDownLatch iceReady = new CountDownLatch(1);
-    private final long deadline = SystemClock.elapsedRealtime() + SESSION_TTL_MS;
+    // Recreated per attempt: a standing session negotiates ICE once per room.
+    private volatile CountDownLatch iceReady = new CountDownLatch(1);
+    private volatile long deadline;
+    // Standing room code; null means the classic one-shot link session.
+    volatile String roomCode;
+    private volatile WebControlSignaling.Room activeRoom;
     final int regionId;
 
     private volatile PeerConnection.PeerConnectionState peerState = PeerConnection.PeerConnectionState.NEW;
     private volatile DataChannel.State channelState = DataChannel.State.CONNECTING;
     private volatile boolean inputEnabled;
+    private volatile long lastIceCandidateAt;
+    private volatile boolean usefulIceCandidate;
+    private volatile int adaptiveScaleIndex;
+    private volatile int statsHeadroomChecks;
+    private volatile boolean gpuFramesReceived;
+    private final AtomicLong framesDelivered = new AtomicLong();
+    private volatile long sessionStartedAt;
+    private volatile long iceReadyMs = -1;
+    private volatile String capturePath = "none";
     // Written by the active transport's receiver. A session uses only one transport.
     private long inputWindow;
     private int inputCount;
@@ -95,6 +131,11 @@ final class WebControlSession {
         this.signaling = signaling;
     }
 
+    /** Binds this share to a standing room code; must be called before run(). */
+    void setRoomCode(String code) {
+        roomCode = code;
+    }
+
     private static synchronized void initialize(Context context) {
         if (!initialized) {
             PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(context)
@@ -104,6 +145,57 @@ final class WebControlSession {
     }
 
     void run(String publisherKey) {
+        if (roomCode == null) {
+            attempt(publisherKey);
+            return;
+        }
+        LaunchDiagnostics.record("WebControl: standing mode on region=" + regionId);
+        while (!stopped.get()) {
+            attempt(publisherKey);
+            if (stopped.get()) break;
+            status = "Đang chờ kết nối lại…";
+            long waitUntil = SystemClock.elapsedRealtime() + RETRY_DELAY_MS;
+            while (!stopped.get() && SystemClock.elapsedRealtime() < waitUntil) {
+                try {
+                    Thread.sleep(250);
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    stop("Phiên điều khiển đã bị gián đoạn.");
+                }
+            }
+        }
+    }
+
+    /** Keeps a standing room alive on the relay; ends with its attempt. */
+    private void renewLoop(WebControlSignaling.Room room) {
+        while (!stopped.get() && activeRoom == room) {
+            try {
+                Thread.sleep(RENEW_INTERVAL_MS);
+            } catch (InterruptedException error) {
+                return;
+            }
+            if (stopped.get() || activeRoom != room) return;
+            if (signaling.renew(room)) {
+                deadline = SystemClock.elapsedRealtime() + SESSION_TTL_MS;
+                LaunchDiagnostics.recordThrottled("webcontrol-renew-ok",
+                        "WebControl: room renewed region=" + regionId, 60_000);
+            } else {
+                LaunchDiagnostics.recordThrottled("webcontrol-renew-fail",
+                        "WebControl: room renew rejected region=" + regionId, 60_000);
+            }
+        }
+    }
+
+    /** True when an attempt failed for a reason a fresh room can fix. */
+    private boolean transientFailure() {
+        return roomCode != null && display.isCurrent() && !DataBackupManager.areRegionsSuspended();
+    }
+
+    private void attempt(String publisherKey) {
+        sessionStartedAt = SystemClock.elapsedRealtime();
+        deadline = sessionStartedAt + SESSION_TTL_MS;
+        iceReady = new CountDownLatch(1);
+        iceReadyMs = -1;
         WebControlSignaling.Room room = null;
         EglBase egl = null;
         PeerConnectionFactory factory = null;
@@ -111,14 +203,26 @@ final class WebControlSession {
         VideoSource source = null;
         VideoTrack track = null;
         DataChannel channel = null;
+        DataChannel moveChannel = null;
         Thread xepGachWorker = null;
+        Thread renewWorker = null;
         try {
             requireDisplay();
             if (context.checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE) != PackageManager.PERMISSION_GRANTED) {
                 throw new IOException("Ant Container chưa có quyền đọc trạng thái mạng để kết nối WebRTC.");
             }
-            room = signaling.create(publisherKey);
+            room = signaling.create(publisherKey, roomCode);
             publisherKey = null;
+            activeRoom = room;
+            LaunchDiagnostics.record("WebControl: session start region=" + regionId
+                    + " transport=" + (room.httpsRelay ? (room.webSocket ? "https-ws" : "https-http") : "webrtc")
+                    + " standing=" + (roomCode != null)
+                    + " xepGach=" + room.xepGach);
+            if (roomCode != null) {
+                WebControlSignaling.Room renewRoom = room;
+                renewWorker = new Thread(() -> renewLoop(renewRoom), "AntWebRenew");
+                renewWorker.start();
+            }
             requireDisplay();
             if (room.xepGach) {
                 WebControlSignaling.Room activeRoom = room;
@@ -151,16 +255,27 @@ final class WebControlSession {
             RtpTransceiver transceiver = peer.addTransceiver(track, new RtpTransceiver.RtpTransceiverInit(
                     RtpTransceiver.RtpTransceiverDirection.SEND_ONLY));
             if (transceiver == null) throw new IOException("Không mở được luồng video.");
+            preferHardwareCodecs(factory, transceiver);
+            configureSender(transceiver);
             channel = peer.createDataChannel("control", new DataChannel.Init());
             if (channel == null) throw new IOException("Không mở được kênh thao tác.");
-            observeInput(channel);
+            observeInput(channel, true);
+            // Pointer moves are expendable: an unreliable, unordered side channel keeps a
+            // lost move from being retransmitted ahead of the pointer's current position.
+            // Down/up/cancel/back stay on the reliable "control" channel.
+            DataChannel.Init moveInit = new DataChannel.Init();
+            moveInit.ordered = false;
+            moveInit.maxRetransmits = 0;
+            moveChannel = peer.createDataChannel("moves", moveInit);
+            if (moveChannel != null) {
+                LaunchDiagnostics.record("WebControl: moves channel created (unordered, no retransmit)");
+                observeInput(moveChannel, false);
+            }
 
             PeerConnection rtc = peer;
             SessionDescription offer = sdp(observer -> rtc.createOffer(observer, new MediaConstraints()), true);
             sdp(observer -> rtc.setLocalDescription(observer, offer), false);
-            if (!iceReady.await(15, TimeUnit.SECONDS)) {
-                throw new IOException("Không tìm được đường truyền video. Kiểm tra cấu hình ICE/TURN.");
-            }
+            awaitIceReady();
             requireDisplay();
             signaling.publishOffer(room, peer.getLocalDescription());
             status = "Đang chờ trình duyệt mở liên kết…";
@@ -171,20 +286,50 @@ final class WebControlSession {
             } while (answer == null);
             SessionDescription remote = answer;
             sdp(observer -> rtc.setRemoteDescription(observer, remote), false);
-            captureUntilClosed(source, width, height);
+            captureUntilClosed(peer, source, width, height, egl.getEglBaseContext());
         } catch (IOException error) {
-            if (!stopped.get()) stop(error.getMessage());
+            if (!stopped.get()) {
+                if (transientFailure()) {
+                    // Standing mode: the outer loop recreates the room instead of ending.
+                    stopReason = "Mất kết nối: " + error.getMessage();
+                    LaunchDiagnostics.recordThrottled("webcontrol-standing-retry",
+                            "WebControl: standing attempt failed region=" + regionId + ": " + error.getMessage(), 60_000);
+                } else {
+                    stop(error.getMessage());
+                }
+            }
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
             stop("Phiên điều khiển đã bị gián đoạn.");
         } catch (Exception | LinkageError error) {
             LaunchDiagnostics.record("Web control failed: " + error.getClass().getSimpleName());
-            if (!stopped.get()) stop("Không mở được phiên điều khiển. Kiểm tra kết nối và máy chủ.");
+            if (!stopped.get()) {
+                if (transientFailure()) {
+                    stopReason = "Mất kết nối, đang thử lại…";
+                    LaunchDiagnostics.recordThrottled("webcontrol-standing-retry",
+                            "WebControl: standing attempt failed region=" + regionId + ": " + error.getClass().getSimpleName(), 60_000);
+                } else {
+                    stop("Không mở được phiên điều khiển. Kiểm tra kết nối và máy chủ.");
+                }
+            }
         } finally {
-            stop(stopReason);
+            if (roomCode == null || stopped.get()) {
+                stop(stopReason);
+            } else {
+                // Standing attempt teardown: release input without ending the share.
+                setInputEnabled(false);
+                iceReady.countDown();
+            }
+            activeRoom = null;
             if (xepGachWorker != null) xepGachWorker.interrupt();
+            if (renewWorker != null) renewWorker.interrupt();
             try {
                 display.release();
+                if (moveChannel != null) {
+                    moveChannel.unregisterObserver();
+                    moveChannel.close();
+                    moveChannel.dispose();
+                }
                 if (channel != null) {
                     channel.unregisterObserver();
                     channel.close();
@@ -199,13 +344,129 @@ final class WebControlSession {
                 link = null;
                 status = stopReason;
                 if (room != null) signaling.close(room);
-                finished = true;
+                LaunchDiagnostics.record("WebControl: session end region=" + regionId
+                        + " reason=" + stopReason
+                        + " durationMs=" + (SystemClock.elapsedRealtime() - sessionStartedAt)
+                        + " path=" + capturePath
+                        + " frames=" + framesDelivered.get()
+                        + " scale=" + ADAPTIVE_SCALES[adaptiveScaleIndex]
+                        + " iceMs=" + iceReadyMs);
+                finished = roomCode == null || stopped.get();
             }
         }
     }
 
     private static int evenDimension(int dimension, double scale) {
         return Math.max(2, (int) Math.round(dimension * scale) & ~1);
+    }
+
+    /**
+     * Prefers H.264: unlike VP8 it has a hardware encoder on almost every Android SoC,
+     * so the CPU-heavy software fallback is avoided. All other codecs keep their
+     * relative order as fallbacks. Best effort only — defaults still negotiate.
+     */
+    private static void preferHardwareCodecs(PeerConnectionFactory factory, RtpTransceiver transceiver) {
+        try {
+            RtpCapabilities capabilities = factory.getRtpSenderCapabilities(
+                    MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO);
+            if (capabilities == null || capabilities.codecs == null || capabilities.codecs.isEmpty()) return;
+            List<RtpCapabilities.CodecCapability> ordered = new ArrayList<>(capabilities.codecs.size());
+            StringBuilder names = new StringBuilder();
+            for (RtpCapabilities.CodecCapability codec : capabilities.codecs) {
+                if (names.length() > 0) names.append(',');
+                names.append(codec.name);
+                if ("H264".equalsIgnoreCase(codec.name)) ordered.add(codec);
+            }
+            LaunchDiagnostics.record("WebControl: codecs=[" + names + "] h264Preferred=" + !ordered.isEmpty());
+            if (ordered.isEmpty()) return;
+            for (RtpCapabilities.CodecCapability codec : capabilities.codecs) {
+                if (!"H264".equalsIgnoreCase(codec.name)) ordered.add(codec);
+            }
+            transceiver.setCodecPreferences(ordered);
+        } catch (RuntimeException ignored) {
+            // Codec preference is an optimization; negotiation still works without it.
+        }
+    }
+
+    /** Caps encoder bitrate/framerate and keeps resolution (legibility) when congested. */
+    private static void configureSender(RtpTransceiver transceiver) {
+        try {
+            RtpSender sender = transceiver.getSender();
+            if (sender == null) return;
+            RtpParameters parameters = sender.getParameters();
+            if (parameters == null || parameters.encodings.isEmpty()) return;
+            parameters.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION;
+            for (RtpParameters.Encoding encoding : parameters.encodings) {
+                encoding.active = true;
+                encoding.maxBitrateBps = MAX_BITRATE_BPS;
+                encoding.maxFramerate = FRAME_RATE;
+            }
+            if (sender.setParameters(parameters)) {
+                LaunchDiagnostics.record("WebControl: sender capped bitrate=" + MAX_BITRATE_BPS
+                        + " fps=" + FRAME_RATE + " degradation=MAINTAIN_RESOLUTION");
+            }
+        } catch (RuntimeException ignored) {
+            // Sender parameters are an optimization; defaults still stream.
+        }
+    }
+
+    /**
+     * The signaling channel carries one SDP blob, so candidates cannot trickle. Even so,
+     * once a publicly usable (srflx/relay) candidate exists and gathering has gone quiet,
+     * the remaining candidates only delay the first frame — publish with what we have.
+     * Gathering completion and the hard timeout keep the previous behavior as bounds.
+     */
+    private void awaitIceReady() throws InterruptedException, IOException {
+        long started = SystemClock.elapsedRealtime();
+        lastIceCandidateAt = started;
+        while (!stopped.get()) {
+            if (iceReady.await(150, TimeUnit.MILLISECONDS)) {
+                iceReadyMs = SystemClock.elapsedRealtime() - started;
+                LaunchDiagnostics.record("WebControl: ICE ready (gathering complete) in " + iceReadyMs + "ms");
+                return;
+            }
+            long now = SystemClock.elapsedRealtime();
+            if (usefulIceCandidate && now - started >= ICE_MIN_WAIT_MS
+                    && now - lastIceCandidateAt >= ICE_QUIET_MS) {
+                iceReadyMs = now - started;
+                LaunchDiagnostics.record("WebControl: ICE ready (fast start, usable candidate) in " + iceReadyMs + "ms");
+                return;
+            }
+            if (now - started >= ICE_TIMEOUT_MS) {
+                throw new IOException("Không tìm được đường truyền video. Kiểm tra cấu hình ICE/TURN.");
+            }
+        }
+        throw new IOException(stopReason);
+    }
+
+    /** Steps the capture resolution down while the encoder reports bandwidth limits. */
+    private void applyStatsAdaptation(RTCStatsReport report, VideoSource source, int width, int height) {
+        boolean limited = false;
+        for (RTCStats stats : report.getStatsMap().values()) {
+            if (!"outbound-rtp".equals(stats.getType())) continue;
+            Map<String, Object> members = stats.getMembers();
+            Object kind = members.get("kind");
+            if (kind == null) kind = members.get("mediaType");
+            if (kind != null && !"video".equals(kind)) continue;
+            if ("bandwidth".equals(members.get("qualityLimitationReason"))) limited = true;
+        }
+        int target = adaptiveScaleIndex;
+        if (limited) {
+            statsHeadroomChecks = 0;
+            if (target < ADAPTIVE_SCALES.length - 1) target++;
+        } else if (target > 0 && ++statsHeadroomChecks >= 3) {
+            statsHeadroomChecks = 0;
+            target--;
+        }
+        LaunchDiagnostics.recordThrottled("webcontrol-stats",
+                "WebControl: stats scale=" + ADAPTIVE_SCALES[adaptiveScaleIndex]
+                        + " bandwidthLimited=" + limited + " frames=" + framesDelivered.get(), 30_000);
+        if (target == adaptiveScaleIndex) return;
+        LaunchDiagnostics.record("WebControl: adaptive scale " + ADAPTIVE_SCALES[adaptiveScaleIndex]
+                + " -> " + ADAPTIVE_SCALES[target] + (limited ? " (bandwidth limited)" : " (headroom)"));
+        adaptiveScaleIndex = target;
+        double scale = Math.min(1, 960.0 / Math.max(width, height)) * ADAPTIVE_SCALES[target];
+        source.adaptOutputFormat(evenDimension(width, scale), evenDimension(height, scale), FRAME_RATE);
     }
 
     private void syncXepGach(WebControlSignaling.Room room) {
@@ -260,6 +521,7 @@ final class WebControlSession {
             if (signaling.httpsViewerReady(room)) break;
             Thread.sleep(500);
         }
+        LaunchDiagnostics.record("WebControl: HTTPS viewer ready region=" + regionId);
         try (WebControlFrameSocket socket = room.webSocket ? signaling.openFrameSocket(room, this::receiveInput) : null) {
             publishHttpsFrames(room, socket);
         }
@@ -283,6 +545,8 @@ final class WebControlSession {
 
         long lastFrame = SystemClock.elapsedRealtime();
         display.setCaptureActive(true);
+        capturePath = stream ? "https-ws" : "https-http";
+        LaunchDiagnostics.record("WebControl: capture path=" + capturePath + " size=" + width + "x" + height);
         status = "Đang lấy hình qua HTTPS…";
         try {
             while (!stopped.get()) {
@@ -314,6 +578,7 @@ final class WebControlSession {
                     } else {
                         actions = signaling.sendHttpsFrame(room, packet);
                     }
+                    framesDelivered.incrementAndGet();
                     lastFrame = now;
                     setInputEnabled(true);
                     status = stream ? "Đang chia sẻ qua HTTPS · Luồng trực tiếp."
@@ -345,13 +610,29 @@ final class WebControlSession {
         }
     }
 
-    private void captureUntilClosed(VideoSource source, int width, int height) throws InterruptedException, IOException {
+    private void captureUntilClosed(PeerConnection peer, VideoSource source, int width, int height,
+                                    EglBase.Context eglContext) throws InterruptedException, IOException {
         ByteBuffer rgba = ByteBuffer.allocateDirect(Math.multiplyExact(Math.multiplyExact(width, height), 4));
         long waitSince = SystemClock.elapsedRealtime();
         long lastFrame = 0;
+        long lastStatsCheck = 0;
         boolean hasConnected = false;
         boolean capturing = false;
+        gpuFramesReceived = false;
         source.getCapturerObserver().onCapturerStarted(true);
+        // Zero-copy GPU path (regular virtual displays only): frames arrive as textures
+        // on the helper's thread. Any failure falls back to the CPU capture below.
+        VideoSink gpuSink = frame -> {
+            if (!gpuFramesReceived) {
+                LaunchDiagnostics.record("WebControl: first GPU frame received");
+            }
+            gpuFramesReceived = true;
+            framesDelivered.incrementAndGet();
+            source.getCapturerObserver().onFrameCaptured(frame);
+        };
+        boolean gpu = display.startGpuCapture(eglContext, gpuSink);
+        capturePath = gpu ? "gpu-zero-copy" : display.isShellBacked() ? "shell-cpu" : "cpu";
+        LaunchDiagnostics.record("WebControl: capture path=" + capturePath + " size=" + width + "x" + height);
         try {
             while (!stopped.get()) {
                 requireDisplay();
@@ -381,10 +662,35 @@ final class WebControlSession {
                     capturing = true;
                     hasConnected = true;
                     lastFrame = now;
+                    lastStatsCheck = now;
                     display.setCaptureActive(true);
+                }
+                if (now - lastStatsCheck >= STATS_INTERVAL_MS) {
+                    lastStatsCheck = now;
+                    peer.getStats(report -> applyStatsAdaptation(report, source, width, height));
+                }
+                if (gpu) {
+                    if (!display.isGpuCaptureActive()) {
+                        // The app reclaimed the display surface for its own preview:
+                        // continue with CPU capture instead of freezing the stream.
+                        gpu = false;
+                        capturePath = "cpu-after-gpu";
+                        LaunchDiagnostics.record("WebControl: GPU surface reclaimed by app, CPU capture fallback");
+                        display.stopGpuCapture();
+                        lastFrame = now;
+                    } else {
+                        setInputEnabled(true);
+                        status = "Đang chia sẻ và cho phép điều khiển.";
+                        if (!gpuFramesReceived && now - lastFrame >= 12_000) {
+                            throw new IOException("Không nhận được hình từ màn ảo.");
+                        }
+                        Thread.sleep(100);
+                        continue;
+                    }
                 }
                 if (display.capture(rgba)) {
                     sendFrame(source, rgba, width, height);
+                    framesDelivered.incrementAndGet();
                     lastFrame = now;
                     setInputEnabled(true);
                     status = "Đang chia sẻ và cho phép điều khiển.";
@@ -395,6 +701,7 @@ final class WebControlSession {
             }
         } finally {
             setInputEnabled(false);
+            display.stopGpuCapture();
             source.getCapturerObserver().onCapturerStopped();
         }
     }
@@ -427,17 +734,24 @@ final class WebControlSession {
         }
     }
 
-    private void observeInput(DataChannel channel) {
+    private void observeInput(DataChannel channel, boolean primary) {
         channel.registerObserver(new DataChannel.Observer() {
             @Override public void onBufferedAmountChange(long previousAmount) {}
             @Override public void onStateChange() {
+                if (!primary) {
+                    LaunchDiagnostics.recordThrottled("webcontrol-moves-state",
+                            "WebControl: moves channel " + channel.state(), 2_000);
+                    return;
+                }
                 channelState = channel.state();
                 if (channelState != DataChannel.State.OPEN) setInputEnabled(false);
             }
             @Override public void onMessage(DataChannel.Buffer buffer) {
-                if (buffer.binary && buffer.data.remaining() == INPUT_BYTES) {
-                    enqueueInput(buffer.data.duplicate().order(ByteOrder.BIG_ENDIAN));
-                }
+                if (!buffer.binary || buffer.data.remaining() != INPUT_BYTES) return;
+                ByteBuffer data = buffer.data.duplicate().order(ByteOrder.BIG_ENDIAN);
+                // The unreliable side channel carries pointer moves only (action 1).
+                if (!primary && (data.get(0) & 0xff) != 1) return;
+                enqueueInput(data);
             }
         });
     }
@@ -538,7 +852,13 @@ final class WebControlSession {
         @Override public void onSignalingChange(PeerConnection.SignalingState state) {}
         @Override public void onIceConnectionChange(PeerConnection.IceConnectionState state) {}
         @Override public void onIceConnectionReceivingChange(boolean receiving) {}
-        @Override public void onIceCandidate(IceCandidate candidate) {}
+        @Override public void onIceCandidate(IceCandidate candidate) {
+            lastIceCandidateAt = SystemClock.elapsedRealtime();
+            String sdp = candidate.sdp;
+            if (sdp != null && (sdp.contains("typ relay") || sdp.contains("typ srflx"))) {
+                usefulIceCandidate = true;
+            }
+        }
         @Override public void onIceCandidatesRemoved(IceCandidate[] candidates) {}
         @Override public void onAddStream(MediaStream stream) {}
         @Override public void onRemoveStream(MediaStream stream) {}

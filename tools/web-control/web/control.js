@@ -10,9 +10,16 @@ const disconnect = document.getElementById("disconnect");
 const xepGach = document.getElementById("xep-gach");
 const xepGachToggle = document.getElementById("xep-gach-toggle");
 const xepGachStatus = document.getElementById("xep-gach-status");
-const { id, key } = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+const join = document.getElementById("join");
+const joinForm = document.getElementById("join-form");
+const joinCode = document.getElementById("join-code");
+const joinError = document.getElementById("join-error");
+const joinSubmit = document.getElementById("join-submit");
+let { id, key } = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+// Standing-room state: set when this page claimed a room by access code.
+let roomCode, activeController;
 const aborter = new AbortController();
-let peer, control, pointer, latestMove, moveFrame, expiryTimer, disconnectTimer;
+let peer, control, moves, pointer, latestMove, moveFrame, expiryTimer, disconnectTimer;
 let usingHTTPS = false, usingStream = false, frameURL, frameWidth = 0, frameHeight = 0;
 let ended = false;
 let xepGachState, xepGachPending, xepGachIntent, xepGachPosting, xepGachError, xepGachTimer;
@@ -40,6 +47,14 @@ function end(message) {
   if (ended) return;
   cancelPointer();
   ended = true;
+  if (roomCode && id && activeController) {
+    // Free the standing room's controller slot so the next visit can claim it;
+    // the room itself stays alive on the phone. keepalive lets this finish
+    // even when end() runs from pagehide.
+    fetch(`/api/sessions/${id}/viewer`, {
+      method: "DELETE", headers: { Authorization: `Bearer ${activeController}` }, keepalive: true,
+    }).catch(() => {});
+  }
   aborter.abort();
   clearTimeout(expiryTimer);
   clearTimeout(disconnectTimer);
@@ -300,17 +315,84 @@ function waitForGathering(connection) {
 }
 
 async function connect() {
-  if (!/^[\w-]{22}$/.test(id ?? "") || !/^[\w-]{43}$/.test(key ?? "")) {
+  if (/^[\w-]{22}$/.test(id ?? "") && /^[\w-]{43}$/.test(key ?? "")) {
+    history.replaceState(null, "", location.pathname);
+    disconnect.disabled = false;
+    const controller = controllerToken();
+    const session = await signal("claim", key, { controller });
+    await enterSession(session, controller, false);
+    return;
+  }
+  if (id || key) {
     end("Mở liên kết điều khiển được tạo từ Ant Container.");
     return;
   }
-  history.replaceState(null, "", location.pathname);
-  disconnect.disabled = false;
+  showJoinForm();
+}
+
+function showJoinForm() {
+  setStatus("waiting", "Nhập mã truy cập để kết nối");
+  notice.textContent = "Khi vùng đã bật chế độ thường trực trong Ant Container, nhập mã của vùng để xem và điều khiển.";
+  notice.hidden = false;
+  join.hidden = false;
+  try { joinCode.value = localStorage.getItem("ant-room-code") ?? ""; } catch { /* storage unavailable */ }
+  if (joinCode.value) joinCode.select();
+  joinCode.focus();
+}
+
+async function claimByCode(code) {
   const controller = controllerToken();
-  const session = await signal("claim", key, { controller });
+  const response = await fetch(`/api/rooms/${encodeURIComponent(code)}/claim`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ controller }), signal: aborter.signal,
+  });
+  if (response.status === 404) throw new Error("Mã không đúng, hoặc vùng chưa bật chế độ thường trực hay đang ngoại tuyến.");
+  if (response.status === 429) throw new Error("Bạn đã nhập sai quá nhiều lần. Đợi ít phút rồi thử lại.");
+  if (response.status === 409) throw new Error("Vùng này đang có người khác điều khiển.");
+  if (!response.ok) throw new Error("Không kết nối được tới máy chủ.");
+  const session = await response.json();
+  id = session.id;
+  roomCode = code;
+  activeController = controller;
+  try { localStorage.setItem("ant-room-code", code); } catch { /* storage unavailable */ }
+  join.hidden = true;
+  disconnect.disabled = false;
+  await enterSession(session, controller, true);
+}
+
+joinForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const code = joinCode.value.trim();
+  if (!/^[\w-]{16,64}$/.test(code)) {
+    joinError.textContent = "Mã truy cập gồm 16–64 ký tự chữ, số, dấu - hoặc _.";
+    return;
+  }
+  joinError.textContent = "";
+  joinSubmit.disabled = true;
+  setStatus("waiting", "Đang tìm vùng…");
+  try {
+    await claimByCode(code);
+  } catch (error) {
+    if (ended) return;
+    if (roomCode) {
+      end(error.message || "Không kết nối được phiên điều khiển.");
+      return;
+    }
+    joinError.textContent = error.message || "Không kết nối được.";
+    setStatus("waiting", "Nhập mã truy cập để kết nối");
+  } finally {
+    joinSubmit.disabled = false;
+  }
+});
+
+async function enterSession(session, controller, standing) {
   if (session.xepGach && !ended) watchXepGach(controller);
-  expiryTimer = setTimeout(() => end("Phiên điều khiển đã hết hạn."),
-    Math.max(0, Math.min(900_000, session.expiresAt - Date.now())));
+  // Standing rooms are renewed by the app, so the first expiry does not apply;
+  // the session ends when the phone stops sharing or the connection drops.
+  if (!standing) {
+    expiryTimer = setTimeout(() => end("Phiên điều khiển đã hết hạn."),
+      Math.max(0, Math.min(900_000, session.expiresAt - Date.now())));
+  }
   if (session.transport === "https") {
     if (session.webSocket && await startHttpsSocket(controller)) return;
     if (!ended) await useHttpsRelay(controller);
@@ -329,7 +411,9 @@ async function connect() {
     }
   });
   peer.addEventListener("datachannel", ({ channel }) => {
-    if (ended || channel.label !== "control" || control) { channel.close(); return; }
+    if (ended) { channel.close(); return; }
+    if (channel.label === "moves") { moves = channel; return; }
+    if (channel.label !== "control" || control) { channel.close(); return; }
     control = channel;
     control.addEventListener("open", refreshControls);
     control.addEventListener("close", () => end("Kênh điều khiển đã đóng."));
@@ -358,11 +442,17 @@ async function connect() {
 const commands = { down: 0, move: 1, up: 2, cancel: 3, back: 4 };
 
 function send(type, x = 0, y = 0) {
-  if (ended || control?.readyState !== "open" || control.bufferedAmount > 16_384) return false;
+  if (ended) return false;
   const packet = new DataView(new ArrayBuffer(9));
   packet.setUint8(0, commands[type]);
   packet.setFloat32(1, x);
   packet.setFloat32(5, y);
+  // Moves prefer the unreliable side channel when the app offers one: a lost move is
+  // worthless once a newer position exists, so it must never wait for retransmission.
+  if (type === "move" && moves?.readyState === "open" && moves.bufferedAmount <= 16_384) {
+    try { moves.send(packet.buffer); return true; } catch { /* fall back to control */ }
+  }
+  if (control?.readyState !== "open" || control.bufferedAmount > 16_384) return false;
   try { control.send(packet.buffer); return true; } catch { return false; }
 }
 
@@ -432,5 +522,7 @@ window.addEventListener("hashchange", () => {
 });
 
 back.addEventListener("click", () => { cancelPointer(); send("back"); });
-disconnect.addEventListener("click", () => end("Đã ngắt điều khiển. Tạo phiên mới trong Ant Container để kết nối lại."));
+disconnect.addEventListener("click", () => end(roomCode
+  ? "Đã ngắt điều khiển. Tải lại trang và nhập mã để kết nối lại."
+  : "Đã ngắt điều khiển. Tạo phiên mới trong Ant Container để kết nối lại."));
 connect().catch(error => end(error.message || "Không kết nối được phiên điều khiển."));

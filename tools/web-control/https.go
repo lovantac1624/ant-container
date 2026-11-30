@@ -201,12 +201,18 @@ func (r *relay) disconnectViewer(w http.ResponseWriter, q *http.Request) {
 	id := q.PathValue("id")
 	r.mu.Lock()
 	s := r.find(id)
-	if s == nil || s.https == nil || !tokenMatches(s.controller, q) {
+	if s == nil || !tokenMatches(s.controller, q) || (s.code == "" && s.https == nil) {
 		r.mu.Unlock()
 		http.NotFound(w, q)
 		return
 	}
-	r.remove(id, s)
+	if s.code != "" {
+		// Standing room: the viewer leaving frees the controller slot, but the
+		// host keeps the room alive for the next visit.
+		s.controller = ""
+	} else {
+		r.remove(id, s)
+	}
 	r.mu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
 }

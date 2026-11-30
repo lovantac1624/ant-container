@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -39,7 +40,9 @@ type description struct {
 }
 
 type session struct {
-	host, viewer, controller       string
+	host, viewer, controller string
+	// code binds the session to a standing room code; empty for one-shot link sessions.
+	code                           string
 	expires                        time.Time
 	offer, answer                  *description
 	offerReady, answerReady, ended chan struct{}
@@ -50,6 +53,8 @@ type session struct {
 type relay struct {
 	mu           sync.Mutex
 	sessions     map[string]*session
+	byCode       map[string]string
+	codeFails    map[string][]time.Time
 	publisherKey string
 	ice          []iceServer
 	useHTTPS     bool
@@ -71,7 +76,9 @@ func main() {
 	if *transport != "webrtc" && *transport != "https" {
 		log.Fatal("-transport must be webrtc or https")
 	}
-	r := &relay{publisherKey: publisherKey, sessions: make(map[string]*session), ice: []iceServer{}, useHTTPS: *transport == "https"}
+	r := &relay{publisherKey: publisherKey, sessions: make(map[string]*session),
+		byCode: make(map[string]string), codeFails: make(map[string][]time.Time),
+		ice: []iceServer{}, useHTTPS: *transport == "https"}
 	if raw := os.Getenv("ANT_WEB_ICE_SERVERS"); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &r.ice); err != nil || !validICE(r.ice) {
 			log.Fatal("ANT_WEB_ICE_SERVERS must be a JSON array of STUN/TURN configurations")
@@ -119,6 +126,8 @@ func (r *relay) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/sessions", r.create)
 	mux.HandleFunc("POST /api/sessions/{id}/claim", r.claim)
+	mux.HandleFunc("POST /api/rooms/{code}/claim", r.claimByCode)
+	mux.HandleFunc("POST /api/sessions/{id}/renew", r.renew)
 	mux.HandleFunc("DELETE /api/sessions/{id}", r.stop)
 	mux.HandleFunc("GET /api/sessions/{id}/ready", r.httpsReady)
 	mux.HandleFunc("GET /api/sessions/{id}/frame", r.receiveFrame)
@@ -185,6 +194,11 @@ func (r *relay) create(w http.ResponseWriter, q *http.Request) {
 		http.Error(w, "update Ant Container to share over HTTPS", http.StatusUpgradeRequired)
 		return
 	}
+	code := q.Header.Get("X-Ant-Room-Code")
+	if code != "" && !validRoomCode(code) {
+		http.Error(w, "invalid room code", http.StatusBadRequest)
+		return
+	}
 	id, idErr := newToken(16)
 	host, hostErr := newToken(32)
 	viewer, viewerErr := newToken(32)
@@ -192,7 +206,7 @@ func (r *relay) create(w http.ResponseWriter, q *http.Request) {
 		http.Error(w, "unable to create session", http.StatusInternalServerError)
 		return
 	}
-	s := &session{host: host, viewer: viewer, expires: time.Now().Add(sessionTTL),
+	s := &session{host: host, viewer: viewer, code: code, expires: time.Now().Add(sessionTTL),
 		offerReady: make(chan struct{}), answerReady: make(chan struct{}), ended: make(chan struct{})}
 	if q.Header.Get("X-Ant-Xep-Gach") == "1" {
 		s.xepGach = &xepGachSession{}
@@ -213,6 +227,17 @@ func (r *relay) create(w http.ResponseWriter, q *http.Request) {
 		r.mu.Unlock()
 		http.Error(w, "too many active sessions", http.StatusServiceUnavailable)
 		return
+	}
+	if code != "" {
+		if r.byCode == nil {
+			r.byCode = make(map[string]string)
+		}
+		if _, taken := r.byCode[code]; taken {
+			r.mu.Unlock()
+			http.Error(w, "room code already in use", http.StatusConflict)
+			return
+		}
+		r.byCode[code] = id
 	}
 	r.sessions[id] = s
 	r.mu.Unlock()
@@ -235,7 +260,63 @@ func (r *relay) sessionInfo(s *session) map[string]any {
 // All room mutations, including expiration, run under relay.mu.
 func (r *relay) remove(id string, s *session) {
 	delete(r.sessions, id)
+	if s.code != "" && r.byCode[s.code] == id {
+		delete(r.byCode, s.code)
+	}
 	close(s.ended)
+}
+
+// A room code is a long-lived viewer credential, so it must stay unguessable:
+// 16-64 URL-safe characters (the app generates 43, like its other tokens).
+func validRoomCode(code string) bool {
+	if len(code) < 16 || len(code) > 64 {
+		return false
+	}
+	for _, c := range code {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+const (
+	codeFailWindow = 5 * time.Minute
+	codeFailLimit  = 5
+)
+
+func clientIP(q *http.Request) string {
+	if host, _, err := net.SplitHostPort(q.RemoteAddr); err == nil {
+		return host
+	}
+	return q.RemoteAddr
+}
+
+// codeFailCount prunes expired failures for ip and returns how many remain.
+// Callers hold relay.mu.
+func (r *relay) codeFailCount(ip string) int {
+	attempts := r.codeFails[ip]
+	cutoff := time.Now().Add(-codeFailWindow)
+	kept := attempts[:0]
+	for _, at := range attempts {
+		if at.After(cutoff) {
+			kept = append(kept, at)
+		}
+	}
+	if len(kept) == 0 {
+		delete(r.codeFails, ip)
+	} else {
+		r.codeFails[ip] = kept
+	}
+	return len(kept)
+}
+
+// Callers hold relay.mu.
+func (r *relay) noteCodeFailure(ip string) {
+	if r.codeFails == nil {
+		r.codeFails = make(map[string][]time.Time)
+	}
+	r.codeFails[ip] = append(r.codeFails[ip], time.Now())
 }
 
 func (r *relay) find(id string) *session {
@@ -277,6 +358,75 @@ func (r *relay) claim(w http.ResponseWriter, q *http.Request) {
 	}
 	r.mu.Unlock()
 	writeJSON(w, http.StatusOK, r.sessionInfo(s))
+}
+
+// claimByCode is the standing-room entry point: the code itself is the viewer
+// credential, so unknown codes are indistinguishable from expired rooms and
+// repeated misses from one address are locked out for a while.
+func (r *relay) claimByCode(w http.ResponseWriter, q *http.Request) {
+	code := q.PathValue("code")
+	var body struct {
+		Controller string `json:"controller"`
+	}
+	if !decodeJSON(w, q, &body) {
+		return
+	}
+	b, err := base64.RawURLEncoding.Strict().DecodeString(body.Controller)
+	if err != nil || len(b) != 32 {
+		http.Error(w, "invalid controller", http.StatusBadRequest)
+		return
+	}
+	ip := clientIP(q)
+	r.mu.Lock()
+	if r.codeFailCount(ip) >= codeFailLimit {
+		r.mu.Unlock()
+		http.Error(w, "too many failed attempts, try again later", http.StatusTooManyRequests)
+		return
+	}
+	var s *session
+	if validRoomCode(code) {
+		if id, ok := r.byCode[code]; ok {
+			s = r.find(id)
+		}
+	}
+	if s == nil {
+		r.noteCodeFailure(ip)
+		r.mu.Unlock()
+		http.NotFound(w, q)
+		return
+	}
+	if s.controller != "" && subtle.ConstantTimeCompare([]byte(s.controller), []byte(body.Controller)) != 1 {
+		r.mu.Unlock()
+		http.Error(w, "another browser already controls this region", http.StatusConflict)
+		return
+	}
+	s.controller = body.Controller
+	if s.https != nil {
+		s.https.lastViewer = time.Now()
+	}
+	id := r.byCode[code]
+	r.mu.Unlock()
+	info := r.sessionInfo(s)
+	info["id"] = id
+	writeJSON(w, http.StatusOK, info)
+}
+
+// renew lets the host keep a standing room alive past the one-shot TTL. The
+// renewed expiry only gates signaling and relay access; the app still owns
+// the media session and recreates the room when its side fails.
+func (r *relay) renew(w http.ResponseWriter, q *http.Request) {
+	id := q.PathValue("id")
+	r.mu.Lock()
+	s := r.find(id)
+	if s == nil || s.code == "" || !tokenMatches(s.host, q) {
+		r.mu.Unlock()
+		http.NotFound(w, q)
+		return
+	}
+	s.expires = time.Now().Add(sessionTTL)
+	expires := s.expires
+	r.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"expiresAt": expires.UnixMilli()})
 }
 
 func (r *relay) stop(w http.ResponseWriter, q *http.Request) {

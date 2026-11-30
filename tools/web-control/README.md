@@ -4,6 +4,10 @@ Trong Ant Container, mở vùng ở chế độ màn ảo rồi vào **Cài đ�
 
 Mỗi liên kết có hạn 15 phút và cho phép một trình duyệt nhận quyền điều khiển. Nếu tải lại trang hoặc ngắt kết nối, tạo liên kết mới trong app. Nút **Dừng chia sẻ** cắt video và thao tác trên thiết bị. Màn ảo thông thường cần giữ preview đang hiển thị. Màn ảo ADB lấy hình từ phiên riêng của vùng.
 
+## Chế độ thường trực (nhập mã trên web)
+
+Bật **Chế độ thường trực** trong hộp thoại Điều khiển trên web để vùng có một **mã truy cập cố định** (app tự sinh, xem và đổi mã ngay trong hộp thoại). Khi phiên thường trực đang chạy, chỉ cần mở trang chủ của máy chủ, nhập mã là kết nối — không cần tạo liên kết mới. App tự gia hạn phiên trên máy chủ và tự kết nối lại khi mất kết nối; trình duyệt rời đi chỉ nhả quyền điều khiển, phòng vẫn mở cho lần vào sau. Mã là chìa khóa đứng vào vùng: máy chủ giới hạn 5 lần nhập sai trong 5 phút cho mỗi địa chỉ IP, và nên **Đổi mã** ngay khi nghi ngờ mã bị lộ. Nút **Dừng chia sẻ** trong app tắt hẳn chế độ thường trực.
+
 ## Chạy thử trên máy phát triển
 
 Trên Windows, đặt `Start-Ant-Web-Control.cmd` cạnh `ant-web-control.exe` và mở tệp `.cmd`. Trình khởi động chép khóa vào clipboard và lưu khóa dưới dạng mã hóa theo tài khoản Windows hiện tại. Nếu clipboard đã đổi, mở lại tệp `.cmd` để chép khóa mà không dừng máy chủ. Dán khóa vào Ant Container trước khi sao chép URL HTTPS.

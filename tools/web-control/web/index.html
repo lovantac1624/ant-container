@@ -18,6 +18,17 @@
       <p id="status" class="status" role="status" data-state="waiting">Đang kiểm tra phiên</p>
     </header>
 
+    <section class="join" id="join" hidden>
+      <form id="join-form">
+        <label for="join-code">Mã truy cập của vùng</label>
+        <div class="join-row">
+          <input id="join-code" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Dán mã từ Ant Container">
+          <button id="join-submit" type="submit">Kết nối</button>
+        </div>
+        <p id="join-error" class="join-error" role="alert"></p>
+      </form>
+    </section>
+
     <section class="workspace" aria-label="Màn hình và thao tác điều khiển">
       <div class="display" id="display">
         <video id="video" autoplay playsinline muted aria-label="Màn hình ảo đang chia sẻ"></video>

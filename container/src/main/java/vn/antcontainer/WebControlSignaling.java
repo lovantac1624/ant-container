@@ -31,9 +31,11 @@ final class WebControlSignaling {
         final boolean httpsRelay;
         final boolean webSocket;
         final boolean xepGach;
+        // Standing room code this session is bound to; null for one-shot link sessions.
+        final String code;
 
         Room(String endpoint, String hostToken, String viewerLink, List<PeerConnection.IceServer> iceServers,
-             boolean httpsRelay, boolean webSocket, boolean xepGach) {
+             boolean httpsRelay, boolean webSocket, boolean xepGach, String code) {
             this.endpoint = endpoint;
             this.hostToken = hostToken;
             this.viewerLink = viewerLink;
@@ -41,6 +43,7 @@ final class WebControlSignaling {
             this.httpsRelay = httpsRelay;
             this.webSocket = webSocket;
             this.xepGach = xepGach;
+            this.code = code;
         }
     }
 
@@ -65,8 +68,13 @@ final class WebControlSignaling {
     }
 
     Room create(String publisherKey) throws IOException, JSONException {
-        JSONObject value = request("POST", "/api/sessions", publisherKey, null);
-        if (value == null) throw new IOException("Máy chủ không trả thông tin phiên.");
+        return create(publisherKey, null);
+    }
+
+    Room create(String publisherKey, String roomCode) throws IOException, JSONException {
+        byte[] raw = requestBytes("POST", "/api/sessions", publisherKey, null, "application/json", roomCode);
+        if (raw == null) throw new IOException("Máy chủ không trả thông tin phiên.");
+        JSONObject value = new JSONObject(new String(raw, StandardCharsets.UTF_8));
         String id = value.getString("id");
         String hostToken = value.getString("hostToken");
         String viewerToken = value.getString("viewerToken");
@@ -89,7 +97,17 @@ final class WebControlSignaling {
                     .createIceServer());
         }
         return new Room("/api/sessions/" + id, hostToken, origin + "/#id=" + id + "&key=" + viewerToken, ice,
-                "https".equals(value.optString("transport")), value.optBoolean("webSocket"), value.optBoolean("xepGach"));
+                "https".equals(value.optString("transport")), value.optBoolean("webSocket"), value.optBoolean("xepGach"),
+                roomCode);
+    }
+
+    /** Extends a standing room's server-side expiry; false once the room is gone. */
+    boolean renew(Room room) {
+        try {
+            return request("POST", room.endpoint + "/renew", room.hostToken, null) != null;
+        } catch (IOException | JSONException error) {
+            return false;
+        }
     }
 
     JSONObject reportXepGach(Room room, JSONObject report) throws IOException, JSONException {
@@ -139,6 +157,11 @@ final class WebControlSignaling {
 
     private byte[] requestBytes(String method, String path, String token, byte[] payload, String contentType)
             throws IOException {
+        return requestBytes(method, path, token, payload, contentType, null);
+    }
+
+    private byte[] requestBytes(String method, String path, String token, byte[] payload, String contentType,
+                                String roomCode) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) new URL(origin + path).openConnection();
         try {
             connection.setRequestMethod(method);
@@ -150,6 +173,7 @@ final class WebControlSignaling {
             connection.setRequestProperty("X-Ant-HTTPS-Relay", "1");
             connection.setRequestProperty("X-Ant-WebSocket", "1");
             connection.setRequestProperty("X-Ant-Xep-Gach", "1");
+            if (roomCode != null) connection.setRequestProperty("X-Ant-Room-Code", roomCode);
             if (payload != null) {
                 connection.setDoOutput(true);
                 connection.setRequestProperty("Content-Type", contentType);
