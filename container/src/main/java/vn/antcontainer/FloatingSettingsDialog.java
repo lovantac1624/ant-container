@@ -592,6 +592,20 @@ public final class FloatingSettingsDialog {
         storageLp.topMargin = Math.round(8 * density);
         root.addView(storageCard, storageLp);
 
+        LinearLayout healthCard = buildActionCard(
+                dialogCtx,
+                "Kiểm tra kết nối",
+                "Dò cấu hình, máy chủ Windows, liên kết host, khóa và chế độ màn ảo của máy này",
+                "#6EE7B7",
+                "#1C2B26",
+                "#2F5243",
+                density,
+                () -> showConnectionHealth(dialogCtx, appCtx, useOverlay));
+        LinearLayout.LayoutParams healthLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        healthLp.topMargin = Math.round(8 * density);
+        root.addView(healthCard, healthLp);
+
         AlertDialog dialog = new AlertDialog.Builder(dialogCtx)
                 .setTitle("Cài đặt")
                 .setView(scrollView)
@@ -897,6 +911,115 @@ public final class FloatingSettingsDialog {
             notice.getWindow().setType(AutoClickUiKit.getOverlayWindowType());
         }
         notice.show();
+    }
+
+    private static void showConnectionHealth(Context dialogCtx, Context appCtx, boolean useOverlay) {
+        float density = dialogCtx.getResources().getDisplayMetrics().density;
+        int pad = Math.round(14 * density);
+
+        ScrollView scrollView = new ScrollView(dialogCtx);
+        LinearLayout root = new LinearLayout(dialogCtx);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(pad, Math.round(8 * density), pad, Math.round(4 * density));
+        scrollView.addView(root);
+
+        final java.util.List<TextView> detailViews = new java.util.ArrayList<>();
+        for (String title : ConnectionHealthCheck.TITLES) {
+            TextView titleView = new TextView(dialogCtx);
+            titleView.setText(title);
+            titleView.setTextColor(Color.WHITE);
+            titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            titleView.setTypeface(Typeface.DEFAULT_BOLD);
+            titleView.setPadding(0, Math.round(7 * density), 0, 0);
+            root.addView(titleView);
+
+            TextView detailView = new TextView(dialogCtx);
+            detailView.setText("… Đang kiểm tra");
+            detailView.setTextColor(Color.parseColor("#94A3B8"));
+            detailView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            detailView.setPadding(0, Math.round(2 * density), 0, Math.round(4 * density));
+            root.addView(detailView);
+            detailViews.add(detailView);
+        }
+
+        TextView recheckBtn = new TextView(dialogCtx);
+        recheckBtn.setText("Kiểm tra lại");
+        recheckBtn.setTextColor(Color.parseColor("#38BDF8"));
+        recheckBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        recheckBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        recheckBtn.setGravity(Gravity.CENTER);
+        recheckBtn.setPadding(Math.round(8 * density), Math.round(7 * density),
+                Math.round(8 * density), Math.round(7 * density));
+        GradientDrawable recheckBg = new GradientDrawable();
+        recheckBg.setColor(Color.parseColor("#16283E"));
+        recheckBg.setCornerRadius(8 * density);
+        recheckBtn.setBackground(recheckBg);
+        LinearLayout.LayoutParams recheckLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        recheckLp.topMargin = Math.round(10 * density);
+        root.addView(recheckBtn, recheckLp);
+
+        final java.util.concurrent.atomic.AtomicBoolean cancelled =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        final Runnable[] runRef = new Runnable[1];
+        runRef[0] = () -> {
+            for (TextView detailView : detailViews) {
+                detailView.setText("… Đang kiểm tra");
+                detailView.setTextColor(Color.parseColor("#94A3B8"));
+            }
+            ConnectionHealthCheck.run(appCtx, (index, state, detail) -> {
+                if (index < 0 || index >= detailViews.size()) {
+                    return;
+                }
+                TextView detailView = detailViews.get(index);
+                detailView.post(() -> {
+                    if (cancelled.get()) {
+                        return;
+                    }
+                    String symbol;
+                    String color;
+                    switch (state) {
+                        case ConnectionHealthCheck.OK:
+                            symbol = "✓ ";
+                            color = "#34D399";
+                            break;
+                        case ConnectionHealthCheck.WARN:
+                            symbol = "⚠ ";
+                            color = "#FACC15";
+                            break;
+                        case ConnectionHealthCheck.FAIL:
+                            symbol = "✗ ";
+                            color = "#F87171";
+                            break;
+                        default:
+                            symbol = "… ";
+                            color = "#94A3B8";
+                            break;
+                    }
+                    detailView.setText(symbol + detail);
+                    detailView.setTextColor(Color.parseColor(color));
+                });
+            });
+        };
+        recheckBtn.setOnClickListener(v -> runRef[0].run());
+
+        AlertDialog dialog = new AlertDialog.Builder(dialogCtx)
+                .setTitle("Kiểm tra kết nối")
+                .setView(scrollView)
+                .setPositiveButton("Đóng", null)
+                .create();
+        if (useOverlay && dialog.getWindow() != null) {
+            dialog.getWindow().setType(AutoClickUiKit.getOverlayWindowType());
+        }
+        dialog.setOnDismissListener(d -> cancelled.set(true));
+        try {
+            dialog.show();
+        } catch (Throwable err) {
+            LaunchDiagnostics.record("Connection health dialog show failed: "
+                    + err.getClass().getSimpleName() + ": " + err.getMessage());
+            return;
+        }
+        runRef[0].run();
     }
 
     private static LinearLayout buildCardContainer(Context ctx, String fillHex, String strokeHex,
