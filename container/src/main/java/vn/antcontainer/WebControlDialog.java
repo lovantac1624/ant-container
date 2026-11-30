@@ -15,7 +15,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -36,8 +35,6 @@ final class WebControlDialog {
     static final String LAST_SERVER = "server";
     static final String CODE_PREFIX = "code_";
     static final String PUBLISHER_KEY = "publisher_key";
-    static final String STANDING = "standing";
-    static final String AUTO_SHARE = "auto_share";
     private static final ExecutorService WORKER = LaunchDiagnostics.newNamedDaemonExecutor("WebControl", true);
 
     private WebControlDialog() {}
@@ -94,16 +91,6 @@ final class WebControlDialog {
         key.setText(prefs.getString(PUBLISHER_KEY, ""));
         content.addView(key);
 
-        CheckBox standing = new CheckBox(dialogContext);
-        standing.setText("Chế độ thường trực — lên web nhập mã là vào");
-        standing.setChecked(prefs.getBoolean(STANDING, true));
-        content.addView(standing);
-
-        CheckBox autoShare = new CheckBox(dialogContext);
-        autoShare.setText("Tự động chia sẻ thường trực khi mở vùng");
-        autoShare.setChecked(prefs.getBoolean(AUTO_SHARE, true));
-        content.addView(autoShare);
-
         TextView codeLabel = new TextView(dialogContext);
         codeLabel.setTextIsSelectable(true);
         codeLabel.setPadding(0, padding / 4, 0, 0);
@@ -112,10 +99,6 @@ final class WebControlDialog {
         Button regen = new Button(dialogContext);
         regen.setText("Đổi mã truy cập");
         content.addView(regen);
-
-        Button shareAll = new Button(dialogContext);
-        shareAll.setText("Chia sẻ tất cả vùng đang mở");
-        content.addView(shareAll);
 
         TextView status = new TextView(dialogContext);
         status.setPadding(0, padding / 2, 0, padding / 4);
@@ -128,7 +111,7 @@ final class WebControlDialog {
                 .setView(scroll)
                 .setNeutralButton("Sao chép liên kết", null)
                 .setNegativeButton("Đóng", null)
-                .setPositiveButton("Tạo liên kết", null)
+                .setPositiveButton("Chia sẻ thường trực", null)
                 .create();
         if (overlay && dialog.getWindow() != null) dialog.getWindow().setType(AutoClickUiKit.getOverlayWindowType());
         try {
@@ -151,21 +134,18 @@ final class WebControlDialog {
                 selector.setEnabled(!ids.isEmpty());
                 server.setEnabled(!busy);
                 key.setEnabled(!busy);
-                standing.setEnabled(!busy);
-                autoShare.setEnabled(true);
                 regen.setEnabled(!busy && !ids.isEmpty());
-                shareAll.setEnabled(!ids.isEmpty());
                 int codePosition = selector.getSelectedItemPosition();
                 if (codePosition >= 0 && codePosition < ids.size()) {
                     String code = roomCodeFor(prefs, ids.get(codePosition), false);
                     String label = code == null
-                            ? "Mã truy cập của vùng: chưa có — bật chế độ thường trực để tạo mã."
+                            ? "Mã truy cập của vùng: sẽ có khi vùng bắt đầu chia sẻ."
                             : "Mã truy cập của vùng:\n" + code;
                     if (!label.contentEquals(codeLabel.getText())) codeLabel.setText(label);
                 } else if (codeLabel.getText().length() > 0) {
                     codeLabel.setText("");
                 }
-                action.setText(busy ? "Dừng chia sẻ" : standing.isChecked() ? "Chia sẻ thường trực" : "Tạo liên kết");
+                action.setText(busy ? "Dừng chia sẻ" : "Chia sẻ thường trực");
                 action.setEnabled(busy || !ids.isEmpty());
                 copy.setVisibility(busy && current.link != null ? View.VISIBLE : View.GONE);
                 if (busy) {
@@ -174,11 +154,11 @@ final class WebControlDialog {
                                     ? "\nChế độ thường trực: mở trang web của máy chủ và nhập mã của vùng này để điều khiển."
                                     : current.link == null ? "" : "\nLiên kết chỉ cấp cho một trình duyệt và có hạn 15 phút."));
                 } else if (ids.isEmpty()) {
-                    status.setText("Mở một vùng ở chế độ màn ảo, sau đó quay lại đây.");
+                    status.setText("Mở một vùng ở chế độ màn ảo — vùng sẽ tự động chia sẻ thường trực.");
                 } else if (current != null) {
                     status.setText(current.status);
                 } else {
-                    status.setText("Chọn vùng đang chạy mà bạn muốn chia sẻ.");
+                    status.setText("Mọi vùng đang mở đều tự động chia sẻ thường trực.");
                 }
                 main.postDelayed(this, 300L);
             }
@@ -218,40 +198,21 @@ final class WebControlDialog {
                 return;
             }
             prefs.edit().putString(LAST_SERVER, address).putString(PUBLISHER_KEY, publisherKey).apply();
+            // Sharing is always standing and always automatic: this button
+            // (re)starts the selected region now, and the auto-share sweep
+            // covers every other open region without any picking.
             WebControlSession session = new WebControlSession(appContext, display, signaling);
-            boolean standingChecked = standing.isChecked();
-            if (standingChecked) session.setRoomCode(roomCodeFor(prefs, regionId, true));
+            session.setRoomCode(roomCodeFor(prefs, regionId, true));
             WebControlSessions.put(session);
             String regionName = RegionSessionCoordinator.getRegionName(appContext, regionId, null);
             WORKER.execute(() -> {
-                if (standingChecked) {
-                    session.setRoomCode(WebControlSessions.resolveRoomCode(
-                            signaling, prefs, publisherKey, regionId, regionName));
-                }
+                session.setRoomCode(WebControlSessions.resolveRoomCode(
+                        signaling, prefs, publisherKey, regionId, regionName));
                 session.run(publisherKey);
             });
+            WebControlAutoShare.shareAllOpen(appContext);
             main.removeCallbacks(refresh);
             refresh.run();
-        });
-        shareAll.setOnClickListener(view -> {
-            String publisherKey = key.getText().toString().trim();
-            if (publisherKey.length() < 24 || publisherKey.length() > 512 || publisherKey.matches("(?s).*\\s.*")) {
-                key.setError("Nhập khóa tạo phiên do máy chủ cấp.");
-                return;
-            }
-            String address = server.getText().toString().trim();
-            try {
-                new WebControlSignaling(address);
-            } catch (IOException error) {
-                server.setError(error.getMessage());
-                return;
-            }
-            prefs.edit().putString(LAST_SERVER, address).putString(PUBLISHER_KEY, publisherKey).apply();
-            autoShare.setChecked(true);
-            WebControlAutoShare.shareAllOpen(appContext);
-            int count = VirtualDisplayManager.getActiveRegionIds().size();
-            OverlayDisplayContext.showToast(appContext,
-                    "Đã bật chia sẻ thường trực cho " + count + " vùng đang mở.", Toast.LENGTH_SHORT);
         });
         copy.setOnClickListener(view -> {
             int selected = selector.getSelectedItemPosition();
@@ -268,13 +229,6 @@ final class WebControlDialog {
                 OverlayDisplayContext.showToast(appContext, "Đã sao chép liên kết điều khiển.", Toast.LENGTH_SHORT);
             }
         });
-        standing.setOnCheckedChangeListener((button, checked) -> {
-            prefs.edit().putBoolean(STANDING, checked).apply();
-            int selected = selector.getSelectedItemPosition();
-            if (checked && selected >= 0 && selected < ids.size()) roomCodeFor(prefs, ids.get(selected), true);
-        });
-        autoShare.setOnCheckedChangeListener((button, checked) ->
-                prefs.edit().putBoolean(AUTO_SHARE, checked).apply());
         regen.setOnClickListener(view -> {
             int selected = selector.getSelectedItemPosition();
             if (selected < 0 || selected >= ids.size()) return;

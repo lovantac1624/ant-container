@@ -53,8 +53,9 @@ final class WebControlAutoShare {
         }, 5, 60, TimeUnit.SECONDS);
     }
 
-    /** Starts standing sharing for every currently open display; used by the
-     * dialog's share-all button. start() applies all the usual guards, so
+    /** Starts standing sharing for every currently open display right now
+     * instead of waiting for the next sweep; the dialog calls this after the
+     * configuration is saved. start() applies all the usual guards, so
      * regions already sharing are skipped. */
     static void shareAllOpen(Context appContext) {
         for (int regionId : VirtualDisplayManager.getActiveRegionIds()) {
@@ -67,7 +68,8 @@ final class WebControlAutoShare {
         try {
             SharedPreferences prefs =
                     appContext.getSharedPreferences(WebControlDialog.PREFS, Context.MODE_PRIVATE);
-            if (!prefs.getBoolean(WebControlDialog.AUTO_SHARE, true)) return;
+            // Auto-share is unconditional: standing sharing follows the saved
+            // configuration, with no opt-out toggle.
             String address = prefs.getString(WebControlDialog.LAST_SERVER, "");
             String publisherKey = prefs.getString(WebControlDialog.PUBLISHER_KEY, "");
             if (address == null || address.trim().isEmpty()
