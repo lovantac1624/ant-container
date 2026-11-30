@@ -11,6 +11,7 @@ const createRegions = document.getElementById("create-regions");
 const createDays = document.getElementById("create-days");
 const createUnit = document.getElementById("create-unit");
 const createNote = document.getElementById("create-note");
+const createMetered = document.getElementById("create-metered");
 const createError = document.getElementById("create-error");
 const createdBox = document.getElementById("created");
 const createdKey = document.getElementById("created-key");
@@ -24,7 +25,15 @@ const usageList = document.getElementById("usage-list");
 const usageEmpty = document.getElementById("usage-empty");
 const exportButton = document.getElementById("export-keys");
 
-const STATUS_LABEL = { active: "Đang hiệu lực", expired: "Hết hạn", revoked: "Đã thu hồi" };
+const STATUS_LABEL = { active: "Đang hiệu lực", expired: "Hết hạn", revoked: "Đã thu hồi", exhausted: "Hết giờ chơi" };
+
+// fmtDuration renders a play-time span (ms) compactly for metered keys.
+function fmtDuration(ms) {
+  const minutes = Math.round((ms ?? 0) / 60000);
+  if (minutes < 60) return `${minutes} phút`;
+  const hours = Math.floor(minutes / 60);
+  return minutes % 60 ? `${hours} giờ ${minutes % 60} phút` : `${hours} giờ`;
+}
 let publisherKey = "";
 try { publisherKey = localStorage.getItem("ant-admin-key") ?? ""; } catch { /* storage unavailable */ }
 
@@ -149,7 +158,9 @@ async function refresh() {
     const cells = [keyCell,
       Object.assign(document.createElement("td"), { textContent: entryRegions.join(", ") }),
       Object.assign(document.createElement("td"), { textContent: entry.note || "—" }),
-      Object.assign(document.createElement("td"), { textContent: fmtTime(entry.expiresAt) }),
+      Object.assign(document.createElement("td"), { textContent: entry.metered
+        ? `Giờ chơi: còn ${fmtDuration((entry.budgetMs ?? 0) - (entry.usedMs ?? 0))} / ${fmtDuration(entry.budgetMs)}`
+        : fmtTime(entry.expiresAt) }),
       (() => { const td = document.createElement("td"); td.append(status); return td; })(),
       Object.assign(document.createElement("td"), { textContent: fmtTime(entry.lastUsedAt) }),
       actions];
@@ -199,11 +210,13 @@ createForm.addEventListener("submit", async event => {
   try {
     const entry = await api("/api/admin/keys", {
       method: "POST",
-      body: JSON.stringify({ regions, note: createNote.value.trim(),
+      body: JSON.stringify({ regions, note: createNote.value.trim(), metered: createMetered.checked,
         ...durationPayload(createUnit.value, Number(createDays.value)) }),
     });
     createdKey.textContent = entry.key;
-    createdInfo.textContent = `Vùng ${(entry.regions ?? [entry.region]).join(", ")} — hết hạn ${fmtTime(entry.expiresAt)} — Link vào thẳng: ${location.origin}/#k=${entry.key}`;
+    createdInfo.textContent = entry.metered
+      ? `Vùng ${(entry.regions ?? [entry.region]).join(", ")} — ${fmtDuration(entry.budgetMs)} giờ chơi thực tế — Link vào thẳng: ${location.origin}/#k=${entry.key}`
+      : `Vùng ${(entry.regions ?? [entry.region]).join(", ")} — hết hạn ${fmtTime(entry.expiresAt)} — Link vào thẳng: ${location.origin}/#k=${entry.key}`;
     createdBox.hidden = false;
     await refresh();
   } catch (error) {

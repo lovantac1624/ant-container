@@ -47,6 +47,9 @@ type session struct {
 	// the renew handler reports when that key has lapsed so the host ends
 	// the in-progress session.
 	keyID string
+	// keySince is when the current controller claim started; metered keys
+	// accrue play time from it, settled on renew/disconnect/removal.
+	keySince time.Time
 	// drainingSince marks when the viewer left a standing room. The host
 	// needs a few seconds to notice the dead peer and rotate to a fresh
 	// session; claims in that window would land on the dying session and
@@ -349,6 +352,7 @@ func (r *relay) claimable(s *session) bool {
 
 // All room mutations, including expiration, run under relay.mu.
 func (r *relay) remove(id string, s *session) {
+	r.settleMeterLocked(s)
 	delete(r.sessions, id)
 	if s.code != "" && r.byCode[s.code] == id {
 		delete(r.byCode, s.code)
@@ -524,6 +528,9 @@ func (r *relay) renew(w http.ResponseWriter, q *http.Request) {
 		http.NotFound(w, q)
 		return
 	}
+	// Settle metered play time before the lapse check so an exhausted
+	// budget is reported on this very renewal.
+	r.settleMeterLocked(s)
 	s.expires = time.Now().Add(sessionTTL)
 	expires := s.expires
 	keyID := s.keyID

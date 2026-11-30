@@ -211,8 +211,10 @@ func (r *relay) disconnectViewer(w http.ResponseWriter, q *http.Request) {
 		// host keeps the room alive for the next visit. The session drains
 		// briefly so an instant re-entry waits for the host's fresh session
 		// instead of pairing with this one's dying peer.
+		r.settleMeterLocked(s)
 		s.controller = ""
 		s.keyID = ""
+		s.keySince = time.Time{}
 		s.drainingSince = time.Now()
 	} else {
 		r.remove(id, s)

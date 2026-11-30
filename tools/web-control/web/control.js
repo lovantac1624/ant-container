@@ -38,7 +38,7 @@ if (embedded) document.body.classList.add("embed");
 // Standing-room state: set when this page claimed a room by access code.
 let roomCode, activeController;
 // Customer-key state: set when this page claimed a region with a bought key.
-let customerKey, keyExpiresAt = 0, keyTimer, keyEndTimer, keyRegion = 0;
+let customerKey, keyExpiresAt = 0, keyTimer, keyEndTimer, keyRegion = 0, keyMetered = false;
 // Multi-machine hub state (top-level page only): one key, several regions,
 // shown one at a time (list) or all at once (grid) via embedded tiles.
 let hub = null;
@@ -502,7 +502,9 @@ async function claimByCode(code) {
 function deadKeyError(text) {
   const dead = new Error(text.includes("revoked")
     ? "Key đã bị thu hồi. Liên hệ người bán để được hỗ trợ."
-    : "Key đã hết hạn. Gia hạn key để chơi tiếp.");
+    : text.includes("play time")
+      ? "Key đã hết giờ chơi. Mua thêm giờ để chơi tiếp."
+      : "Key đã hết hạn. Gia hạn key để chơi tiếp.");
   dead.keyDead = true;
   return dead;
 }
@@ -532,7 +534,10 @@ async function claimByKey(keyValue, regionId = 0) {
   id = session.id;
   customerKey = keyValue;
   keyRegion = session.region ?? regionId;
-  keyExpiresAt = session.keyExpiresAt ?? 0;
+  keyMetered = Boolean(session.keyMetered);
+  // A metered key's deadline is "now + unspent play time": the page counts
+  // down only while it holds the machine, matching the server's metering.
+  keyExpiresAt = keyMetered ? Date.now() + (session.keyRemainingMs ?? 0) : (session.keyExpiresAt ?? 0);
   reconnectAttempts = 0;
   activeController = controller;
   try { localStorage.setItem("ant-customer-key", keyValue); } catch { /* storage unavailable */ }
@@ -700,15 +705,20 @@ function startKeyCountdown() {
     if (left <= 0) return;
     keyTime.hidden = false;
     keyTime.dataset.warn = String(left < 10 * 60_000);
-    keyTime.textContent = `Key còn hiệu lực: ${formatRemaining(left)}`;
+    keyTime.textContent = keyMetered
+      ? `Giờ chơi còn: ${formatRemaining(left)}`
+      : `Key còn hiệu lực: ${formatRemaining(left)}`;
   };
   update();
   keyTimer = setInterval(update, 15_000);
+  const endMessage = keyMetered
+    ? "Key đã hết giờ chơi. Mua thêm giờ để chơi tiếp."
+    : "Key đã hết hạn. Gia hạn key để chơi tiếp.";
   keyEndTimer = setTimeout(() => {
     if (hub) {
-      exitHub("Key đã hết hạn. Gia hạn key để chơi tiếp.");
+      exitHub(endMessage);
     } else if (!ended) {
-      end("Key đã hết hạn. Gia hạn key để chơi tiếp.");
+      end(endMessage);
     }
   }, Math.max(0, keyExpiresAt - Date.now()));
 }
@@ -931,7 +941,8 @@ window.addEventListener("hashchange", () => {
 
 function enterHub(keyValue, info) {
   customerKey = keyValue;
-  keyExpiresAt = info.keyExpiresAt ?? 0;
+  keyMetered = Boolean(info.metered);
+  keyExpiresAt = keyMetered ? Date.now() + (info.keyRemainingMs ?? 0) : (info.keyExpiresAt ?? 0);
   try { localStorage.setItem("ant-customer-key", keyValue); } catch { /* storage unavailable */ }
   hub = {
     key: keyValue, mode: "list",
@@ -957,7 +968,13 @@ async function refreshHubStatus() {
     if (!hub) return;
     hub.regions = info.regions;
     hub.hostOnline = Boolean(info.hostOnline);
-    if (info.keyExpiresAt && info.keyExpiresAt !== keyExpiresAt) {
+    if (info.metered) {
+      // The server's remaining play time already nets out every tile
+      // playing right now; resync the shared countdown each poll.
+      keyMetered = true;
+      keyExpiresAt = Date.now() + (info.keyRemainingMs ?? 0);
+      startKeyCountdown();
+    } else if (info.keyExpiresAt && info.keyExpiresAt !== keyExpiresAt) {
       keyExpiresAt = info.keyExpiresAt;
       startKeyCountdown();
     }

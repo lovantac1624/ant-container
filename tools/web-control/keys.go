@@ -28,7 +28,7 @@ const customerKeyLength = 12
 const keyAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
 type customerKey struct {
-	ID string `json:"id"`
+	ID  string `json:"id"`
 	Key string `json:"key"` // normalized: uppercase, no separators
 	// Region is the legacy single-region field, kept in sync with the first
 	// entry of Regions so older servers can still read newer key files.
@@ -39,6 +39,12 @@ type customerKey struct {
 	ExpiresAt  time.Time `json:"expiresAt"`
 	Revoked    bool      `json:"revoked,omitempty"`
 	LastUsedAt time.Time `json:"lastUsedAt,omitempty"`
+	// Metered keys sell play time instead of wall-clock time: the duration
+	// becomes BudgetMs and only accrues (UsedMs) while a buyer actually
+	// holds a controller slot. ExpiresAt stays zero for them.
+	Metered  bool  `json:"metered,omitempty"`
+	BudgetMs int64 `json:"budgetMs,omitempty"`
+	UsedMs   int64 `json:"usedMs,omitempty"`
 }
 
 // regionList is the key's region set: the multi-region field when present,
@@ -65,6 +71,12 @@ func (k customerKey) covers(region int) bool {
 func (k customerKey) status(now time.Time) string {
 	if k.Revoked {
 		return "revoked"
+	}
+	if k.Metered {
+		if k.UsedMs >= k.BudgetMs {
+			return "exhausted"
+		}
+		return "active"
 	}
 	if !now.Before(k.ExpiresAt) {
 		return "expired"
@@ -212,7 +224,7 @@ func validRegionSet(regions []int) bool {
 	return true
 }
 
-func (s *keyStore) create(regions []int, note string, ttl time.Duration) (customerKey, error) {
+func (s *keyStore) create(regions []int, note string, ttl time.Duration, metered bool) (customerKey, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var key string
@@ -234,12 +246,31 @@ func (s *keyStore) create(regions []int, note string, ttl time.Duration) (custom
 	entry := &customerKey{
 		ID: base64.RawURLEncoding.EncodeToString(idBytes), Key: key,
 		Region: regions[0], Regions: append([]int(nil), regions...),
-		Note: note, CreatedAt: now, ExpiresAt: now.Add(ttl),
+		Note: note, CreatedAt: now,
+	}
+	if metered {
+		entry.Metered = true
+		entry.BudgetMs = ttl.Milliseconds()
+	} else {
+		entry.ExpiresAt = now.Add(ttl)
 	}
 	s.byID[entry.ID] = entry
 	s.byKey[entry.Key] = entry
 	s.saveLocked()
 	return *entry, nil
+}
+
+// addUsage settles elapsed play time into a metered key and persists it.
+func (s *keyStore) addUsage(id string, elapsedMs int64) {
+	if elapsedMs <= 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry, ok := s.byID[id]; ok && entry.Metered {
+		entry.UsedMs += elapsedMs
+		s.saveLocked()
+	}
 }
 
 func (s *keyStore) find(normalized string) (customerKey, bool) {
@@ -294,11 +325,16 @@ func (s *keyStore) extend(id string, extra time.Duration) (customerKey, bool) {
 	if !ok {
 		return customerKey{}, false
 	}
-	base := entry.ExpiresAt
-	if now := time.Now(); now.After(base) {
-		base = now
+	if entry.Metered {
+		// Extending a metered key tops up its play-time budget.
+		entry.BudgetMs += extra.Milliseconds()
+	} else {
+		base := entry.ExpiresAt
+		if now := time.Now(); now.After(base) {
+			base = now
+		}
+		entry.ExpiresAt = base.Add(extra)
 	}
-	entry.ExpiresAt = base.Add(extra)
 	s.saveLocked()
 	return *entry, true
 }
@@ -328,6 +364,11 @@ func keyInfo(entry customerKey, now time.Time) map[string]any {
 	if !entry.LastUsedAt.IsZero() {
 		info["lastUsedAt"] = entry.LastUsedAt.UnixMilli()
 	}
+	if entry.Metered {
+		info["metered"] = true
+		info["budgetMs"] = entry.BudgetMs
+		info["usedMs"] = entry.UsedMs
+	}
 	return info
 }
 
@@ -348,7 +389,7 @@ func (r *relay) lookupKey(normalized, ip string) (customerKey, int) {
 		return customerKey{}, http.StatusNotFound
 	}
 	switch entry.status(time.Now()) {
-	case "revoked", "expired":
+	case "revoked", "expired", "exhausted":
 		return entry, http.StatusForbidden
 	}
 	return entry, 0
@@ -359,9 +400,12 @@ func writeKeyLookupError(w http.ResponseWriter, q *http.Request, entry customerK
 	case http.StatusTooManyRequests:
 		http.Error(w, "too many failed attempts, try again later", status)
 	case http.StatusForbidden:
-		if entry.status(time.Now()) == "revoked" {
+		switch entry.status(time.Now()) {
+		case "revoked":
 			http.Error(w, "key revoked", status)
-		} else {
+		case "exhausted":
+			http.Error(w, "key out of play time", status)
+		default:
 			http.Error(w, "key expired", status)
 		}
 	default:
@@ -433,6 +477,7 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 	}
 	s.controller = body.Controller
 	s.keyID = entry.ID
+	s.keySince = time.Now()
 	if s.https != nil {
 		s.https.lastViewer = time.Now()
 	}
@@ -446,7 +491,41 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 	info["id"] = id
 	info["region"] = target
 	info["keyExpiresAt"] = entry.ExpiresAt.UnixMilli()
+	if entry.Metered {
+		info["keyMetered"] = true
+		info["keyRemainingMs"] = entry.BudgetMs - entry.UsedMs
+	}
 	writeJSON(w, http.StatusOK, info)
+}
+
+// settleMeterLocked banks the current claim's elapsed play time into a
+// metered key and restarts the claim clock, so renewals bound how much
+// play time a server crash can lose. Caller holds r.mu.
+func (r *relay) settleMeterLocked(s *session) {
+	if s == nil || s.keyID == "" || s.keySince.IsZero() || r.keys == nil {
+		return
+	}
+	elapsed := time.Since(s.keySince).Milliseconds()
+	s.keySince = time.Now()
+	if elapsed > 0 {
+		r.keys.addUsage(s.keyID, elapsed)
+	}
+}
+
+// meteredRemainingLocked computes a metered key's unspent play time,
+// including the in-flight accrual of any live claims against it.
+// Caller holds r.mu.
+func (r *relay) meteredRemainingLocked(entry customerKey, now time.Time) int64 {
+	remaining := entry.BudgetMs - entry.UsedMs
+	for _, s := range r.sessions {
+		if s.keyID == entry.ID && !s.keySince.IsZero() {
+			remaining -= now.Sub(s.keySince).Milliseconds()
+		}
+	}
+	if remaining < 0 {
+		remaining = 0
+	}
+	return remaining
 }
 
 // keyInfoByKey backs the buyer page's multi-machine hub: given a live key it
@@ -482,11 +561,16 @@ func (r *relay) keyInfoByKey(w http.ResponseWriter, q *http.Request) {
 			"region": region, "live": live, "busy": busy, "name": name,
 		})
 	}
-	r.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{
+	payload := map[string]any{
 		"regions": regions, "keyExpiresAt": entry.ExpiresAt.UnixMilli(),
 		"hostOnline": r.hostOnline(),
-	})
+	}
+	if entry.Metered {
+		payload["metered"] = true
+		payload["keyRemainingMs"] = r.meteredRemainingLocked(entry, time.Now())
+	}
+	r.mu.Unlock()
+	writeJSON(w, http.StatusOK, payload)
 }
 
 func (r *relay) adminListKeys(w http.ResponseWriter, q *http.Request) {
@@ -531,6 +615,7 @@ func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 		Days    float64 `json:"days"`
 		Hours   float64 `json:"hours"`
 		Minutes float64 `json:"minutes"`
+		Metered bool    `json:"metered"`
 	}
 	if !decodeJSON(w, q, &body) {
 		return
@@ -544,7 +629,7 @@ func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 		http.Error(w, "invalid key request", http.StatusBadRequest)
 		return
 	}
-	entry, err := r.keys.create(regions, strings.TrimSpace(body.Note), duration)
+	entry, err := r.keys.create(regions, strings.TrimSpace(body.Note), duration, body.Metered)
 	if err != nil {
 		http.Error(w, "unable to create key", http.StatusInternalServerError)
 		return
