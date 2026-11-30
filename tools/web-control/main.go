@@ -137,7 +137,10 @@ func main() {
 	}
 	srv := &http.Server{
 		Addr: *addr, Handler: r.handler(), ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout: 10 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 30 * time.Second,
+		// WriteTimeout must outlast the host link's 25 s long-poll: with a
+		// shorter deadline every idle poll's 204 response is cut before it
+		// is written, the app backs off, and the host flaps offline.
+		ReadTimeout: 10 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 30 * time.Second,
 		MaxHeaderBytes: 16 << 10,
 	}
 	log.Printf("Ant Container web control listening on %s", *addr)
