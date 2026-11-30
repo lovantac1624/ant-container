@@ -224,6 +224,7 @@ final class WebControlSession {
                     + " transport=" + (room.httpsRelay ? (room.webSocket ? "https-ws" : "https-http") : "webrtc")
                     + " standing=" + (roomCode != null)
                     + " iceServers=" + room.iceServers.size()
+                    + " iceSchemes=" + iceSchemes(room)
                     + " xepGach=" + room.xepGach);
             if (roomCode != null) {
                 WebControlSignaling.Room renewRoom = room;
@@ -370,6 +371,21 @@ final class WebControlSession {
         }
     }
 
+    /** Distinct ICE URL schemes (stun/turn/turns) the server configured, for diagnostics. */
+    private static String iceSchemes(WebControlSignaling.Room room) {
+        StringBuilder schemes = new StringBuilder();
+        for (WebControlSignaling.IceServer server : room.iceServers) {
+            for (String url : server.urls) {
+                String scheme = url.split(":", 2)[0];
+                if (schemes.indexOf(scheme) < 0) {
+                    if (schemes.length() > 0) schemes.append(',');
+                    schemes.append(scheme);
+                }
+            }
+        }
+        return schemes.toString();
+    }
+
     private static int evenDimension(int dimension, double scale) {
         return Math.max(2, (int) Math.round(dimension * scale) & ~1);
     }
@@ -437,6 +453,10 @@ final class WebControlSession {
             if (iceReady.await(150, TimeUnit.MILLISECONDS)) {
                 iceReadyMs = SystemClock.elapsedRealtime() - started;
                 LaunchDiagnostics.record("WebControl: ICE ready (gathering complete) in " + iceReadyMs + "ms");
+                if (!usefulIceCandidate) {
+                    LaunchDiagnostics.record("WebControl: no srflx/relay candidate gathered;"
+                            + " connection is direct-only (check TURN configuration)");
+                }
                 return;
             }
             long now = SystemClock.elapsedRealtime();

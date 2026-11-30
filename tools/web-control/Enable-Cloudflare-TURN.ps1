@@ -8,7 +8,8 @@ if (-not (Test-Path -LiteralPath $relayPath -PathType Leaf)) {
 $relayPath = (Resolve-Path -LiteralPath $relayPath).Path
 
 Write-Host 'Configure Cloudflare Realtime TURN for Ant Container.'
-Write-Host 'After the configuration is validated, this restarts the local relay. Keep cloudflared running.'
+Write-Host 'The key is saved encrypted on this PC; the relay then generates and refreshes'
+Write-Host 'its own one-hour TURN credentials automatically. Keep cloudflared running.'
 $keyId = (Read-Host 'Cloudflare TURN Token ID').Trim()
 if ($keyId -notmatch '^[A-Fa-f0-9]{32}$') {
     throw 'Invalid TURN Token ID. Use the ID of the Realtime TURN key.'
@@ -18,17 +19,16 @@ if ($secureToken.Length -eq 0) {
     throw 'A Cloudflare TURN API token is required.'
 }
 
+$token = ([Net.NetworkCredential]::new('', $secureToken)).Password
+$secureToken.Dispose()
 try {
-    $token = ([Net.NetworkCredential]::new('', $secureToken)).Password
     $result = Invoke-RestMethod -Method Post `
         -Uri "https://rtc.live.cloudflare.com/v1/turn/keys/$keyId/credentials/generate-ice-servers" `
         -Headers @{ Authorization = "Bearer $token" } `
         -ContentType 'application/json' -Body '{"ttl":3600}' -TimeoutSec 15
 } catch {
-    throw 'Could not create TURN credentials. Check the Realtime TURN Token ID and API token.'
-} finally {
     $token = $null
-    $secureToken.Dispose()
+    throw 'Could not create TURN credentials. Check the Realtime TURN Token ID and API token.'
 }
 
 $tlsUrl = 'turns:turn.cloudflare.com:443?transport=tcp'
@@ -38,11 +38,21 @@ $turn = @($result.iceServers | Where-Object {
 if ($turn.Count -ne 1) {
     throw 'The response did not contain one valid Cloudflare TURN TLS endpoint.'
 }
-$ice = ConvertTo-Json -InputObject @(@{
-    urls = @($tlsUrl)
-    username = $turn[0].username
-    credential = $turn[0].credential
-}) -Depth 4 -Compress
+
+# Persist the key ID and API token (DPAPI, current user) next to the saved
+# publisher key, so Start-Ant-Web-Control.cmd enables TURN on every launch
+# and the relay refreshes the one-hour credentials by itself.
+Add-Type -AssemblyName System.Security
+$keyDir = Join-Path $env:LOCALAPPDATA 'AntContainer\WebControl'
+New-Item -ItemType Directory -Path $keyDir -Force | Out-Null
+$plain = [Text.Encoding]::UTF8.GetBytes($keyId + '|' + $token)
+try {
+    $protected = [Security.Cryptography.ProtectedData]::Protect($plain, $null, 'CurrentUser')
+    [IO.File]::WriteAllBytes((Join-Path $keyDir 'turn-credentials.dpapi'), $protected)
+} finally {
+    [Array]::Clear($plain, 0, $plain.Length)
+}
+Write-Host 'Saved the TURN key (encrypted) for future launches.'
 
 $listeners = @(Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue)
 foreach ($entry in $listeners) {
@@ -62,12 +72,16 @@ foreach ($relayId in ($listeners | Select-Object -ExpandProperty OwningProcess -
     }
 }
 
-$previousIce = $env:ANT_WEB_ICE_SERVERS
-$env:ANT_WEB_ICE_SERVERS = $ice
+$previousKeyId = $env:ANT_WEB_TURN_KEY_ID
+$previousApiToken = $env:ANT_WEB_TURN_API_TOKEN
+$env:ANT_WEB_TURN_KEY_ID = $keyId
+$env:ANT_WEB_TURN_API_TOKEN = $token
 try {
-    Write-Host 'Starting Ant Container with TURN over TLS port 443. Create a fresh control link in the app.'
+    Write-Host 'Starting Ant Container with TURN over TLS port 443 (auto-refreshing credentials).'
     & $launcher
     exit $LASTEXITCODE
 } finally {
-    $env:ANT_WEB_ICE_SERVERS = $previousIce
+    $env:ANT_WEB_TURN_KEY_ID = $previousKeyId
+    $env:ANT_WEB_TURN_API_TOKEN = $previousApiToken
+    $token = $null
 }

@@ -20,6 +20,8 @@ let { id, key } = Object.fromEntries(new URLSearchParams(location.hash.slice(1))
 let roomCode, activeController;
 let aborter = new AbortController();
 let userEnded = false;
+let reconnectAttempts = 0;
+let reconnectTimer;
 let peer, control, moves, pointer, latestMove, moveFrame, expiryTimer, disconnectTimer;
 let usingHTTPS = false, usingStream = false, frameURL, frameWidth = 0, frameHeight = 0;
 let ended = false;
@@ -62,6 +64,7 @@ function end(message) {
   clearTimeout(expiryTimer);
   clearTimeout(disconnectTimer);
   clearTimeout(xepGachTimer);
+  clearTimeout(reconnectTimer);
   xepGachGeneration++;
   control?.close();
   peer?.close();
@@ -82,17 +85,32 @@ function end(message) {
     // Standing room: the phone keeps the room alive and rotates to a fresh
     // session whenever an attempt dies, so re-claim by code and carry on
     // instead of leaving the viewer stranded on a dead session id.
+    if (reconnectAttempts >= 3) {
+      // Stop hammering: every 404 claim counts toward the server's
+      // 5-failures-per-5-minutes room-code lockout, and all viewers arrive
+      // through the same tunnel address, so the lockout is effectively
+      // shared. Hand control back to the user instead of locking the code.
+      reconnectAttempts = 0;
+      setStatus("waiting", "Nhập mã truy cập để kết nối");
+      notice.textContent = "Không tự kết nối lại được. Kiểm tra vùng còn đang chia sẻ rồi nhập lại mã ở ô phía trên.";
+      join.hidden = false;
+      try { joinCode.value = localStorage.getItem("ant-room-code") ?? ""; } catch { /* storage unavailable */ }
+      joinCode.focus();
+      return;
+    }
+    const delay = Math.min(30_000, 2_500 * 2 ** reconnectAttempts);
+    reconnectAttempts++;
     setStatus("waiting", "Đang nối lại…");
     notice.textContent = "Mất kết nối. Đang tự kết nối lại bằng mã vùng…";
     disconnect.disabled = false;
-    setTimeout(() => {
+    reconnectTimer = setTimeout(() => {
       if (userEnded || !ended) return;
       ended = false;
       aborter = new AbortController();
       claimByCode(roomCode).catch(error => {
         if (!ended) end(error.message || "Không kết nối lại được.");
       });
-    }, 2_500);
+    }, delay);
   }
 }
 
@@ -382,6 +400,7 @@ async function claimByCode(code) {
   const session = await response.json();
   id = session.id;
   roomCode = code;
+  reconnectAttempts = 0;
   activeController = controller;
   try { localStorage.setItem("ant-room-code", code); } catch { /* storage unavailable */ }
   join.hidden = true;
@@ -398,6 +417,7 @@ joinForm.addEventListener("submit", async event => {
   }
   joinError.textContent = "";
   joinSubmit.disabled = true;
+  reconnectAttempts = 0;
   setStatus("waiting", "Đang tìm vùng…");
   try {
     await claimByCode(code);

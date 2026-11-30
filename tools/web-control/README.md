@@ -31,7 +31,7 @@ Chạy bản build Go trên máy chủ có địa chỉ HTTPS mà cả VMOS và 
 
 Đặt `ANT_WEB_ICE_SERVERS` thành một mảng JSON theo cấu hình STUN/TURN của bạn. Mỗi mục có `urls`, cùng `username` và `credential` cho TURN. Trình duyệt được cấp thông tin ICE sau khi nhận phiên, nên dùng tài khoản TURN dành riêng cho máy chủ này. TURN cần thiết khi hai đầu không tạo được kết nối ngang hàng trực tiếp. Máy chủ Go chỉ chuyển tiếp SDP để thiết lập kết nối. Video và thao tác đi qua WebRTC, trực tiếp hoặc qua TURN.
 
-Nếu dùng Cloudflare Realtime TURN trên Windows, chạy `Enable-Cloudflare-TURN.ps1` cạnh tệp `.cmd`. Nhập **TURN Token ID** và **TURN API token** của Realtime. Script xin thông tin kết nối TURN có hạn một giờ rồi khởi động lại riêng máy chủ Ant Container với TURN qua TLS cổng 443. Cửa sổ Cloudflare Tunnel vẫn chạy và địa chỉ HTTPS vẫn dùng được. Tạo liên kết điều khiển mới trong app sau khi máy chủ khởi động lại.
+Nếu dùng Cloudflare Realtime TURN trên Windows, chạy `Enable-Cloudflare-TURN.ps1` cạnh tệp `.cmd` **một lần**. Nhập **TURN Token ID** và **TURN API token** của Realtime; script kiểm tra thông tin, lưu mã hóa bằng DPAPI trên máy rồi khởi động lại máy chủ. Từ đó máy chủ tự xin thông tin TURN mới trước khi hết hạn (mỗi thông tin có hạn một giờ) và mọi lần mở `Start-Ant-Web-Control.cmd` về sau đều tự bật TURN qua TLS cổng 443 — không cần chạy lại script. Cũng có thể đặt trực tiếp hai biến môi trường `ANT_WEB_TURN_KEY_ID` và `ANT_WEB_TURN_API_TOKEN` cho máy chủ. Cửa sổ Cloudflare Tunnel vẫn chạy và địa chỉ HTTPS vẫn dùng được.
 
 ### Chia sẻ trực tiếp qua HTTPS
 

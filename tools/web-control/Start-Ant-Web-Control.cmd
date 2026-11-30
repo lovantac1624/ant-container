@@ -31,6 +31,8 @@ powershell.exe -NoLogo -NoProfile -STA -Command ^
   "  New-Item -ItemType Directory -Path $keyDir -Force | Out-Null;" ^
   "  [IO.File]::WriteAllBytes($keyFile, [Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::ASCII.GetBytes($env:ANT_WEB_PUBLISHER_KEY), $null, 'CurrentUser'))" ^
   "};" ^
+  "$turnFile = Join-Path $keyDir 'turn-credentials.dpapi';" ^
+  "if (Test-Path -LiteralPath $turnFile) { try { $turnText = [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($turnFile), $null, 'CurrentUser')); $turnParts = $turnText -split '\|', 2; if ($turnParts.Count -eq 2) { $env:ANT_WEB_TURN_KEY_ID = $turnParts[0].Trim(); $env:ANT_WEB_TURN_API_TOKEN = $turnParts[1].Trim(); Write-Host 'Da bat Cloudflare TURN (tu lam moi) tu thong tin da luu.' } } catch { Write-Host 'Khong doc duoc thong tin TURN da luu.' } };" ^
   "if (-not $env:ANT_WEB_ICE_SERVERS) { $env:ANT_WEB_ICE_SERVERS = ConvertTo-Json -InputObject @(@{urls=@('stun:stun.cloudflare.com:3478')}) -Depth 4 -Compress };" ^
   "try { Set-Clipboard -Value $env:ANT_WEB_PUBLISHER_KEY; Write-Host 'Da chep khoa tao phien vao clipboard.' } catch { Write-Host 'Khong chep duoc khoa vao clipboard. Chay theo huong dan PowerShell trong README.'; exit 1 };" ^
   "& $env:ANT_WEB_EXE -transport $env:ANT_WEB_TRANSPORT; exit $LASTEXITCODE"

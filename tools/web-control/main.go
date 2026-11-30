@@ -57,6 +57,7 @@ type relay struct {
 	codeFails    map[string][]time.Time
 	publisherKey string
 	ice          []iceServer
+	turn         *turnSource
 	useHTTPS     bool
 }
 
@@ -86,6 +87,13 @@ func main() {
 	}
 	if r.ice == nil {
 		r.ice = []iceServer{}
+	}
+	turnKeyID, turnAPIToken := os.Getenv("ANT_WEB_TURN_KEY_ID"), os.Getenv("ANT_WEB_TURN_API_TOKEN")
+	if turnKeyID != "" && turnAPIToken != "" {
+		r.turn = newTurnSource(turnKeyID, turnAPIToken)
+		log.Printf("Cloudflare TURN: automatic credential refresh enabled")
+	} else if turnKeyID != "" || turnAPIToken != "" {
+		log.Printf("Cloudflare TURN: ANT_WEB_TURN_KEY_ID and ANT_WEB_TURN_API_TOKEN must be set together; ignoring")
 	}
 	srv := &http.Server{
 		Addr: *addr, Handler: r.handler(), ReadHeaderTimeout: 5 * time.Second,
@@ -246,9 +254,20 @@ func (r *relay) create(w http.ResponseWriter, q *http.Request) {
 	writeJSON(w, http.StatusCreated, info)
 }
 
+// currentICE prefers freshly generated TURN servers over the static
+// ANT_WEB_ICE_SERVERS configuration when TURN auto-refresh is configured.
+func (r *relay) currentICE() []iceServer {
+	if r.turn != nil {
+		if generated, ok := r.turn.servers(time.Now()); ok {
+			return generated
+		}
+	}
+	return r.ice
+}
+
 func (r *relay) sessionInfo(s *session) map[string]any {
 	transport := "webrtc"
-	ice := r.ice
+	ice := r.currentICE()
 	if s.https != nil {
 		transport = "https"
 		ice = []iceServer{}
