@@ -22,8 +22,13 @@ if not defined CF (
     if not errorlevel 1 set "CF=cloudflared"
 )
 if defined CF (
-    del /q "%~dp0cloudflared.log" 2>nul
-    start "Ant Tunnel" /min "%CF%" tunnel --url http://127.0.0.1:8080 --logfile "%~dp0cloudflared.log" --loglevel info
+    if exist "%~dp0ant-tunnel-config.yml" (
+        rem Duong dan co dinh (named tunnel): dia chi khong doi khi khoi dong lai.
+        start "Ant Tunnel" /min "%CF%" tunnel --config "%~dp0ant-tunnel-config.yml" run ant-container
+    ) else (
+        del /q "%~dp0cloudflared.log" 2>nul
+        start "Ant Tunnel" /min "%CF%" tunnel --url http://127.0.0.1:8080 --logfile "%~dp0cloudflared.log" --loglevel info
+    )
 ) else (
     echo Khong tim thay cloudflared. Dat cloudflared.exe canh file nay de co dia chi web cong khai.
 )

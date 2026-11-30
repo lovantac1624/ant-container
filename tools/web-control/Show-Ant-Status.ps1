@@ -28,7 +28,13 @@ foreach ($region in 1..24) {
 
 while ($true) {
     $address = $null
-    if ($TunnelLog -and (Test-Path -LiteralPath $TunnelLog)) {
+    # Named tunnel: the address is fixed, no log to parse.
+    $hostFile = Join-Path $PSScriptRoot 'ant-tunnel-host.txt'
+    if (Test-Path -LiteralPath $hostFile) {
+        $fixedHost = (Get-Content -LiteralPath $hostFile -Raw).Trim()
+        if ($fixedHost) { $address = "https://$fixedHost" }
+    }
+    if (-not $address -and $TunnelLog -and (Test-Path -LiteralPath $TunnelLog)) {
         $hit = Select-String -Path $TunnelLog -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' |
             Select-Object -Last 1
         if ($hit) { $address = $hit.Matches[0].Value }
