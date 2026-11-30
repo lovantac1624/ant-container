@@ -35,7 +35,9 @@ final class WebControlDialog {
     static final String LAST_SERVER = "server";
     static final String CODE_PREFIX = "code_";
     static final String PUBLISHER_KEY = "publisher_key";
-    private static final ExecutorService WORKER = LaunchDiagnostics.newNamedDaemonExecutor("WebControl", true);
+    // Cached pool: session.run() blocks for the session's whole life, so a
+    // single thread would starve every later start queued behind it.
+    private static final ExecutorService WORKER = LaunchDiagnostics.newNamedDaemonExecutor("WebControl", false);
 
     private WebControlDialog() {}
 

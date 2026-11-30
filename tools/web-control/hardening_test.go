@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -32,6 +33,17 @@ func TestAdminKeySplit(t *testing.T) {
 	roomRequest(t, h, "GET", "/api/regions", r.publisherKey, "", nil, http.StatusOK)
 	roomRequest(t, h, "GET", "/api/regions", r.adminKey, "", nil, http.StatusOK)
 	roomRequest(t, h, "GET", "/api/regions", "nobody", "", nil, http.StatusUnauthorized)
+}
+
+// The buyer hub embeds the control page in same-origin iframes, so the
+// security headers must allow self-framing; 'none' here silently blanks
+// every hub tile while the top-level page keeps working.
+func TestControlPageAllowsSelfFraming(t *testing.T) {
+	r := keyRelay(t)
+	w := roomRequest(t, r.handler(), "GET", "/", "", "", nil, http.StatusOK)
+	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'self'") {
+		t.Fatalf("Content-Security-Policy = %q, want frame-ancestors 'self'", csp)
+	}
 }
 
 // The host-liveness gate: a standing session whose host app has stopped

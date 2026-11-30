@@ -20,8 +20,14 @@ import vn.antcontainer.virtualdisplay.VirtualDisplayManager;
  * configured Web Control in the dialog at least once.
  */
 final class WebControlAutoShare {
+    // A cached pool, not a single thread: start() ends in session.run(),
+    // which blocks for the standing session's whole life. On one shared
+    // thread the first live region would starve every later region's
+    // start (and every sweep pass) until its session happened to end.
+    // start() is fully guarded (STARTING + isLive), so concurrent starts
+    // are safe and healthy regions cost one blocked thread each.
     private static final ExecutorService WORKER =
-            LaunchDiagnostics.newNamedDaemonExecutor("WebControl", true);
+            LaunchDiagnostics.newNamedDaemonExecutor("WebControl", false);
     private static final Set<Integer> STARTING = ConcurrentHashMap.newKeySet();
     private static boolean installed;
 
