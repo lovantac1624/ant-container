@@ -221,32 +221,17 @@ final class WebControlHostLink {
         LaunchDiagnostics.record("WebControl: remote open region=" + regionId);
         Intent intent = new Intent(appContext, MainActivity.class);
         intent.putExtra(EXTRA_LAUNCH_REGION, regionId);
+        // Regions opened from the web open in windowed mode: the launch
+        // extra routes the region to a floating window instead of a
+        // fullscreen takeover, and the activity steps back so the
+        // window is what the phone shows.
+        intent.putExtra("launch_windowed", true);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
             appContext.startActivity(intent);
         } catch (Exception error) {
             LaunchDiagnostics.record("WebControl: remote open failed region=" + regionId
                     + ": " + error.getMessage());
-            return;
-        }
-        maximizeWhenShown(regionId);
-    }
-
-    /** A region opened from the web should come up fullscreen, not as a
-     * floating window: once its overlay window exists, restore and
-     * maximize it — the same two steps the app itself takes when a
-     * running region is opened from the floating menu. Launch takes a
-     * few seconds, so the check runs twice. */
-    private static void maximizeWhenShown(int regionId) {
-        android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
-        for (long delay : new long[]{3_000L, 8_000L}) {
-            main.postDelayed(() -> {
-                vn.antcontainer.virtualdisplay.VirtualDisplayOverlayWindow window =
-                        vn.antcontainer.virtualdisplay.VirtualDisplayOverlayWindow.get(regionId);
-                if (window == null) return;
-                if (window.isMinimized()) window.doRestore();
-                if (!window.isMaximized()) window.toggleMaximize();
-            }, delay);
         }
     }
 }
