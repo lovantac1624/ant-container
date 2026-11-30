@@ -74,6 +74,7 @@ final class WebControlSession {
     private static final long ICE_QUIET_MS = 1_200;
     private static final long ICE_MIN_WAIT_MS = 1_500;
     private static final long ICE_TIMEOUT_MS = 15_000;
+    private static final long ICE_TURN_WAIT_MS = 6_000;
     private static final long STATS_INTERVAL_MS = 4_000;
     // Standing mode: the relay room is renewed well before its 15-minute TTL lapses,
     // and a failed attempt is retried after a short pause instead of ending the share.
@@ -104,6 +105,7 @@ final class WebControlSession {
     private volatile long lastIceCandidateAt;
     private volatile boolean usefulIceCandidate;
     private volatile boolean relayCandidateSeen;
+    private volatile boolean turnConfigured;
     private volatile int adaptiveScaleIndex;
     private volatile int statsHeadroomChecks;
     private volatile boolean gpuFramesReceived;
@@ -202,6 +204,7 @@ final class WebControlSession {
         iceReady = new CountDownLatch(1);
         iceReadyMs = -1;
         relayCandidateSeen = false;
+        turnConfigured = false;
         WebControlSignaling.Room room = null;
         EglBase egl = null;
         PeerConnectionFactory factory = null;
@@ -250,6 +253,7 @@ final class WebControlSession {
                     .setVideoEncoderFactory(new DefaultVideoEncoderFactory(egl.getEglBaseContext(), false, false))
                     .setVideoDecoderFactory(new DefaultVideoDecoderFactory(egl.getEglBaseContext()))
                     .createPeerConnectionFactory();
+            turnConfigured = hasTurnServer(room);
             PeerConnection.RTCConfiguration configuration = new PeerConnection.RTCConfiguration(room.iceServers);
             configuration.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN;
             peer = factory.createPeerConnection(configuration, new PeerObserver());
@@ -371,6 +375,15 @@ final class WebControlSession {
         }
     }
 
+    private static boolean hasTurnServer(WebControlSignaling.Room room) {
+        for (PeerConnection.IceServer server : room.iceServers) {
+            for (String url : server.urls) {
+                if (url.startsWith("turn:") || url.startsWith("turns:")) return true;
+            }
+        }
+        return false;
+    }
+
     /** Distinct ICE URL schemes (stun/turn/turns) the server configured, for diagnostics. */
     private static String iceSchemes(WebControlSignaling.Room room) {
         StringBuilder schemes = new StringBuilder();
@@ -452,6 +465,15 @@ final class WebControlSession {
         while (!stopped.get()) {
             if (iceReady.await(150, TimeUnit.MILLISECONDS)) {
                 iceReadyMs = SystemClock.elapsedRealtime() - started;
+                // The stack can report gathering complete before a TURN-over-TLS
+                // allocation lands (~100ms later). Publishing the offer in that
+                // gap would leave the relay candidate out of the SDP and strand
+                // the browser, so wait for a useful candidate when TURN is
+                // configured and one is still missing.
+                if (!usefulIceCandidate && turnConfigured && iceReadyMs < ICE_TURN_WAIT_MS) {
+                    Thread.sleep(50);
+                    continue;
+                }
                 LaunchDiagnostics.record("WebControl: ICE ready (gathering complete) in " + iceReadyMs + "ms");
                 if (!usefulIceCandidate) {
                     LaunchDiagnostics.record("WebControl: no srflx/relay candidate gathered;"
