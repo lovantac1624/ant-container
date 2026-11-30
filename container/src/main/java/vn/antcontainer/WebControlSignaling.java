@@ -49,6 +49,11 @@ final class WebControlSignaling {
 
     private final String origin;
 
+    /** The normalized server origin (scheme + authority) this instance targets. */
+    String origin() {
+        return origin;
+    }
+
     WebControlSignaling(String suppliedUrl) throws IOException {
         try {
             URI uri = new URI(suppliedUrl.trim());
@@ -72,7 +77,7 @@ final class WebControlSignaling {
     }
 
     Room create(String publisherKey, String roomCode) throws IOException, JSONException {
-        byte[] raw = requestBytes("POST", "/api/sessions", publisherKey, null, "application/json", roomCode);
+        byte[] raw = requestBytes("POST", "/api/sessions", publisherKey, null, "application/json", roomCode, true);
         if (raw == null) throw new IOException("Máy chủ không trả thông tin phiên.");
         JSONObject value = new JSONObject(new String(raw, StandardCharsets.UTF_8));
         String id = value.getString("id");
@@ -110,7 +115,7 @@ final class WebControlSignaling {
         JSONObject payload = new JSONObject();
         payload.put("region", regionId);
         if (regionName != null) payload.put("name", regionName);
-        JSONObject value = request("POST", "/api/regions/code", publisherKey, payload);
+        JSONObject value = request("POST", "/api/regions/code", publisherKey, payload, true);
         if (value == null) return null;
         String code = value.optString("code", null);
         return code != null && code.matches("[A-Za-z0-9_-]{16,64}") ? code : null;
@@ -127,7 +132,7 @@ final class WebControlSignaling {
      */
     int renew(Room room) {
         try {
-            JSONObject value = request("POST", room.endpoint + "/renew", room.hostToken, null);
+            JSONObject value = request("POST", room.endpoint + "/renew", room.hostToken, null, true);
             if (value == null) return RENEW_FAILED;
             return value.optBoolean("controllerExpired") ? RENEW_KEY_LAPSED : RENEW_OK;
         } catch (IOException | JSONException error) {
@@ -141,7 +146,7 @@ final class WebControlSignaling {
     }
 
     boolean httpsViewerReady(Room room) throws IOException, JSONException {
-        JSONObject value = request("GET", room.endpoint + "/ready", room.hostToken, null);
+        JSONObject value = request("GET", room.endpoint + "/ready", room.hostToken, null, true);
         return value != null && value.optBoolean("ready");
     }
 
@@ -151,7 +156,7 @@ final class WebControlSignaling {
 
     /** Publishes a view-only preview snapshot for watchers of this room. */
     void uploadPreview(Room room, byte[] jpeg) throws IOException {
-        requestBytes("POST", room.endpoint + "/preview", room.hostToken, jpeg, "image/jpeg");
+        requestBytes("POST", room.endpoint + "/preview", room.hostToken, jpeg, "image/jpeg", null, true);
     }
 
     WebControlFrameSocket openFrameSocket(Room room, Consumer<ByteBuffer> input) throws InterruptedException {
@@ -160,11 +165,11 @@ final class WebControlSignaling {
 
     void publishOffer(Room room, SessionDescription offer) throws IOException, JSONException {
         JSONObject data = new JSONObject().put("type", "offer").put("sdp", offer.description);
-        request("POST", room.endpoint + "/offer", room.hostToken, data);
+        request("POST", room.endpoint + "/offer", room.hostToken, data, true);
     }
 
     SessionDescription waitForAnswer(Room room) throws IOException, JSONException {
-        JSONObject answer = request("GET", room.endpoint + "/answer", room.hostToken, null);
+        JSONObject answer = request("GET", room.endpoint + "/answer", room.hostToken, null, true);
         if (answer == null) return null;
         if (!"answer".equals(answer.optString("type"))) throw new IOException("Câu trả lời WebRTC không hợp lệ.");
         return new SessionDescription(SessionDescription.Type.ANSWER, answer.getString("sdp"));
@@ -172,7 +177,7 @@ final class WebControlSignaling {
 
     void close(Room room) {
         try {
-            request("DELETE", room.endpoint, room.hostToken, null);
+            request("DELETE", room.endpoint, room.hostToken, null, true);
         } catch (IOException | JSONException ignored) {
             // The peer is already closed. The relay also expires each room independently.
         }
@@ -180,18 +185,71 @@ final class WebControlSignaling {
 
     private JSONObject request(String method, String path, String token, JSONObject payload)
             throws IOException, JSONException {
+        return request(method, path, token, payload, false);
+    }
+
+    private JSONObject request(String method, String path, String token, JSONObject payload, boolean retryable)
+            throws IOException, JSONException {
         byte[] data = payload == null ? null : payload.toString().getBytes(StandardCharsets.UTF_8);
-        byte[] response = requestBytes(method, path, token, data, "application/json");
+        byte[] response = requestBytes(method, path, token, data, "application/json", null, retryable);
         return response == null ? null : new JSONObject(new String(response, StandardCharsets.UTF_8));
     }
 
     private byte[] requestBytes(String method, String path, String token, byte[] payload, String contentType)
             throws IOException {
-        return requestBytes(method, path, token, payload, contentType, null);
+        return requestBytes(method, path, token, payload, contentType, null, false);
     }
 
+    /** A deliberate HTTP-status failure; network failures stay plain IOExceptions. */
+    private static final class HttpStatusException extends IOException {
+        final int status;
+
+        HttpStatusException(int status, String message) {
+            super(message);
+            this.status = status;
+        }
+
+        /** Tunnel/proxy hiccups worth one more attempt; the rest are final answers. */
+        boolean transientStatus() {
+            return status == 502 || status == 503 || status == 530;
+        }
+    }
+
+    /**
+     * The single HTTP funnel. Retryable calls (idempotent or safely
+     * repeatable: room create/renew, offer publish, reads, preview,
+     * close) get one extra attempt after a short pause when the failure
+     * is a network error or a transient tunnel status — a flaky tunnel
+     * must not kill a whole session attempt over one dropped request.
+     * Frame posts stay single-shot: a retried frame could deliver the
+     * viewer's queued input twice.
+     */
     private byte[] requestBytes(String method, String path, String token, byte[] payload, String contentType,
-                                String roomCode) throws IOException {
+                                String roomCode, boolean retryable) throws IOException {
+        int maxAttempts = retryable ? 2 : 1;
+        for (int attempt = 0; ; attempt++) {
+            try {
+                return requestBytesOnce(method, path, token, payload, contentType, roomCode);
+            } catch (HttpStatusException error) {
+                if (attempt + 1 >= maxAttempts || !error.transientStatus()) throw error;
+                pauseBeforeRetry();
+            } catch (IOException error) {
+                if (attempt + 1 >= maxAttempts) throw error;
+                pauseBeforeRetry();
+            }
+        }
+    }
+
+    private static void pauseBeforeRetry() {
+        try {
+            Thread.sleep(700);
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private byte[] requestBytesOnce(String method, String path, String token, byte[] payload, String contentType,
+                                    String roomCode) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) new URL(origin + path).openConnection();
         try {
             connection.setRequestMethod(method);
@@ -212,14 +270,14 @@ final class WebControlSignaling {
             }
             int status = connection.getResponseCode();
             if (status == 204) return null;
-            if (status == 401 || status == 403) throw new IOException("Máy chủ từ chối khóa tạo phiên.");
-            if (status == 404) throw new IOException("Phiên điều khiển không còn tồn tại.");
-            if (status != 200 && status != 201) throw new IOException("Máy chủ trả lỗi HTTP " + status + ".");
+            if (status == 401 || status == 403) throw new HttpStatusException(status, "Máy chủ từ chối khóa tạo phiên.");
+            if (status == 404) throw new HttpStatusException(status, "Phiên điều khiển không còn tồn tại.");
+            if (status != 200 && status != 201) throw new HttpStatusException(status, "Máy chủ trả lỗi HTTP " + status + ".");
             try (InputStream in = connection.getInputStream(); ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
                 byte[] buffer = new byte[4096];
                 int read;
                 while ((read = in.read(buffer)) != -1) {
-                    if (bytes.size() + read > MAX_RESPONSE_BYTES) throw new IOException("Phản hồi máy chủ quá lớn.");
+                    if (bytes.size() + read > MAX_RESPONSE_BYTES) throw new HttpStatusException(0, "Phản hồi máy chủ quá lớn.");
                     bytes.write(buffer, 0, read);
                 }
                 return bytes.toByteArray();

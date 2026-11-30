@@ -2,6 +2,7 @@ package vn.antcontainer;
 
 import android.Manifest;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -86,7 +87,10 @@ final class WebControlSession {
     private static boolean initialized;
 
     private final Context context;
-    private final WebControlSignaling signaling;
+    // Not final: a standing session re-targets itself when the saved
+    // server config changes (see refreshEndpoint).
+    private volatile WebControlSignaling signaling;
+    private volatile String publisherKey;
     private final WebControlDisplay display;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final AtomicBoolean stopped = new AtomicBoolean();
@@ -160,16 +164,23 @@ final class WebControlSession {
     }
 
     void run(String publisherKey) {
+        this.publisherKey = publisherKey;
         if (roomCode == null) {
             attempt(publisherKey);
             return;
         }
         LaunchDiagnostics.record("WebControl: standing mode on region=" + regionId);
+        int failures = 0;
         while (!stopped.get()) {
-            attempt(publisherKey);
+            refreshEndpoint();
+            long attemptStart = SystemClock.elapsedRealtime();
+            attempt(this.publisherKey);
             if (stopped.get()) break;
+            // An attempt that streamed for a while before dropping is a
+            // disconnect, not a reachability failure: restart the backoff.
+            failures = SystemClock.elapsedRealtime() - attemptStart >= 60_000 ? 0 : failures + 1;
             status = "Đang chờ kết nối lại…";
-            long waitUntil = SystemClock.elapsedRealtime() + RETRY_DELAY_MS;
+            long waitUntil = SystemClock.elapsedRealtime() + retryDelayMs(failures);
             while (!stopped.get() && SystemClock.elapsedRealtime() < waitUntil) {
                 try {
                     Thread.sleep(250);
@@ -183,6 +194,48 @@ final class WebControlSession {
         // only when the stop lands mid-attempt; a stop pressed during the retry
         // wait must also release the dialog, so the loop sets it on exit.
         finished = true;
+    }
+
+    /**
+     * Standing retry spacing: 5 s doubling to a 60 s cap, plus a fixed
+     * per-region jitter so 31 regions recovering from the same outage do
+     * not hit the relay in lockstep.
+     */
+    private long retryDelayMs(int failures) {
+        long base = RETRY_DELAY_MS;
+        for (int i = 1; i < failures && base < 60_000; i++) {
+            base = Math.min(60_000, base * 2);
+        }
+        return base + (regionId * 137L) % 3_000;
+    }
+
+    /**
+     * Re-targets this session when the saved server address or publisher
+     * key changed since the session started — a restarted tunnel means a
+     * new address, and standing sessions must follow it on their own
+     * instead of retrying the dead one forever. Runs between attempts,
+     * so an in-flight attempt is never disturbed.
+     */
+    private void refreshEndpoint() {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(
+                    WebControlDialog.PREFS, Context.MODE_PRIVATE);
+            String address = prefs.getString(WebControlDialog.LAST_SERVER, "");
+            String key = prefs.getString(WebControlDialog.PUBLISHER_KEY, "");
+            if (address == null || key == null) return;
+            address = address.trim();
+            key = key.trim();
+            if (address.isEmpty() || key.isEmpty()) return;
+            WebControlSignaling candidate = new WebControlSignaling(address);
+            if (!candidate.origin().equals(signaling.origin()) || !key.equals(publisherKey)) {
+                signaling = candidate;
+                publisherKey = key;
+                LaunchDiagnostics.record("WebControl: server config changed, region=" + regionId
+                        + " now targets " + candidate.origin());
+            }
+        } catch (Exception ignored) {
+            // Keep the current endpoint; the next attempt re-checks.
+        }
     }
 
     /** Keeps a standing room alive on the relay; ends with its attempt. */
