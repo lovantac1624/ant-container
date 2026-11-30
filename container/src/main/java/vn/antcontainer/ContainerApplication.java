@@ -442,6 +442,17 @@ public final class ContainerApplication extends Application {
                             public void afterApplicationOnCreate(String pkg, String process, Application app,
                                     int user) {
                                 LaunchDiagnostics.record("Application.onCreate completed: " + pkg);
+                                if (SharedGameStartup.PACKAGE_NAME.equals(pkg)
+                                        && !BlackBoxCore.get().isMainProcess()) {
+                                    try {
+                                        vn.antcontainer.virtualdisplay.VirtualDisplayTouchBridge
+                                                .startServerForApplication(user, pkg.equals(process),
+                                                        app.getApplicationContext());
+                                    } catch (Throwable err) {
+                                        LaunchDiagnostics.record("VDTouchBridge application server"
+                                                + " start failed: " + err.getClass().getSimpleName());
+                                    }
+                                }
                             }
 
                             @Override

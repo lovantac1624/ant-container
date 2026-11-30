@@ -236,13 +236,40 @@ public final class VirtualDisplayTouchBridge {
         if (procSocket == null || procSocket.isEmpty()) {
             return;
         }
+        broadcastTarget(regionId, procSocket, activity.getApplicationContext());
+    }
+
+    /**
+     * Starts the touch server as soon as the game Application exists, without
+     * waiting for a game Activity. On degraded launches (e.g. Android 10
+     * devices where the VD activity callback arrives late or never) the
+     * server otherwise never binds and the host client retries against a
+     * name nobody listens on ("Connection refused" forever). Accepted frames
+     * dispatch to whatever target Activity is current when they arrive, so
+     * starting early is harmless on the normal path.
+     */
+    public static void startServerForApplication(int regionId, boolean bindLegacyRegionSocket,
+            Context anyContext) {
+        if (regionId <= 0) {
+            return;
+        }
+        String procSocket = startServer(regionId, bindLegacyRegionSocket);
+        if (procSocket == null || procSocket.isEmpty()) {
+            return;
+        }
+        LaunchDiagnostics.record("VDTouchBridge server ensured from application: region="
+                + regionId + "; socket=" + procSocket);
+        broadcastTarget(regionId, procSocket, anyContext);
+    }
+
+    private static void broadcastTarget(int regionId, String procSocket, Context fallbackContext) {
         try {
             Intent broadcast = new Intent(ACTION_TOUCH_TARGET_CHANGED);
             broadcast.setPackage(BlackBoxCore.getHostPkg());
             broadcast.putExtra(EXTRA_REGION, regionId);
             broadcast.putExtra(EXTRA_SOCKET_NAME, procSocket);
             Context hostCtx = BlackBoxCore.getContext();
-            Context senderCtx = (hostCtx != null) ? hostCtx : activity.getApplicationContext();
+            Context senderCtx = (hostCtx != null) ? hostCtx : fallbackContext;
             senderCtx.sendBroadcast(broadcast);
         } catch (Throwable err) {
             LaunchDiagnostics.recordThrottled(
