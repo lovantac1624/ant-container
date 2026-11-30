@@ -91,6 +91,8 @@ function describeUsage(entry) {
   switch (entry.event) {
     case "claim": return `Key ${entry.key} vào vùng ${entry.region}`;
     case "open": return `Key ${entry.key} bấm mở vùng ${entry.region} từ web`;
+    case "admin_open": return `Quản trị mở vùng ${entry.region} từ trang /admin`;
+    case "admin_close": return `Quản trị đóng vùng ${entry.region} từ trang /admin`;
     case "key_created": return `Tạo key ${entry.key} — vùng ${(entry.regions ?? []).join(", ")}`;
     case "key_revoked": return `Thu hồi key ${entry.key}`;
     case "key_extended": return `Gia hạn key ${entry.key} đến ${fmtTime(entry.expiresAt)}`;
@@ -101,7 +103,7 @@ function describeUsage(entry) {
 async function refresh() {
   const [{ keys }, regionsData, overview, usage] = await Promise.all([
     api("/api/admin/keys"),
-    api("/api/regions").catch(() => ({ regions: [] })),
+    api("/api/admin/regions").catch(() => ({ hostOnline: false, regions: [] })),
     api("/api/admin/overview").catch(() => null),
     api("/api/admin/usage?limit=50").catch(() => ({ entries: [] })),
   ]);
@@ -183,17 +185,45 @@ async function refresh() {
     keysBody.append(row);
   }
   regionsList.replaceChildren();
+  document.getElementById("regions-host").textContent = regionsData.hostOnline
+    ? "Điện thoại đang kết nối — mở/đóng vùng ngay trên trang này."
+    : "Điện thoại đang mất kết nối — không gửi được lệnh mở/đóng.";
   for (const region of regionsData.regions ?? []) {
-    if (!region.live) continue;
     const item = document.createElement("li");
-    item.textContent = `Vùng ${region.region}${region.name ? ` — ${region.name}` : ""}: ĐANG TRỰC TUYẾN`;
+    item.className = "region-row";
+    const label = document.createElement("span");
+    const stateText = region.state === "live" ? "ĐANG TRỰC TUYẾN"
+      : region.state === "open" ? "ĐANG MỞ" : "ĐANG TẮT";
+    label.textContent = `Vùng ${region.region}${region.name ? ` — ${region.name}` : ""}: ${stateText}`;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "secondary";
+    button.disabled = !regionsData.hostOnline;
+    if (region.state === "off") {
+      button.textContent = "Mở máy";
+      button.addEventListener("click", () => regionCommand(region.region, "open"));
+    } else {
+      button.textContent = "Đóng máy";
+      button.addEventListener("click", () => regionCommand(region.region, "close"));
+    }
+    item.append(label, button);
     regionsList.append(item);
   }
   if (!regionsList.children.length) {
     const item = document.createElement("li");
-    item.textContent = "Chưa có vùng nào đang mở trong app.";
+    item.textContent = "Chưa có vùng nào — app chưa báo cáo, hoặc chưa vùng nào được mở.";
     regionsList.append(item);
   }
+}
+
+// regionCommand queues a remote open/close on the phone; the board
+// re-renders from the next refresh, with one early refresh to catch the
+// region coming up or going down.
+async function regionCommand(region, action) {
+  try {
+    await api(`/api/admin/regions/${region}/${action}`, { method: "POST" });
+  } catch { /* the next refresh shows the real state */ }
+  setTimeout(() => refresh().catch(() => {}), 2000);
 }
 
 loginForm.addEventListener("submit", async event => {

@@ -1,17 +1,31 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"sort"
+	"strconv"
 	"time"
 )
 
-// The host link lets a buyer open a region that is switched off: the phone
-// app keeps a long-poll open to the relay, and an "open region" command
-// from a key holder is handed to the app, which launches the region; the
-// usual auto-share then brings its standing session up. The channel is
-// one-way and minimal on purpose — the app never accepts connections, and
-// the only command is "open region N".
+// The host link lets the web drive the phone's regions: the app keeps a
+// long-poll open to the relay, and "open region N" / "close region N"
+// commands (from a key holder, or from the operator's admin page) are
+// handed to the app, which launches or closes the region through its
+// normal UI paths; auto-share then brings a freshly opened region's
+// standing session up by itself. The poll body doubles as the host's
+// region-state report — every region it has, its name, and whether its
+// display is open — which is what the admin page's region board renders.
+// The channel stays minimal on purpose: the app never accepts
+// connections, and open/close are the only commands.
+
+// hostRegionState is one region as last reported by the host app.
+type hostRegionState struct {
+	Name string
+	Open bool
+}
 
 // hostPollWait is how long a host poll is held while no command is pending.
 // It stays well under tunnel/proxy idle timeouts; tests shrink it.
@@ -54,12 +68,32 @@ func (r *relay) queueOpenRegion(region int) {
 		}
 	}
 	r.hostQueue = append(r.hostQueue, region)
+	r.pokeHostLocked()
+	r.hostMu.Unlock()
+}
+
+// queueCloseRegion records a close command for the host, deduplicated
+// the same way.
+func (r *relay) queueCloseRegion(region int) {
+	r.hostMu.Lock()
+	for _, queued := range r.hostCloseQueue {
+		if queued == region {
+			r.hostMu.Unlock()
+			return
+		}
+	}
+	r.hostCloseQueue = append(r.hostCloseQueue, region)
+	r.pokeHostLocked()
+	r.hostMu.Unlock()
+}
+
+// pokeHostLocked wakes a host poll waiting for commands. hostMu is held.
+func (r *relay) pokeHostLocked() {
 	if r.hostSignal == nil {
 		r.hostSignal = make(chan struct{})
 	}
 	close(r.hostSignal)
 	r.hostSignal = make(chan struct{})
-	r.hostMu.Unlock()
 }
 
 // hostPoll is the app's long-poll: it marks the host reachable, then waits
@@ -71,6 +105,30 @@ func (r *relay) hostPoll(w http.ResponseWriter, q *http.Request) {
 	if !tokenMatches(r.publisherKey, q) {
 		http.Error(w, "publisher key rejected", http.StatusUnauthorized)
 		return
+	}
+	// The poll body doubles as the host's region-state report. Older
+	// apps send an empty object; a missing or malformed report simply
+	// leaves the previous one in place.
+	var report struct {
+		Regions []struct {
+			ID   int    `json:"id"`
+			Name string `json:"name"`
+			Open bool   `json:"open"`
+		} `json:"regions"`
+	}
+	if q.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(q.Body, 64<<10)).Decode(&report)
+	}
+	if len(report.Regions) > 0 {
+		states := make(map[int]hostRegionState, len(report.Regions))
+		for _, entry := range report.Regions {
+			if entry.ID >= 1 && entry.ID <= 64 {
+				states[entry.ID] = hostRegionState{Name: entry.Name, Open: entry.Open}
+			}
+		}
+		r.hostMu.Lock()
+		r.hostReport = states
+		r.hostMu.Unlock()
 	}
 	deadline := time.Now().Add(hostPollWait)
 	for {
@@ -85,13 +143,21 @@ func (r *relay) hostPoll(w http.ResponseWriter, q *http.Request) {
 		}
 		r.hostMu.Lock()
 		r.hostSeen = time.Now()
-		if len(r.hostQueue) > 0 {
-			regions := r.hostQueue
+		if len(r.hostQueue) > 0 || len(r.hostCloseQueue) > 0 {
+			opens := r.hostQueue
+			closes := r.hostCloseQueue
 			r.hostQueue = nil
+			r.hostCloseQueue = nil
 			r.watchSent = watchSig
 			r.hostMu.Unlock()
+			if opens == nil {
+				opens = []int{}
+			}
+			if closes == nil {
+				closes = []int{}
+			}
 			writeJSON(w, http.StatusOK, map[string]any{
-				"openRegions": regions, "watchRegions": watch,
+				"openRegions": opens, "closeRegions": closes, "watchRegions": watch,
 			})
 			return
 		}
@@ -99,7 +165,7 @@ func (r *relay) hostPoll(w http.ResponseWriter, q *http.Request) {
 			r.watchSent = watchSig
 			r.hostMu.Unlock()
 			writeJSON(w, http.StatusOK, map[string]any{
-				"openRegions": []int{}, "watchRegions": watch,
+				"openRegions": []int{}, "closeRegions": []int{}, "watchRegions": watch,
 			})
 			return
 		}
@@ -179,4 +245,129 @@ func (r *relay) openByKey(w http.ResponseWriter, q *http.Request) {
 		"key": formatKey(entry.Key), "keyId": entry.ID, "region": body.Region, "ip": ip,
 	})
 	writeJSON(w, http.StatusAccepted, map[string]any{"state": "opening", "region": body.Region})
+}
+
+// adminRegions is the operator's region board: every region the host app
+// has reported, plus every region that has a code or a live session, each
+// with its state — live (a claimable standing session), open (the display
+// is open on the phone but no session is live) or off — so the admin page
+// can show ALL machines, not just the live ones, and drive the open/close
+// commands below.
+func (r *relay) adminRegions(w http.ResponseWriter, q *http.Request) {
+	if !r.adminAuthorized(q) {
+		http.Error(w, "admin key rejected", http.StatusUnauthorized)
+		return
+	}
+	r.hostMu.Lock()
+	report := r.hostReport
+	online := !r.hostSeen.IsZero() && time.Since(r.hostSeen) < hostOnlineWindow
+	r.hostMu.Unlock()
+
+	type regionState struct {
+		Region int    `json:"region"`
+		Name   string `json:"name,omitempty"`
+		Code   string `json:"code,omitempty"`
+		State  string `json:"state"`
+	}
+	states := map[int]*regionState{}
+	ensure := func(region int) *regionState {
+		s, ok := states[region]
+		if !ok {
+			s = &regionState{Region: region, State: "off"}
+			states[region] = s
+		}
+		return s
+	}
+	r.mu.Lock()
+	if r.regions != nil {
+		for _, entry := range r.regions.list() {
+			s := ensure(entry.Region)
+			s.Code = entry.Code
+			if entry.Name != "" {
+				s.Name = entry.Name
+			}
+			if id, ok := r.byCode[entry.Code]; ok && r.claimable(r.find(id)) {
+				s.State = "live"
+			}
+		}
+	}
+	r.mu.Unlock()
+	for region, reported := range report {
+		s := ensure(region)
+		if reported.Name != "" {
+			s.Name = reported.Name
+		}
+		if reported.Open && s.State != "live" {
+			s.State = "open"
+		}
+	}
+	list := make([]regionState, 0, len(states))
+	for _, s := range states {
+		list = append(list, *s)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Region < list[j].Region })
+	writeJSON(w, http.StatusOK, map[string]any{"hostOnline": online, "regions": list})
+}
+
+func (r *relay) adminRegionOpen(w http.ResponseWriter, q *http.Request) {
+	r.adminRegionCommand(w, q, true)
+}
+
+func (r *relay) adminRegionClose(w http.ResponseWriter, q *http.Request) {
+	r.adminRegionCommand(w, q, false)
+}
+
+// adminRegionCommand queues a remote open/close for one region, executed
+// by the phone through its host link. Commands that change nothing
+// answer with the current state instead of queueing.
+func (r *relay) adminRegionCommand(w http.ResponseWriter, q *http.Request, open bool) {
+	if !r.adminAuthorized(q) {
+		http.Error(w, "admin key rejected", http.StatusUnauthorized)
+		return
+	}
+	region, err := strconv.Atoi(q.PathValue("region"))
+	if err != nil || region < 1 || region > 64 {
+		http.Error(w, "bad region", http.StatusBadRequest)
+		return
+	}
+	r.mu.Lock()
+	live := false
+	if r.regions != nil {
+		if code, ok := r.regions.codeOf(region); ok {
+			if id, ok := r.byCode[code]; ok {
+				live = r.claimable(r.find(id))
+			}
+		}
+	}
+	r.mu.Unlock()
+	r.hostMu.Lock()
+	reported, hasReport := r.hostReport[region]
+	r.hostMu.Unlock()
+	displayOpen := live || (hasReport && reported.Open)
+
+	if open {
+		if live {
+			writeJSON(w, http.StatusOK, map[string]any{"state": "live", "region": region})
+			return
+		}
+		if !r.hostOnline() {
+			http.Error(w, "host offline", http.StatusServiceUnavailable)
+			return
+		}
+		r.queueOpenRegion(region)
+		r.recordUsage("admin_open", map[string]any{"region": region})
+		writeJSON(w, http.StatusAccepted, map[string]any{"state": "opening", "region": region})
+		return
+	}
+	if !displayOpen {
+		writeJSON(w, http.StatusOK, map[string]any{"state": "off", "region": region})
+		return
+	}
+	if !r.hostOnline() {
+		http.Error(w, "host offline", http.StatusServiceUnavailable)
+		return
+	}
+	r.queueCloseRegion(region)
+	r.recordUsage("admin_close", map[string]any{"region": region})
+	writeJSON(w, http.StatusAccepted, map[string]any{"state": "closing", "region": region})
 }

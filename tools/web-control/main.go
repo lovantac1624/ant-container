@@ -86,10 +86,14 @@ type relay struct {
 	usagePath string
 	useHTTPS  bool
 
-	hostMu     sync.Mutex
-	hostQueue  []int
-	hostSignal chan struct{}
-	hostSeen   time.Time
+	hostMu         sync.Mutex
+	hostQueue      []int
+	hostCloseQueue []int
+	hostSignal     chan struct{}
+	hostSeen       time.Time
+	// hostReport is the region set the host app last sent with a poll:
+	// every region it has, its name, and whether its display is open.
+	hostReport map[int]hostRegionState
 	// watchSent is the signature of the watch-region set last reported to
 	// the host, so polls only answer early when it actually changes.
 	watchSent string
@@ -188,6 +192,9 @@ func (r *relay) handler() http.Handler {
 	mux.HandleFunc("GET /api/sessions/{id}/preview.jpg", r.servePreview)
 	mux.HandleFunc("DELETE /api/sessions/{id}/watch", r.leaveWatch)
 	mux.HandleFunc("POST /api/host/poll", r.hostPoll)
+	mux.HandleFunc("GET /api/admin/regions", r.adminRegions)
+	mux.HandleFunc("POST /api/admin/regions/{region}/open", r.adminRegionOpen)
+	mux.HandleFunc("POST /api/admin/regions/{region}/close", r.adminRegionClose)
 	mux.HandleFunc("GET /api/admin/keys", r.adminListKeys)
 	mux.HandleFunc("POST /api/admin/keys", r.adminCreateKey)
 	mux.HandleFunc("GET /api/admin/overview", r.adminOverview)

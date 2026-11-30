@@ -170,9 +170,6 @@ func (r *relay) watchRegionsLocked() []int {
 // promptly instead of at the next poll cycle.
 func (r *relay) pokeHost() {
 	r.hostMu.Lock()
-	if r.hostSignal != nil {
-		close(r.hostSignal)
-		r.hostSignal = make(chan struct{})
-	}
+	r.pokeHostLocked()
 	r.hostMu.Unlock()
 }

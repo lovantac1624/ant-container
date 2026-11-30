@@ -38,4 +38,6 @@ td.actions { white-space: nowrap; }
 td.actions input { width: 64px; margin-right: 6px; }
 td.actions button { margin-right: 6px; padding: 5px 10px; font-size: 13px; }
 ul { margin: 0; padding-left: 18px; }
+li.region-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 4px 0; }
+li.region-row button { padding: 5px 12px; font-size: 13px; white-space: nowrap; }
 #created code { font-size: 20px; background: #0d1116; padding: 6px 10px; border-radius: 6px; }

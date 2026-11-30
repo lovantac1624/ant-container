@@ -18,10 +18,13 @@ import vn.antcontainer.virtualdisplay.VirtualDisplayManager;
 
 /**
  * The phone side of the relay's host link: a long-poll the app keeps open
- * so a buyer holding a customer key can open a region that is switched off.
- * The only command is "open region N", executed through MainActivity's
- * normal launch intent; once the region's display registers, auto-share
- * brings its standing session up and the buyer's page connects by itself.
+ * so the web can drive this phone's regions. Commands are "open region N"
+ * (a buyer holding a customer key, or the operator from /admin) and
+ * "close region N" (the operator), executed through the app's normal
+ * launch/close paths; once an opened region's display registers,
+ * auto-share brings its standing session up by itself. The poll body
+ * doubles as a region-state report — every region, its name, and whether
+ * its display is open — which the admin page renders as the region board.
  * Runs only while Web Control is configured (saved server address +
  * publisher key), in the main process.
  */
@@ -107,7 +110,7 @@ final class WebControlHostLink {
             connection.setRequestProperty("Content-Type", "application/json");
             connection.setDoOutput(true);
             try (OutputStream out = connection.getOutputStream()) {
-                out.write("{}".getBytes(StandardCharsets.UTF_8));
+                out.write(stateReport(appContext).getBytes(StandardCharsets.UTF_8));
             }
             int status = connection.getResponseCode();
             if (status != 200) return status;
@@ -129,6 +132,12 @@ final class WebControlHostLink {
                     openRegion(appContext, regions.optInt(i));
                 }
             }
+            JSONArray closing = payload.optJSONArray("closeRegions");
+            if (closing != null) {
+                for (int i = 0; i < closing.length(); i++) {
+                    closeRegion(appContext, closing.optInt(i));
+                }
+            }
             JSONArray watched = payload.optJSONArray("watchRegions");
             if (watched != null) {
                 synchronized (watchRegions) {
@@ -142,6 +151,44 @@ final class WebControlHostLink {
         } finally {
             connection.disconnect();
         }
+    }
+
+    /** The region-state report sent with every poll: all regions this
+     * phone has, each with its name and whether its display is open. */
+    private static String stateReport(Context appContext) {
+        try {
+            java.util.Set<Integer> open = new java.util.HashSet<>(
+                    VirtualDisplayManager.getActiveRegionIds());
+            JSONArray regions = new JSONArray();
+            for (int regionId : FloatingBubbleManager.getAllCreatedRegions(appContext)) {
+                JSONObject entry = new JSONObject();
+                entry.put("id", regionId);
+                String name = FloatingBubbleManager.getRegionName(appContext, regionId, null);
+                if (name != null && !name.trim().isEmpty()) entry.put("name", name);
+                entry.put("open", open.contains(regionId));
+                regions.put(entry);
+            }
+            JSONObject body = new JSONObject();
+            body.put("regions", regions);
+            return body.toString();
+        } catch (Exception error) {
+            return "{}"; // A failed report must not break the poll itself.
+        }
+    }
+
+    private static void closeRegion(Context appContext, int regionId) {
+        if (regionId <= 0) return;
+        if (!VirtualDisplayManager.hasSession(regionId)) return; // Already closed.
+        if (DataBackupManager.areRegionsSuspended()) {
+            LaunchDiagnostics.record(
+                    "WebControl: remote close skipped during backup, region=" + regionId);
+            return;
+        }
+        LaunchDiagnostics.record("WebControl: remote close region=" + regionId);
+        // The close path is the floating menu's own; it expects the main
+        // thread, like the broadcast receiver that normally triggers it.
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+                FloatingBubbleManager.closeRequestedWindow(appContext, regionId, -1));
     }
 
     private static void openRegion(Context appContext, int regionId) {
