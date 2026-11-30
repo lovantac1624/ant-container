@@ -21,11 +21,14 @@ final class AuthenticatorTrace {
             + "SERVICE_INVALID|DEVELOPER_ERROR|BadAuthentication|NetworkError|ServiceUnavailable|"
             + "NeedsBrowser|DeviceManagementRequired|AUTHENTICATION_FAILED)(?![A-Za-z0-9_])");
 
+    static final String EMPTY_AUTHENTICATOR = "No AccountAuthenticator exception trace visible.\n";
+    static final String EMPTY_GOOGLE_UI = "No Google UI exception trace visible.\n";
+
     static String sanitize(String raw) {
-        return sanitize(raw, PREFIX, "No AccountAuthenticator exception trace visible.\n");
+        return sanitize(raw, PREFIX, EMPTY_AUTHENTICATOR);
     }
     static String sanitizeWarnings(String raw) {
-        return sanitize(raw, WARN_PREFIX, "No Google UI exception trace visible.\n");
+        return sanitize(raw, WARN_PREFIX, EMPTY_GOOGLE_UI);
     }
     private static String sanitize(String raw, Pattern linePrefix, String empty) {
         java.util.ArrayDeque<String> kept = new java.util.ArrayDeque<>();
@@ -39,15 +42,17 @@ final class AuthenticatorTrace {
             if (warnings && (lower.contains("assetpack") || lower.contains("playcore"))) {
                 continue;
             }
+            String value = prefix.group(2).trim();
+            String pid = prefix.group(1);
             if (warnings && !lower.contains("google") && !lower.contains("gms")
                     && !lower.contains("account") && !lower.contains("vcloudsettings")
                     && !lower.contains("signin") && !lower.contains("auth")
                     && !lower.contains("checkin") && !lower.contains("frp")
-                    && !lower.contains("cronet") && !lower.contains("chimera")) {
+                    && !lower.contains("cronet") && !lower.contains("chimera")
+                    && !lower.contains("system.err") && !lower.contains("androidruntime")
+                    && !INLINE_EXCEPTION.matcher(value).find()) {
                 continue;
             }
-            String value = prefix.group(2).trim();
-            String pid = prefix.group(1);
             if (warnings) {
                 Matcher status = STATUS.matcher(value);
                 while (status.find()) statuses.add("pid=" + pid + " status=" + status.group());

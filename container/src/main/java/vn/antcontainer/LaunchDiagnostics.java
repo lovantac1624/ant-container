@@ -170,7 +170,7 @@ public final class LaunchDiagnostics {
             String trace;
             if (reader.waitFor(5, TimeUnit.SECONDS)) {
                 try (RandomAccessFile input = new RandomAccessFile(snapshot, "r")) {
-                    long offset = Math.max(0, input.length() - 524288);
+                    long offset = Math.max(0, input.length() - (googleUi ? 2097152 : 524288));
                     input.seek(offset);
                     byte[] data = new byte[(int) (input.length() - offset)];
                     input.readFully(data);
@@ -188,7 +188,13 @@ public final class LaunchDiagnostics {
                     out.write(trace);
                 }
             }
-            record("Google exception trace captured; googleUi=" + googleUi + "; code locations only");
+            if (trace.equals(AuthenticatorTrace.EMPTY_GOOGLE_UI)
+                    || trace.equals(AuthenticatorTrace.EMPTY_AUTHENTICATOR)) {
+                record("Google exception trace capture EMPTY (no matching log lines); googleUi="
+                        + googleUi);
+            } else {
+                record("Google exception trace captured; googleUi=" + googleUi + "; code locations only");
+            }
         } catch (Exception error) {
             record("Authenticator exception capture failed: " + error.getClass().getSimpleName());
         } finally {
