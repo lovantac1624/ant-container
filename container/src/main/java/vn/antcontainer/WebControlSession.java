@@ -205,6 +205,7 @@ final class WebControlSession {
         iceReadyMs = -1;
         relayCandidateSeen = false;
         turnConfigured = false;
+        usefulIceCandidate = false;
         WebControlSignaling.Room room = null;
         EglBase egl = null;
         PeerConnectionFactory factory = null;

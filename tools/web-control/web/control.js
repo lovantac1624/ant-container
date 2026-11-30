@@ -38,6 +38,10 @@ function setStatus(state, message) {
 function refreshControls() {
   const ready = !ended && control?.readyState === "open" && (usingHTTPS || peer?.connectionState === "connected");
   const hasPicture = usingHTTPS ? frameWidth > 0 : video.videoWidth > 0;
+  // Media and control are flowing: that is ground truth even when the ICE
+  // state flaps to "disconnected" on relay paths, so cancel any pending
+  // disconnect countdown instead of tearing down a working session.
+  if (!ended && control?.readyState === "open" && hasPicture) clearTimeout(disconnectTimer);
   back.disabled = !ready || !hasPicture;
   display.dataset.controlling = String(ready && hasPicture);
   renderXepGach();
@@ -492,7 +496,7 @@ async function enterSession(session, controller, standing) {
       cancelPointer();
       refreshControls();
       setStatus("waiting", "Đang nối lại");
-      disconnectTimer = setTimeout(() => end("Không nối lại được phiên điều khiển."), 8_000);
+      disconnectTimer = setTimeout(() => end("Không nối lại được phiên điều khiển."), 15_000);
     } else {
       refreshControls();
     }
