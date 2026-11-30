@@ -94,8 +94,11 @@ function keyErrorText(status, body) {
   return "Không kiểm tra được key lúc này — thử lại sau.";
 }
 
+let keyCheckSeq = 0;
+
 keyForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  const seq = ++keyCheckSeq;
   const keyValue = keyInput.value.trim();
   keyResult.hidden = false;
   keyResult.replaceChildren();
@@ -110,6 +113,7 @@ keyForm.addEventListener("submit", async (event) => {
   }
   try {
     const response = await fetch(`/api/keys/${encodeURIComponent(keyValue)}/info`, { method: "POST" });
+    if (seq !== keyCheckSeq) return; // A newer check superseded this one.
     if (!response.ok) {
       note.textContent = keyErrorText(response.status, await response.text());
       note.className = "error";
@@ -166,6 +170,7 @@ keyForm.addEventListener("submit", async (event) => {
     play.append(playLink);
     keyResult.append(play);
   } catch {
+    if (seq !== keyCheckSeq) return;
     note.textContent = "Không kiểm tra được key lúc này — thử lại sau.";
     note.className = "error";
     if (!keyResult.contains(note)) keyResult.append(note);

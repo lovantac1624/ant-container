@@ -120,10 +120,27 @@ async function refresh() {
     item.textContent = `${fmtTime(entry.at)} — ${describeUsage(entry)}`;
     usageList.append(item);
   }
+  // The 10 s auto-refresh rebuilds this table; without this, a
+  // half-typed extend value (and the focus) is wiped back to the
+  // 30-day default, and clicking Gia hạn on the rebuilt row would
+  // extend by the wrong amount.
+  const extendDrafts = new Map();
+  let extendFocusId = null;
+  for (const tr of keysBody.querySelectorAll("tr")) {
+    const id = tr.dataset.keyId;
+    if (!id) continue;
+    const input = tr.querySelector("input[type=number]");
+    const unit = tr.querySelector("select");
+    if (input) {
+      extendDrafts.set(id, { value: input.value, unit: unit ? unit.value : "days" });
+      if (document.activeElement === input) extendFocusId = id;
+    }
+  }
   keysBody.replaceChildren();
   keysEmpty.hidden = keys.length > 0;
   for (const entry of keys) {
     const row = document.createElement("tr");
+    row.dataset.keyId = entry.id;
     const extendDays = document.createElement("input");
     extendDays.type = "number";
     extendDays.min = "0.05";
@@ -132,6 +149,11 @@ async function refresh() {
     const extendUnit = document.createElement("select");
     for (const [value, label] of [["days", "ngày"], ["hours", "giờ"], ["minutes", "phút"]]) {
       extendUnit.append(Object.assign(document.createElement("option"), { value, textContent: label }));
+    }
+    const draft = extendDrafts.get(entry.id);
+    if (draft) {
+      extendDays.value = draft.value;
+      extendUnit.value = draft.unit;
     }
     const extendButton = document.createElement("button");
     extendButton.type = "button";
@@ -183,6 +205,11 @@ async function refresh() {
       actions];
     row.append(...cells);
     keysBody.append(row);
+  }
+  if (extendFocusId) {
+    const focusedRow = keysBody.querySelector(`tr[data-key-id="${extendFocusId}"]`);
+    const focusedInput = focusedRow ? focusedRow.querySelector("input[type=number]") : null;
+    if (focusedInput) focusedInput.focus();
   }
   regionsList.replaceChildren();
   document.getElementById("regions-host").textContent = regionsData.hostOnline

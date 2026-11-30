@@ -305,6 +305,7 @@ async function useHttpsRelay(controller) {
     if (ended) return;
     await drawHttpsFrame(blob);
     if (ended) return;
+    reconnectAttempts = 0; // Established: frames are flowing.
     control.readyState = "open";
     refreshControls();
   }
@@ -492,7 +493,6 @@ async function claimByCode(code) {
   const session = await response.json();
   id = session.id;
   roomCode = code;
-  reconnectAttempts = 0;
   activeController = controller;
   try { localStorage.setItem("ant-room-code", code); } catch { /* storage unavailable */ }
   join.hidden = true;
@@ -562,7 +562,6 @@ async function claimByKey(keyValue, regionId = 0) {
   // A metered key's deadline is "now + unspent play time": the page counts
   // down only while it holds the machine, matching the server's metering.
   keyExpiresAt = keyMetered ? Date.now() + (session.keyRemainingMs ?? 0) : (session.keyExpiresAt ?? 0);
-  reconnectAttempts = 0;
   activeController = controller;
   try { localStorage.setItem("ant-customer-key", keyValue); } catch { /* storage unavailable */ }
   join.hidden = true;
@@ -790,7 +789,7 @@ async function claimKeyWithWait(keyValue, regionId) {
 let pendingOpen = null;
 
 function showOpenPrompt(keyValue, entry) {
-  pendingOpen = { key: keyValue, region: entry.region };
+  pendingOpen = { key: keyValue, region: entry.region, entry };
   pendingWatch = null;
   try { localStorage.setItem("ant-customer-key", keyValue); } catch { /* storage unavailable */ }
   join.hidden = true;
@@ -809,7 +808,8 @@ openButton.addEventListener("click", async () => {
     return;
   }
   if (!pendingOpen) return;
-  const { key: keyValue, region: regionId } = pendingOpen;
+  const pending = pendingOpen;
+  const { key: keyValue, region: regionId } = pending;
   openButton.disabled = true;
   openButton.textContent = "Đang mở máy…";
   openError.textContent = "";
@@ -833,9 +833,12 @@ openButton.addEventListener("click", async () => {
       joinError.textContent = error.message;
       return;
     }
+    // The wait failed AFTER the prompt was hidden (the machine opened
+    // but never started sharing, etc.): bring the prompt back, or the
+    // error lands in a hidden element and the buyer is stuck on a dead
+    // page with no way forward but a reload.
+    showOpenPrompt(pending.key, pending.entry);
     openError.textContent = error.message || "Không mở được máy.";
-    openButton.disabled = false;
-    openButton.textContent = "Mở máy";
   }
 });
 
@@ -902,8 +905,17 @@ function startKeyCountdown() {
     : windowBinds
       ? "Đã hết khung giờ hôm nay. Key dùng tiếp vào khung giờ ngày mai."
       : "Key đã hết hạn. Gia hạn key để chơi tiếp.";
-  keyEndTimer = setTimeout(() => {
+  keyEndTimer = setTimeout(async () => {
     if (hub) {
+      if (keyMetered) {
+        // The local deadline is only an estimate: the server burns a
+        // metered budget solely while a tile is playing, so a buyer
+        // who was merely browsing the hub may still hold time. Verify
+        // before throwing them out; a resync re-arms this countdown.
+        await refreshHubStatus();
+        if (!hub) return;
+        if (keyExpiresAt > Date.now() + 1000) return;
+      }
       exitHub(endMessage);
     } else if (!ended) {
       end(endMessage);
@@ -968,7 +980,10 @@ async function enterSession(session, controller, standing) {
       Math.max(0, Math.min(900_000, session.expiresAt - Date.now())));
   }
   if (session.transport === "https") {
-    if (session.webSocket && await startHttpsSocket(controller)) return;
+    if (session.webSocket && await startHttpsSocket(controller)) {
+      reconnectAttempts = 0; // Established: the socket is streaming.
+      return;
+    }
     if (!ended) await useHttpsRelay(controller);
     return;
   }
@@ -1011,6 +1026,11 @@ async function enterSession(session, controller, standing) {
   await peer.setLocalDescription(await peer.createAnswer());
   await waitForGathering(peer);
   await signal("answer", controller, peer.localDescription.toJSON());
+  // Established: the handshake completed. Resetting the give-up counter
+  // HERE (not at claim time) is what lets end() actually give up when
+  // claim succeeds but session setup keeps failing (e.g. the offer
+  // 404s because the phone rotated the session in between).
+  reconnectAttempts = 0;
 }
 
 const commands = { down: 0, move: 1, up: 2, cancel: 3, back: 4, quality: 5 };
@@ -1155,8 +1175,11 @@ function enterHub(keyValue, info) {
   renderHubStage();
 }
 
+let hubRefreshInFlight = false;
+
 async function refreshHubStatus() {
-  if (!hub) return;
+  if (!hub || hubRefreshInFlight) return;
+  hubRefreshInFlight = true;
   try {
     const info = await fetchKeyInfo(hub.key);
     if (!hub) return;
@@ -1184,6 +1207,8 @@ async function refreshHubStatus() {
   } catch (error) {
     if (error.keyDead) exitHub(error.message);
     // Transient failures keep the last known state; tiles self-heal.
+  } finally {
+    hubRefreshInFlight = false;
   }
 }
 
