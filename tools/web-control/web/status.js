@@ -59,3 +59,115 @@ async function refresh() {
 
 refresh();
 setInterval(refresh, 15_000);
+
+const keyForm = document.getElementById("key-check-form");
+const keyInput = document.getElementById("key-check-input");
+const keyResult = document.getElementById("key-check-result");
+
+function formatDuration(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return "0 phút";
+  const totalMinutes = Math.floor(ms / 60_000);
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+  const parts = [];
+  if (days > 0) parts.push(`${days} ngày`);
+  if (hours > 0) parts.push(`${hours} giờ`);
+  if (minutes > 0 || parts.length === 0) parts.push(`${minutes} phút`);
+  return parts.join(" ");
+}
+
+function formatClockMinute(minuteOfDay) {
+  const h = String(Math.floor(minuteOfDay / 60)).padStart(2, "0");
+  const m = String(minuteOfDay % 60).padStart(2, "0");
+  return `${h}:${m}`;
+}
+
+function keyErrorText(status, body) {
+  if (status === 404) return "Không tìm thấy key này — kiểm tra lại các ký tự đã nhập.";
+  if (status === 429) return "Thử sai quá nhiều lần — chờ ít phút rồi thử lại.";
+  if (status === 403) {
+    if (body.includes("revoked")) return "Key này đã bị thu hồi.";
+    if (body.includes("out of play time")) return "Key này đã hết giờ chơi.";
+    return "Key này đã hết hạn.";
+  }
+  return "Không kiểm tra được key lúc này — thử lại sau.";
+}
+
+keyForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const keyValue = keyInput.value.trim();
+  keyResult.hidden = false;
+  keyResult.replaceChildren();
+  const note = document.createElement("p");
+  note.className = "muted";
+  note.textContent = "Đang kiểm tra…";
+  keyResult.append(note);
+  if (!keyValue) {
+    note.textContent = "Hãy nhập key trước đã.";
+    note.className = "error";
+    return;
+  }
+  try {
+    const response = await fetch(`/api/keys/${encodeURIComponent(keyValue)}/info`, { method: "POST" });
+    if (!response.ok) {
+      note.textContent = keyErrorText(response.status, await response.text());
+      note.className = "error";
+      return;
+    }
+    const data = await response.json();
+    keyResult.replaceChildren();
+    const summary = document.createElement("p");
+    if (data.metered) {
+      summary.textContent = `Giờ chơi còn lại: ${formatDuration(data.keyRemainingMs ?? 0)}`;
+    } else {
+      const remaining = (data.keyExpiresAt ?? 0) - Date.now();
+      const until = new Date(data.keyExpiresAt ?? 0);
+      summary.textContent = `Key còn hạn ${formatDuration(remaining)} (đến ${until.toLocaleString("vi-VN")})`;
+    }
+    keyResult.append(summary);
+    if (data.window) {
+      const windowLine = document.createElement("p");
+      windowLine.className = "muted";
+      windowLine.textContent = `Khung giờ chơi: ${formatClockMinute(data.window.startMin)}–${formatClockMinute(data.window.endMin)}`
+        + (data.window.active ? " · đang trong khung giờ" : " · hiện ngoài khung giờ");
+      keyResult.append(windowLine);
+    }
+    if (!data.hostOnline) {
+      const offline = document.createElement("p");
+      offline.className = "muted";
+      offline.textContent = "Điện thoại cho thuê đang mất kết nối — các máy sẽ mở lại khi máy chủ kết nối trở lại.";
+      keyResult.append(offline);
+    }
+    const list = document.createElement("ul");
+    for (const region of data.regions ?? []) {
+      const item = document.createElement("li");
+      const dot = document.createElement("span");
+      dot.className = "dot";
+      dot.dataset.state = !region.live ? "off" : (region.busy ? "busy" : "free");
+      const text = document.createElement("span");
+      const name = document.createElement("span");
+      name.className = "machine-name";
+      name.textContent = `${region.name ? `${region.name} · ` : ""}Vùng ${region.region}`;
+      const state = document.createElement("span");
+      state.className = "machine-state";
+      state.textContent = !region.live
+        ? (data.hostOnline ? "Đang tắt — mở từ xa được khi vào chơi" : "Đang tắt")
+        : (region.busy ? "Đang có người chơi" : "Đang trống — vào chơi ngay");
+      text.append(name, state);
+      item.append(dot, text);
+      list.append(item);
+    }
+    keyResult.append(list);
+    const play = document.createElement("p");
+    const playLink = document.createElement("a");
+    playLink.href = `/#k=${encodeURIComponent(keyValue)}`;
+    playLink.textContent = "Vào chơi với key này";
+    play.append(playLink);
+    keyResult.append(play);
+  } catch {
+    note.textContent = "Không kiểm tra được key lúc này — thử lại sau.";
+    note.className = "error";
+    if (!keyResult.contains(note)) keyResult.append(note);
+  }
+});
