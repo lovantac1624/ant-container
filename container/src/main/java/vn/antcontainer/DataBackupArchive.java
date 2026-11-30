@@ -680,9 +680,11 @@ public final class DataBackupArchive {
                     ensureDir(canonicalTarget.getParentFile());
                 }
 
+                FileOutputStream rawOut = canonicalTarget == null ? null
+                        : new FileOutputStream(canonicalTarget);
                 try (InputStream in = zip.getInputStream(entry);
-                     OutputStream fileOut = canonicalTarget == null ? null
-                             : new BufferedOutputStream(new FileOutputStream(canonicalTarget), IO_BUFFER_SIZE)) {
+                     OutputStream fileOut = rawOut == null ? null
+                             : new BufferedOutputStream(rawOut, IO_BUFFER_SIZE)) {
                     int read;
                     while ((read = in.read(buffer)) != -1) {
                         if (entrySize > (MAX_SINGLE_ENTRY_BYTES - read)) {
@@ -700,6 +702,13 @@ public final class DataBackupArchive {
                     }
                     if (fileOut != null) {
                         fileOut.flush();
+                        // Durability parity with the restore plan/markers:
+                        // without this, a power loss right after a
+                        // "successful" restore can leave torn payload
+                        // files that recovery treats as committed.
+                        if (rawOut != null) {
+                            rawOut.getFD().sync();
+                        }
                     }
                 }
 

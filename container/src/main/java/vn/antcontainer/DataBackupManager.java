@@ -67,6 +67,41 @@ public final class DataBackupManager {
     private static final long MAX_IMPORT_ZIP_BYTES =
             4L * 1024L * 1024L * 1024L - 64L * 1024L * 1024L;
     private static volatile boolean regionsSuspended;
+
+    // One backup operation at a time, across every entry point. Before
+    // this, the unattended auto backup could start a second export while
+    // a manual restore was swapping region data (its idle gate is met
+    // precisely while a restore has every region stopped), producing a
+    // torn archive and clearing the shared suspend flag mid-restore.
+    private static final Object sOperationLock = new Object();
+    private static boolean operationActive;
+
+    static final class BackupBusyException extends IOException {
+        BackupBusyException() {
+            super("Đang có một thao tác sao lưu hoặc khôi phục khác đang chạy");
+        }
+    }
+
+    static boolean isBackupOperationActive() {
+        synchronized (sOperationLock) {
+            return operationActive;
+        }
+    }
+
+    private static void beginBackupOperation() throws BackupBusyException {
+        synchronized (sOperationLock) {
+            if (operationActive) {
+                throw new BackupBusyException();
+            }
+            operationActive = true;
+        }
+    }
+
+    private static void endBackupOperation() {
+        synchronized (sOperationLock) {
+            operationActive = false;
+        }
+    }
     static volatile String startupRecoveryError;
     private static final int COPY_BUFFER_SIZE = 32 * 1024;
 
@@ -240,6 +275,16 @@ public final class DataBackupManager {
 
     private static DataBackupArchive.ExportResult stageExport(
             Context context, String scope, File staged, DataBackupArchive.ProgressListener progress) throws IOException {
+        beginBackupOperation();
+        try {
+            return stageExportLocked(context, scope, staged, progress);
+        } finally {
+            endBackupOperation();
+        }
+    }
+
+    private static DataBackupArchive.ExportResult stageExportLocked(
+            Context context, String scope, File staged, DataBackupArchive.ProgressListener progress) throws IOException {
         boolean full = DataBackupArchive.SCOPE_FULL.equals(scope);
         DataBackupArchive.StorageLayout layout = buildStorageLayout(context);
         if (full && layout.externalVirtualRoot == null) {
@@ -373,6 +418,16 @@ public final class DataBackupManager {
     }
 
     static DataBackupArchive.RestoreResult restoreFromStagedZip(
+            Context context, File stagedZip, DataBackupArchive.ProgressListener progress) throws IOException {
+        beginBackupOperation();
+        try {
+            return restoreFromStagedZipLocked(context, stagedZip, progress);
+        } finally {
+            endBackupOperation();
+        }
+    }
+
+    private static DataBackupArchive.RestoreResult restoreFromStagedZipLocked(
             Context context, File stagedZip, DataBackupArchive.ProgressListener progress) throws IOException {
         Context appCtx = context.getApplicationContext();
         DataBackupArchive.StorageLayout layout = buildStorageLayout(appCtx);

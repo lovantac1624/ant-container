@@ -88,6 +88,10 @@ final class AutoBackupManager {
         if (now - lastAttemptMs(appCtx) < intervalMs) {
             return;
         }
+        if (DataBackupManager.areRegionsSuspended()
+                || DataBackupManager.isBackupOperationActive()) {
+            return; // A manual export/restore owns the data right now.
+        }
         try {
             if (!VirtualDisplayManager.getActiveRegionIds().isEmpty()) {
                 return; // Regions are live; defer instead of disturbing them.
@@ -109,6 +113,20 @@ final class AutoBackupManager {
     }
 
     private static void runNow(Context appCtx) {
+        // Re-verify the world immediately before exporting: a region may
+        // have been opened, or a manual operation started, since the
+        // gate in maybeRun passed. A full export force-stops regions, so
+        // starting one now would break the never-disturb promise.
+        try {
+            if (DataBackupManager.areRegionsSuspended()
+                    || DataBackupManager.isBackupOperationActive()
+                    || !VirtualDisplayManager.getActiveRegionIds().isEmpty()) {
+                LaunchDiagnostics.record("Auto backup deferred: conditions changed before run");
+                return;
+            }
+        } catch (Throwable ignored) {
+            return;
+        }
         try {
             DataBackupArchive.ExportResult[] out = new DataBackupArchive.ExportResult[1];
             File produced = DataBackupManager.exportToFallbackFile(

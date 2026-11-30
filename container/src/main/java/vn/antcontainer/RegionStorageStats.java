@@ -41,6 +41,12 @@ final class RegionStorageStats {
      * linked into the region cannot be wiped through one region.
      */
     static long cleanCacheBytes(Context context, int regionId) {
+        // Defense in depth: callers already refuse running regions, but
+        // the delete itself must never race a live game or a backup.
+        if (DataBackupManager.areRegionsSuspended()
+                || vn.antcontainer.virtualdisplay.VirtualDisplayOverlayWindow.isRunning(regionId)) {
+            return 0L;
+        }
         DataBackupArchive.StorageLayout layout = DataBackupManager.buildStorageLayout(context);
         String id = String.valueOf(regionId);
         long freed = 0L;
