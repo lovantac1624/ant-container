@@ -222,6 +222,7 @@ public final class ContainerApplication extends Application {
                 if (BlackBoxCore.get().isMainProcess()) {
                     WebControlAutoShare.install(this);
                     WebControlHostLink.install(this);
+                    RegionWatchdog.install(this);
                 }
 
                 try {

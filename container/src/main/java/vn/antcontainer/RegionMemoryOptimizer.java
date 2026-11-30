@@ -472,6 +472,12 @@ public final class RegionMemoryOptimizer {
         sStates.remove(regionId);
     }
 
+    /** True while a Google sign-in/account UI is up inside the region. */
+    static boolean isGoogleUiActive(int regionId) {
+        RegionState st = sStates.get(regionId);
+        return st != null && st.googleUiActiveCount > 0;
+    }
+
     public static void onGoogleUiStateChanged(Context context, int regionId, boolean active, boolean gameResumed) {
         if (context == null || regionId <= 0) return;
         Context appCtx = context.getApplicationContext();

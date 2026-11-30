@@ -639,6 +639,46 @@ public final class FloatingSettingsDialog {
         autoBackupLp.topMargin = Math.round(8 * density);
         root.addView(autoBackupCard, autoBackupLp);
 
+        // Người gác vùng: tự mở lại vùng mà game đã chết.
+        boolean initialWatchdog = RegionWatchdog.isEnabled(appCtx);
+        LinearLayout watchdogCard = buildCardContainer(dialogCtx, "#132033", "#253954", density);
+        watchdogCard.setOrientation(LinearLayout.HORIZONTAL);
+        watchdogCard.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout watchdogTextCol = new LinearLayout(dialogCtx);
+        watchdogTextCol.setOrientation(LinearLayout.VERTICAL);
+        TextView watchdogTitle = new TextView(dialogCtx);
+        watchdogTitle.setText("Tự khởi động lại vùng khi game chết");
+        watchdogTitle.setTextColor(Color.WHITE);
+        watchdogTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        watchdogTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        watchdogTextCol.addView(watchdogTitle);
+        TextView watchdogSub = new TextView(dialogCtx);
+        watchdogSub.setText(initialWatchdog
+                ? "Đang bật · Game tắt bất thường quá 3 phút sẽ tự mở lại (tối đa 3 lần/giờ)"
+                : "Đang tắt · Vùng có game chết sẽ giữ nguyên đến khi bạn mở lại");
+        watchdogSub.setTextColor(Color.parseColor(initialWatchdog ? "#34D399" : "#94A3B8"));
+        watchdogSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        watchdogSub.setPadding(0, Math.round(2 * density), 0, 0);
+        watchdogTextCol.addView(watchdogSub);
+        watchdogCard.addView(watchdogTextCol, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch watchdogSwitch = new Switch(dialogCtx);
+        watchdogSwitch.setChecked(initialWatchdog);
+        watchdogSwitch.setContentDescription("Tự khởi động lại vùng khi game chết");
+        watchdogSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            RegionWatchdog.setEnabled(appCtx, isChecked);
+            watchdogSub.setText(isChecked
+                    ? "Đang bật · Game tắt bất thường quá 3 phút sẽ tự mở lại (tối đa 3 lần/giờ)"
+                    : "Đang tắt · Vùng có game chết sẽ giữ nguyên đến khi bạn mở lại");
+            watchdogSub.setTextColor(Color.parseColor(isChecked ? "#34D399" : "#94A3B8"));
+        });
+        watchdogCard.addView(watchdogSwitch);
+        watchdogCard.setOnClickListener(v -> watchdogSwitch.toggle());
+        LinearLayout.LayoutParams watchdogLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        watchdogLp.topMargin = Math.round(8 * density);
+        root.addView(watchdogCard, watchdogLp);
+
         LinearLayout webControlCard = buildActionCard(
                 dialogCtx,
                 "Điều khiển trên web",

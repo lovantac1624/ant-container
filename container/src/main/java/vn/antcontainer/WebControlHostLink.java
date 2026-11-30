@@ -177,7 +177,7 @@ final class WebControlHostLink {
         }
     }
 
-    private static void closeRegion(Context appContext, int regionId) {
+    static void closeRegion(Context appContext, int regionId) {
         if (regionId <= 0) return;
         if (!VirtualDisplayManager.hasSession(regionId)) return; // Already closed.
         if (DataBackupManager.areRegionsSuspended()) {
@@ -211,7 +211,7 @@ final class WebControlHostLink {
         });
     }
 
-    private static void openRegion(Context appContext, int regionId) {
+    static void openRegion(Context appContext, int regionId) {
         if (regionId <= 0) return;
         if (VirtualDisplayManager.hasSession(regionId)) return; // Already open.
         if (DataBackupManager.areRegionsSuspended()) {
