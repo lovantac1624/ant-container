@@ -939,6 +939,7 @@ final class WebControlSession {
                     return;
                 }
                 channelState = channel.state();
+                LaunchDiagnostics.record("WebControl: control channel " + channelState + " region=" + regionId);
                 if (channelState != DataChannel.State.OPEN) setInputEnabled(false);
             }
             @Override public void onMessage(DataChannel.Buffer buffer) {
@@ -1048,13 +1049,16 @@ final class WebControlSession {
     private final class PeerObserver implements PeerConnection.Observer {
         @Override public void onConnectionChange(PeerConnection.PeerConnectionState state) {
             peerState = state;
+            LaunchDiagnostics.record("WebControl: peer state=" + state + " region=" + regionId);
             if (state != PeerConnection.PeerConnectionState.CONNECTED) setInputEnabled(false);
         }
         @Override public void onIceGatheringChange(PeerConnection.IceGatheringState state) {
             if (state == PeerConnection.IceGatheringState.COMPLETE) iceReady.countDown();
         }
         @Override public void onSignalingChange(PeerConnection.SignalingState state) {}
-        @Override public void onIceConnectionChange(PeerConnection.IceConnectionState state) {}
+        @Override public void onIceConnectionChange(PeerConnection.IceConnectionState state) {
+            LaunchDiagnostics.record("WebControl: ICE connection state=" + state + " region=" + regionId);
+        }
         @Override public void onIceConnectionReceivingChange(boolean receiving) {}
         @Override public void onIceCandidate(IceCandidate candidate) {
             lastIceCandidateAt = SystemClock.elapsedRealtime();

@@ -41,6 +41,9 @@ func TestAdminKeySplit(t *testing.T) {
 func TestControlPageAllowsSelfFraming(t *testing.T) {
 	r := keyRelay(t)
 	w := roomRequest(t, r.handler(), "GET", "/", "", "", nil, http.StatusOK)
+	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-src 'self'") {
+		t.Fatalf("Content-Security-Policy = %q, want frame-src 'self' (the key hub embeds control tiles)", csp)
+	}
 	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'self'") {
 		t.Fatalf("Content-Security-Policy = %q, want frame-ancestors 'self'", csp)
 	}

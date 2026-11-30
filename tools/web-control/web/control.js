@@ -990,14 +990,14 @@ async function enterSession(session, controller, standing) {
     if (channel.label !== "control" || control) { channel.close(); return; }
     control = channel;
     control.addEventListener("open", refreshControls);
-    control.addEventListener("close", () => end("Kênh điều khiển đã đóng."));
+    control.addEventListener("close", () => end("Kênh điều khiển đã đóng. (ice=" + peer.iceConnectionState + ", peer=" + peer.connectionState + ")"));
     refreshControls();
   });
   peer.addEventListener("connectionstatechange", () => {
     clearTimeout(disconnectTimer);
     const state = peer.connectionState;
     if (state === "failed" || state === "closed") {
-      end("Mất kết nối với màn ảo. Kiểm tra TURN nếu VMOS và trình duyệt ở khác mạng.");
+      end("Mất kết nối với màn ảo. (ice=" + peer.iceConnectionState + ") Kiểm tra TURN nếu VMOS và trình duyệt ở khác mạng.");
     } else if (state === "disconnected") {
       cancelPointer();
       refreshControls();
