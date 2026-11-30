@@ -105,6 +105,10 @@ final class WebControlSession {
 
     private volatile PeerConnection.PeerConnectionState peerState = PeerConnection.PeerConnectionState.NEW;
     private volatile DataChannel.State channelState = DataChannel.State.CONNECTING;
+    // The current attempt's control channel. State callbacks from an earlier
+    // attempt's channel (its close lands asynchronously during teardown)
+    // must never update channelState for the attempt now running.
+    private volatile DataChannel inputChannel;
     private volatile boolean inputEnabled;
     private volatile long lastIceCandidateAt;
     private volatile boolean usefulIceCandidate;
@@ -278,6 +282,9 @@ final class WebControlSession {
         turnConfigured = false;
         usefulIceCandidate = false;
         keyLapsed = false;
+        peerState = PeerConnection.PeerConnectionState.NEW;
+        channelState = DataChannel.State.CONNECTING;
+        inputChannel = null;
         WebControlSignaling.Room room = null;
         EglBase egl = null;
         PeerConnectionFactory factory = null;
@@ -344,6 +351,7 @@ final class WebControlSession {
             configureSender(transceiver);
             channel = peer.createDataChannel("control", new DataChannel.Init());
             if (channel == null) throw new IOException("Không mở được kênh thao tác.");
+            inputChannel = channel;
             observeInput(channel, true);
             // Pointer moves are expendable: an unreliable, unordered side channel keeps a
             // lost move from being retransmitted ahead of the pointer's current position.
@@ -938,6 +946,7 @@ final class WebControlSession {
                             "WebControl: moves channel " + channel.state(), 2_000);
                     return;
                 }
+                if (channel != inputChannel) return;
                 channelState = channel.state();
                 LaunchDiagnostics.record("WebControl: control channel " + channelState + " region=" + regionId);
                 if (channelState != DataChannel.State.OPEN) setInputEnabled(false);
