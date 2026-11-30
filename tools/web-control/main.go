@@ -75,13 +75,16 @@ type relay struct {
 	byCode       map[string]string
 	codeFails    map[string][]time.Time
 	publisherKey string
-	ice          []iceServer
-	turn         *turnSource
-	regions      *regionRegistry
-	keys         *keyStore
-	logDir       string
-	usagePath    string
-	useHTTPS     bool
+	// adminKey gates the shop-admin endpoints when set; empty keeps the
+	// legacy single-key behavior (publisher key opens admin).
+	adminKey  string
+	ice       []iceServer
+	turn      *turnSource
+	regions   *regionRegistry
+	keys      *keyStore
+	logDir    string
+	usagePath string
+	useHTTPS  bool
 
 	hostMu     sync.Mutex
 	hostQueue  []int
@@ -113,6 +116,10 @@ func main() {
 		ice: []iceServer{}, regions: loadRegionRegistry(defaultRegionRegistryPath()),
 		keys: loadKeyStore(defaultKeyStorePath()), logDir: defaultLogDir(),
 		usagePath: defaultUsagePath(), useHTTPS: *transport == "https"}
+	r.adminKey = resolveAdminKey()
+	if r.adminKey != "" {
+		log.Printf("Admin key: /admin requires the separate admin key")
+	}
 	if raw := os.Getenv("ANT_WEB_ICE_SERVERS"); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &r.ice); err != nil || !validICE(r.ice) {
 			log.Fatal("ANT_WEB_ICE_SERVERS must be a JSON array of STUN/TURN configurations")
@@ -352,6 +359,13 @@ const drainWindow = 30 * time.Second
 
 func (r *relay) claimable(s *session) bool {
 	if s == nil {
+		return false
+	}
+	// A standing session whose host app has vanished is a corpse: its
+	// room would stay "live" until the 15-minute TTL while pairing
+	// buyers with a dead peer. The host link's silence exposes it in
+	// minutes instead.
+	if s.code != "" && r.hostStale() {
 		return false
 	}
 	// Only a session whose WebRTC peer actually existed can be draining:

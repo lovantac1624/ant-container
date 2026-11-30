@@ -27,6 +27,22 @@ func (r *relay) hostOnline() bool {
 	return !r.hostSeen.IsZero() && time.Since(r.hostSeen) < hostOnlineWindow
 }
 
+// hostStaleWindow is how long the host app — which long-polls
+// continuously while it is alive — may stay silent before its standing
+// sessions count as corpses: the app is gone (crashed, force-stopped,
+// phone off) and its rooms would pair a buyer with a dead peer.
+const hostStaleWindow = 3 * time.Minute
+
+// hostStale reports whether a previously seen host has vanished. A host
+// that has never polled (older app version, or the link is not up yet)
+// does not gate anything: only a host that was there and disappeared
+// marks its sessions dead.
+func (r *relay) hostStale() bool {
+	r.hostMu.Lock()
+	defer r.hostMu.Unlock()
+	return !r.hostSeen.IsZero() && time.Since(r.hostSeen) > hostStaleWindow
+}
+
 // queueOpenRegion records an open command for the host, deduplicated: the
 // app only needs to hear about a closed region once.
 func (r *relay) queueOpenRegion(region int) {

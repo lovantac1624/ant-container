@@ -178,7 +178,9 @@ func (r *relay) assignRegionCode(w http.ResponseWriter, q *http.Request) {
 // listRegions serves the launcher/status tooling: every region's code and
 // whether its standing room is live right now.
 func (r *relay) listRegions(w http.ResponseWriter, q *http.Request) {
-	if !tokenMatches(r.publisherKey, q) {
+	// Both operators read this list: the status board (publisher key)
+	// and the admin page (admin key).
+	if !tokenMatches(r.publisherKey, q) && !r.adminAuthorized(q) {
 		http.Error(w, "publisher key rejected", http.StatusUnauthorized)
 		return
 	}

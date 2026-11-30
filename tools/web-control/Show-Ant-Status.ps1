@@ -51,6 +51,11 @@ while ($true) {
     } else {
         Write-Host 'Dia chi web: dang tao duong dan Cloudflare...'
     }
+    $adminFile = Join-Path $PSScriptRoot 'ant-admin.txt'
+    if (Test-Path -LiteralPath $adminFile) {
+        $adminKey = (Get-Content -LiteralPath $adminFile -Raw).Trim()
+        if ($adminKey) { Write-Host "Khoa quan tri (dang nhap trang /admin): $adminKey" }
+    }
     Write-Host ''
     foreach ($entry in $regions) {
         # Skip untouched pre-created slots: a region counts once it is live

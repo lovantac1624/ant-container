@@ -92,7 +92,7 @@ func (r *relay) recentUsage(limit int) []map[string]any {
 // how many machines are up and how many have a player right now, and
 // whether the phone is still talking to the relay.
 func (r *relay) adminOverview(w http.ResponseWriter, q *http.Request) {
-	if !tokenMatches(r.publisherKey, q) {
+	if !r.adminAuthorized(q) {
 		http.Error(w, "publisher key rejected", http.StatusUnauthorized)
 		return
 	}
@@ -126,7 +126,7 @@ func (r *relay) adminOverview(w http.ResponseWriter, q *http.Request) {
 }
 
 func (r *relay) adminUsage(w http.ResponseWriter, q *http.Request) {
-	if !tokenMatches(r.publisherKey, q) {
+	if !r.adminAuthorized(q) {
 		http.Error(w, "publisher key rejected", http.StatusUnauthorized)
 		return
 	}
@@ -140,7 +140,7 @@ func (r *relay) adminUsage(w http.ResponseWriter, q *http.Request) {
 // adminExportKeys downloads the whole key list as CSV — the seller's
 // portable record of what was sold, to whom, and until when.
 func (r *relay) adminExportKeys(w http.ResponseWriter, q *http.Request) {
-	if !tokenMatches(r.publisherKey, q) {
+	if !r.adminAuthorized(q) {
 		http.Error(w, "publisher key rejected", http.StatusUnauthorized)
 		return
 	}

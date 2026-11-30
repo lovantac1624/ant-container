@@ -642,7 +642,7 @@ func (r *relay) keyInfoByKey(w http.ResponseWriter, q *http.Request) {
 }
 
 func (r *relay) adminListKeys(w http.ResponseWriter, q *http.Request) {
-	if !tokenMatches(r.publisherKey, q) {
+	if !r.adminAuthorized(q) {
 		http.Error(w, "publisher key rejected", http.StatusUnauthorized)
 		return
 	}
@@ -672,7 +672,7 @@ func keyDuration(days, hours, minutes float64) (time.Duration, bool) {
 }
 
 func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
-	if !tokenMatches(r.publisherKey, q) {
+	if !r.adminAuthorized(q) {
 		http.Error(w, "publisher key rejected", http.StatusUnauthorized)
 		return
 	}
@@ -724,7 +724,7 @@ func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 }
 
 func (r *relay) adminRevokeKey(w http.ResponseWriter, q *http.Request) {
-	if !tokenMatches(r.publisherKey, q) {
+	if !r.adminAuthorized(q) {
 		http.Error(w, "publisher key rejected", http.StatusUnauthorized)
 		return
 	}
@@ -742,7 +742,7 @@ func (r *relay) adminRevokeKey(w http.ResponseWriter, q *http.Request) {
 }
 
 func (r *relay) adminExtendKey(w http.ResponseWriter, q *http.Request) {
-	if !tokenMatches(r.publisherKey, q) {
+	if !r.adminAuthorized(q) {
 		http.Error(w, "publisher key rejected", http.StatusUnauthorized)
 		return
 	}
