@@ -19,6 +19,10 @@ const copyKey = document.getElementById("copy-key");
 const keysBody = document.getElementById("keys-body");
 const keysEmpty = document.getElementById("keys-empty");
 const regionsList = document.getElementById("regions-list");
+const overviewEl = document.getElementById("overview");
+const usageList = document.getElementById("usage-list");
+const usageEmpty = document.getElementById("usage-empty");
+const exportButton = document.getElementById("export-keys");
 
 const STATUS_LABEL = { active: "Đang hiệu lực", expired: "Hết hạn", revoked: "Đã thu hồi" };
 let publisherKey = "";
@@ -54,11 +58,43 @@ function fmtTime(ms) {
   return ms ? new Date(ms).toLocaleString("vi-VN") : "—";
 }
 
+function durationPayload(unit, amount) {
+  if (unit === "minutes") return { minutes: amount };
+  if (unit === "hours") return { hours: amount };
+  return { days: amount };
+}
+
+function describeUsage(entry) {
+  switch (entry.event) {
+    case "claim": return `Key ${entry.key} vào vùng ${entry.region}`;
+    case "open": return `Key ${entry.key} bấm mở vùng ${entry.region} từ web`;
+    case "key_created": return `Tạo key ${entry.key} — vùng ${(entry.regions ?? []).join(", ")}`;
+    case "key_revoked": return `Thu hồi key ${entry.key}`;
+    case "key_extended": return `Gia hạn key ${entry.key} đến ${fmtTime(entry.expiresAt)}`;
+    default: return entry.event;
+  }
+}
+
 async function refresh() {
-  const [{ keys }, regionsData] = await Promise.all([
+  const [{ keys }, regionsData, overview, usage] = await Promise.all([
     api("/api/admin/keys"),
     api("/api/regions").catch(() => ({ regions: [] })),
+    api("/api/admin/overview").catch(() => null),
+    api("/api/admin/usage?limit=50").catch(() => ({ entries: [] })),
   ]);
+  if (overview) {
+    overviewEl.textContent =
+      `Key đang hiệu lực: ${overview.keysActive ?? 0} · Hết hạn: ${overview.keysExpired ?? 0} · Đã thu hồi: ${overview.keysRevoked ?? 0}` +
+      ` — Máy đang mở: ${overview.regionsLive ?? 0} · Đang có khách chơi: ${overview.regionsBusy ?? 0}` +
+      ` — Điện thoại: ${overview.hostOnline ? "đang liên lạc với máy chủ" : "MẤT LIÊN LẠC với máy chủ"}`;
+  }
+  usageList.replaceChildren();
+  usageEmpty.hidden = (usage.entries ?? []).length > 0;
+  for (const entry of usage.entries ?? []) {
+    const item = document.createElement("li");
+    item.textContent = `${fmtTime(entry.at)} — ${describeUsage(entry)}`;
+    usageList.append(item);
+  }
   keysBody.replaceChildren();
   keysEmpty.hidden = keys.length > 0;
   for (const entry of keys) {
@@ -69,7 +105,7 @@ async function refresh() {
     extendDays.step = "any";
     extendDays.value = "30";
     const extendUnit = document.createElement("select");
-    for (const [value, label] of [["days", "ngày"], ["hours", "giờ"]]) {
+    for (const [value, label] of [["days", "ngày"], ["hours", "giờ"], ["minutes", "phút"]]) {
       extendUnit.append(Object.assign(document.createElement("option"), { value, textContent: label }));
     }
     const extendButton = document.createElement("button");
@@ -81,7 +117,7 @@ async function refresh() {
       try {
         const amount = Number(extendDays.value) || 30;
         await api(`/api/admin/keys/${encodeURIComponent(entry.id)}/extend`, {
-          method: "POST", body: JSON.stringify(extendUnit.value === "hours" ? { hours: amount } : { days: amount }),
+          method: "POST", body: JSON.stringify(durationPayload(extendUnit.value, amount)),
         });
         await refresh();
       } catch { extendButton.disabled = false; }
@@ -164,7 +200,7 @@ createForm.addEventListener("submit", async event => {
     const entry = await api("/api/admin/keys", {
       method: "POST",
       body: JSON.stringify({ regions, note: createNote.value.trim(),
-        ...(createUnit.value === "hours" ? { hours: Number(createDays.value) } : { days: Number(createDays.value) }) }),
+        ...durationPayload(createUnit.value, Number(createDays.value)) }),
     });
     createdKey.textContent = entry.key;
     createdInfo.textContent = `Vùng ${(entry.regions ?? [entry.region]).join(", ")} — hết hạn ${fmtTime(entry.expiresAt)} — Link vào thẳng: ${location.origin}/#k=${entry.key}`;
@@ -177,6 +213,24 @@ createForm.addEventListener("submit", async event => {
 
 copyKey.addEventListener("click", () => {
   navigator.clipboard?.writeText(createdKey.textContent).catch(() => {});
+});
+
+exportButton.addEventListener("click", async () => {
+  exportButton.disabled = true;
+  try {
+    const response = await fetch("/api/admin/keys/export", {
+      headers: { Authorization: `Bearer ${publisherKey}` },
+    });
+    if (!response.ok) throw new Error("export failed");
+    const blob = await response.blob();
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "ant-keys.csv";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 5_000);
+  } catch { /* the button re-enables below */ } finally {
+    exportButton.disabled = false;
+  }
 });
 
 if (publisherKey) {

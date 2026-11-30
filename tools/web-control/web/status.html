@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thuê máy chơi game — Ant Container</title>
+<link rel="stylesheet" href="/status.css">
+</head>
+<body>
+<main class="shell">
+  <header>
+    <p class="brand">Ant Container</p>
+    <h1 id="shop-title">Thuê máy chơi game theo giờ</h1>
+    <p class="muted">Mua key, mở trang điều khiển, nhập key là chơi ngay trên trình duyệt — không cần cài thêm gì.</p>
+  </header>
+
+  <section class="card" id="buy-card" hidden>
+    <h2>Mua key</h2>
+    <p id="shop-prices" class="pre"></p>
+    <p><a id="shop-contact" href="#" target="_blank" rel="noopener">Liên hệ mua key</a></p>
+  </section>
+
+  <section class="card">
+    <h2>Danh sách máy</h2>
+    <p id="host-note" class="muted"></p>
+    <ul id="machines" class="machines"></ul>
+    <p id="machines-empty" class="muted" hidden>Chưa có máy nào được mở bán.</p>
+  </section>
+
+  <section class="card">
+    <h2>Đã có key?</h2>
+    <p><a href="/">Vào trang điều khiển và nhập key</a></p>
+  </section>
+</main>
+<script src="/status.js"></script>
+</body>
+</html>

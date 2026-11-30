@@ -23,6 +23,11 @@
 
 <main id="app" hidden>
   <section class="card">
+    <h2>Tổng quan</h2>
+    <p id="overview">Đang tải…</p>
+  </section>
+
+  <section class="card">
     <h2>Tạo key mới</h2>
     <form id="create-form">
       <label>Các vùng (cách nhau dấu phẩy — 1 key có thể gồm nhiều vùng)
@@ -34,6 +39,7 @@
           <select id="create-unit">
             <option value="days" selected>ngày</option>
             <option value="hours">giờ</option>
+            <option value="minutes">phút (dùng thử)</option>
           </select>
         </span>
       </label>
@@ -52,6 +58,7 @@
 
   <section class="card">
     <h2>Danh sách key</h2>
+    <p><button id="export-keys" type="button" class="secondary">Xuất danh sách key (CSV)</button></p>
     <table>
       <thead>
         <tr><th>Key</th><th>Các vùng</th><th>Khách</th><th>Hết hạn</th><th>Trạng thái</th><th>Dùng lần cuối</th><th>Thao tác</th></tr>
@@ -64,6 +71,12 @@
   <section class="card">
     <h2>Trạng thái vùng</h2>
     <ul id="regions-list"></ul>
+  </section>
+
+  <section class="card">
+    <h2>Nhật ký sử dụng</h2>
+    <ul id="usage-list"></ul>
+    <p id="usage-empty" class="muted">Chưa có hoạt động nào.</p>
   </section>
 </main>
 

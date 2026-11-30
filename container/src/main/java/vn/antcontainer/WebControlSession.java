@@ -110,6 +110,11 @@ final class WebControlSession {
     private volatile boolean relayCandidateSeen;
     private volatile boolean turnConfigured;
     private volatile int adaptiveScaleIndex;
+    private volatile int appliedScaleIndex;
+    // Viewer-requested capture scale ceiling (input action 5): a grid tile
+    // that is not being controlled asks for the smallest step so several
+    // machines can stream at once without saturating the phone.
+    private volatile float viewerScaleCap = 1f;
     private volatile int statsHeadroomChecks;
     private volatile boolean gpuFramesReceived;
     private final AtomicLong framesDelivered = new AtomicLong();
@@ -525,14 +530,23 @@ final class WebControlSession {
             statsHeadroomChecks = 0;
             target--;
         }
+        adaptiveScaleIndex = target;
+        // The viewer's own cap (a grid tile that is not being controlled
+        // asks for a smaller picture) can only push the scale further down
+        // than the stats-driven step, never above it.
+        int capIndex = 0;
+        while (capIndex < ADAPTIVE_SCALES.length - 1 && ADAPTIVE_SCALES[capIndex] > viewerScaleCap) {
+            capIndex++;
+        }
+        int effective = Math.max(target, capIndex);
         LaunchDiagnostics.recordThrottled("webcontrol-stats",
                 "WebControl: stats scale=" + ADAPTIVE_SCALES[adaptiveScaleIndex]
                         + " bandwidthLimited=" + limited + " frames=" + framesDelivered.get(), 30_000);
-        if (target == adaptiveScaleIndex) return;
-        LaunchDiagnostics.record("WebControl: adaptive scale " + ADAPTIVE_SCALES[adaptiveScaleIndex]
-                + " -> " + ADAPTIVE_SCALES[target] + (limited ? " (bandwidth limited)" : " (headroom)"));
-        adaptiveScaleIndex = target;
-        double scale = Math.min(1, 960.0 / Math.max(width, height)) * ADAPTIVE_SCALES[target];
+        if (effective == appliedScaleIndex) return;
+        LaunchDiagnostics.record("WebControl: adaptive scale " + ADAPTIVE_SCALES[appliedScaleIndex]
+                + " -> " + ADAPTIVE_SCALES[effective] + (limited ? " (bandwidth limited)" : " (headroom/viewer cap)"));
+        appliedScaleIndex = effective;
+        double scale = Math.min(1, 960.0 / Math.max(width, height)) * ADAPTIVE_SCALES[effective];
         source.adaptOutputFormat(evenDimension(width, scale), evenDimension(height, scale), FRAME_RATE);
     }
 
@@ -827,7 +841,16 @@ final class WebControlSession {
     private void enqueueInput(ByteBuffer data) {
         int action = data.get() & 0xff;
         float x = data.getFloat(), y = data.getFloat();
-        if (!inputEnabled || stopped.get() || action > 4 || !(0 <= x && x <= 1 && 0 <= y && y <= 1)) return;
+        if (!inputEnabled || stopped.get() || action > 5 || !(0 <= x && x <= 1 && 0 <= y && y <= 1)) return;
+        if (action == 5) {
+            // Quality hint: x is the viewer's requested scale ceiling.
+            float cap = Math.max(0.3f, Math.min(1f, x));
+            if (cap != viewerScaleCap) {
+                viewerScaleCap = cap;
+                LaunchDiagnostics.record("WebControl: viewer scale cap=" + cap + " region=" + regionId);
+            }
+            return;
+        }
         long now = SystemClock.elapsedRealtime();
         if (now - inputWindow >= 1_000) {
             inputWindow = now;

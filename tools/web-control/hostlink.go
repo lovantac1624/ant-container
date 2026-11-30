@@ -130,5 +130,8 @@ func (r *relay) openByKey(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	r.queueOpenRegion(body.Region)
+	r.recordUsage("open", map[string]any{
+		"key": formatKey(entry.Key), "keyId": entry.ID, "region": body.Region, "ip": ip,
+	})
 	writeJSON(w, http.StatusAccepted, map[string]any{"state": "opening", "region": body.Region})
 }

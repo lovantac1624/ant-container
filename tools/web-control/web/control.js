@@ -23,6 +23,8 @@ const stage = document.getElementById("stage");
 const modeListButton = document.getElementById("mode-list");
 const modeGridButton = document.getElementById("mode-grid");
 const hubDisconnect = document.getElementById("hub-disconnect");
+const hubFullscreen = document.getElementById("hub-fullscreen");
+const fullscreenButton = document.getElementById("fullscreen");
 const openPrompt = document.getElementById("open-prompt");
 const openText = document.getElementById("open-text");
 const openButton = document.getElementById("open-button");
@@ -71,6 +73,8 @@ function refreshControls() {
     setStatus("connected", usingStream ? "Đang điều khiển · Luồng trực tiếp"
       : usingHTTPS ? "Đang điều khiển qua HTTPS" : "Đang điều khiển");
     notice.hidden = hasPicture;
+    sendQuality();
+    if (embedded) window.parent?.postMessage({ antReady: true }, location.origin);
   }
 }
 
@@ -564,10 +568,16 @@ async function enterWithKey(keyValue) {
   }
   const only = info.regions[0];
   if (only && !only.live && info.hostOnline) {
-    showOpenPrompt(keyValue, only.region);
+    showOpenPrompt(keyValue, only);
     return;
   }
   await claimByKey(keyValue, only?.region ?? 0);
+}
+
+// regionLabel is how a machine is named for buyers: its in-app name when
+// the phone reported one, with the region number kept for reference.
+function regionLabel(entry) {
+  return entry.name ? `${entry.name} · Vùng ${entry.region}` : `Vùng ${entry.region}`;
 }
 
 // requestOpen asks the phone (through the relay) to open a region of this
@@ -600,11 +610,11 @@ async function claimKeyWithWait(keyValue, regionId) {
 
 let pendingOpen = null;
 
-function showOpenPrompt(keyValue, regionId) {
-  pendingOpen = { key: keyValue, region: regionId };
+function showOpenPrompt(keyValue, entry) {
+  pendingOpen = { key: keyValue, region: entry.region };
   try { localStorage.setItem("ant-customer-key", keyValue); } catch { /* storage unavailable */ }
   join.hidden = true;
-  openText.textContent = `Vùng ${regionId} của key này đang tắt. Bấm "Mở máy" để mở vùng ngay trên điện thoại — máy chia sẻ xong trang sẽ tự kết nối.`;
+  openText.textContent = `${regionLabel(entry)} của key này đang tắt. Bấm "Mở máy" để mở vùng ngay trên điện thoại — máy chia sẻ xong trang sẽ tự kết nối.`;
   openError.textContent = "";
   openButton.disabled = false;
   openButton.textContent = "Mở máy";
@@ -689,6 +699,7 @@ function startKeyCountdown() {
     const left = keyExpiresAt - Date.now();
     if (left <= 0) return;
     keyTime.hidden = false;
+    keyTime.dataset.warn = String(left < 10 * 60_000);
     keyTime.textContent = `Key còn hiệu lực: ${formatRemaining(left)}`;
   };
   update();
@@ -804,7 +815,32 @@ async function enterSession(session, controller, standing) {
   await signal("answer", controller, peer.localDescription.toJSON());
 }
 
-const commands = { down: 0, move: 1, up: 2, cancel: 3, back: 4 };
+const commands = { down: 0, move: 1, up: 2, cancel: 3, back: 4, quality: 5 };
+
+// The hub steers tile quality with postMessage: the tile being controlled
+// streams full scale, background grid tiles ask the phone for the small
+// step. The hint rides the control channel as action 5 with the scale in x.
+let pendingQuality;
+function sendQuality() {
+  if (pendingQuality === undefined || control?.readyState !== "open") return;
+  const packet = new DataView(new ArrayBuffer(9));
+  packet.setUint8(0, commands.quality);
+  packet.setFloat32(1, pendingQuality);
+  packet.setFloat32(5, 0);
+  try { control.send(packet.buffer); } catch { /* channel closing */ }
+}
+
+if (embedded) {
+  window.addEventListener("message", event => {
+    if (event.origin === location.origin && typeof event.data?.antQuality === "number") {
+      pendingQuality = event.data.antQuality;
+      sendQuality();
+    }
+  });
+  display.addEventListener("pointerdown", () => {
+    window.parent?.postMessage({ antFocus: true }, location.origin);
+  }, true);
+}
 
 function send(type, x = 0, y = 0) {
   if (ended) return false;
@@ -900,6 +936,7 @@ function enterHub(keyValue, info) {
   hub = {
     key: keyValue, mode: "list",
     active: info.regions[0].region, regions: info.regions,
+    focus: info.regions[0].region,
     hostOnline: Boolean(info.hostOnline),
     statusTimer: setInterval(refreshHubStatus, 15_000),
   };
@@ -943,9 +980,11 @@ function renderHubTabs() {
     const dot = document.createElement("span");
     dot.className = "dot";
     dot.dataset.live = String(entry.live);
-    tab.append(dot, `Vùng ${entry.region}`);
+    dot.dataset.busy = String(entry.live && entry.busy);
+    tab.append(dot, regionLabel(entry));
     tab.addEventListener("click", () => {
       hub.active = entry.region;
+      hub.focus = entry.region;
       if (hub.mode !== "list") setHubMode("list");
       renderHubTabs();
       renderHubStage();
@@ -957,14 +996,15 @@ function renderHubTabs() {
 }
 
 // hubTile builds one machine's stage element: a live embedded control page
-// when the region is sharing, or an offline placeholder with the remote
-// open button when it is not.
+// when the region is sharing, a "busy" placeholder when someone else holds
+// it, or an offline placeholder with the remote open button when it is off.
 function hubTile(entry) {
-  if (entry.live) {
+  if (entry.live && !entry.busy) {
     const tile = document.createElement("iframe");
     tile.src = `${location.pathname}#k=${encodeURIComponent(hub.key)}&region=${entry.region}&embed=1`;
-    tile.title = `Vùng ${entry.region}`;
-    tile.allow = "autoplay";
+    tile.title = regionLabel(entry);
+    tile.allow = "autoplay; fullscreen";
+    tile.allowFullscreen = true;
     tile.dataset.region = entry.region;
     tile.dataset.kind = "live";
     return tile;
@@ -972,10 +1012,15 @@ function hubTile(entry) {
   const tile = document.createElement("div");
   tile.className = "open-tile";
   tile.dataset.region = entry.region;
-  tile.dataset.kind = "off";
   const label = document.createElement("p");
-  label.textContent = `Vùng ${entry.region} đang tắt`;
   tile.append(label);
+  if (entry.live) { // live but held by another viewer
+    tile.dataset.kind = "busy";
+    label.textContent = `${regionLabel(entry)} đang có người khác điều khiển. Đợi họ thoát ra rồi quay lại.`;
+    return tile;
+  }
+  tile.dataset.kind = "off";
+  label.textContent = `${regionLabel(entry)} đang tắt`;
   if (hub.hostOnline) {
     const button = document.createElement("button");
     button.type = "button";
@@ -1032,7 +1077,12 @@ function renderHubStage() {
       child.remove();
       continue;
     }
-    const wantKind = entry.live ? "live" : "off";
+    // A live tile this page already holds is never swapped for the busy
+    // placeholder: from the server's side our own claim looks "busy" too.
+    let wantKind;
+    if (!entry.live) wantKind = "off";
+    else if (entry.busy && child.dataset.kind !== "live") wantKind = "busy";
+    else wantKind = "live";
     // An offline tile also goes stale when the phone's reachability flips:
     // it must gain or lose its remote-open button.
     const staleOff = wantKind === "off" && Boolean(child.querySelector("button")) !== hub.hostOnline;
@@ -1043,6 +1093,7 @@ function renderHubStage() {
   for (const entry of shown) {
     if (!stage.querySelector(`[data-region="${entry.region}"]`)) stage.append(hubTile(entry));
   }
+  applyHubQuality();
 }
 
 function setHubMode(mode) {
@@ -1051,6 +1102,27 @@ function setHubMode(mode) {
   renderHubTabs();
   renderHubStage();
 }
+
+// applyHubQuality tells each live tile its scale: full for the machine in
+// hand (the list-mode tile, or the grid tile last touched), the small step
+// for background grid tiles so several streams stay light on the phone.
+function applyHubQuality() {
+  if (!hub) return;
+  for (const frame of stage.querySelectorAll("iframe")) {
+    const regionId = Number(frame.dataset.region);
+    const target = hub.mode === "list" || regionId === hub.focus ? 1 : 0.55;
+    frame.contentWindow?.postMessage({ antQuality: target }, location.origin);
+  }
+}
+
+window.addEventListener("message", event => {
+  if (!hub || event.origin !== location.origin) return;
+  const frame = [...stage.querySelectorAll("iframe")]
+    .find(candidate => candidate.contentWindow === event.source);
+  if (!frame) return;
+  if (event.data?.antFocus) hub.focus = Number(frame.dataset.region);
+  if (event.data?.antFocus || event.data?.antReady) applyHubQuality();
+});
 
 function exitHub(message) {
   if (!hub) return;
@@ -1069,6 +1141,14 @@ function exitHub(message) {
 modeListButton.addEventListener("click", () => setHubMode("list"));
 modeGridButton.addEventListener("click", () => setHubMode("grid"));
 hubDisconnect.addEventListener("click", () => exitHub("Đã ngắt kết nối. Nhập key để kết nối lại."));
+hubFullscreen.addEventListener("click", () => {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else stage.requestFullscreen?.().catch(() => {});
+});
+fullscreenButton.addEventListener("click", () => {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else display.requestFullscreen?.().catch(() => {});
+});
 
 back.addEventListener("click", () => { cancelPointer(); send("back"); });
 disconnect.addEventListener("click", () => {

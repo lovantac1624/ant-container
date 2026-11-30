@@ -103,6 +103,17 @@ func (g *regionRegistry) codeOf(region int) (string, bool) {
 	return entry.Code, true
 }
 
+// nameOf returns the region's display name as last reported by the app
+// ("" when the region never reported one).
+func (g *regionRegistry) nameOf(region int) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if entry, ok := g.byRegion[region]; ok {
+		return entry.Name
+	}
+	return ""
+}
+
 // knownCode reports whether code belongs to some region in the registry,
 // regardless of whether that region is currently live.
 func (g *regionRegistry) knownCode(code string) bool {

@@ -71,6 +71,7 @@ type relay struct {
 	regions      *regionRegistry
 	keys         *keyStore
 	logDir       string
+	usagePath    string
 	useHTTPS     bool
 
 	hostMu     sync.Mutex
@@ -99,7 +100,7 @@ func main() {
 		byCode: make(map[string]string), codeFails: make(map[string][]time.Time),
 		ice: []iceServer{}, regions: loadRegionRegistry(defaultRegionRegistryPath()),
 		keys: loadKeyStore(defaultKeyStorePath()), logDir: defaultLogDir(),
-		useHTTPS: *transport == "https"}
+		usagePath: defaultUsagePath(), useHTTPS: *transport == "https"}
 	if raw := os.Getenv("ANT_WEB_ICE_SERVERS"); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &r.ice); err != nil || !validICE(r.ice) {
 			log.Fatal("ANT_WEB_ICE_SERVERS must be a JSON array of STUN/TURN configurations")
@@ -163,9 +164,22 @@ func (r *relay) handler() http.Handler {
 	mux.HandleFunc("POST /api/host/poll", r.hostPoll)
 	mux.HandleFunc("GET /api/admin/keys", r.adminListKeys)
 	mux.HandleFunc("POST /api/admin/keys", r.adminCreateKey)
+	mux.HandleFunc("GET /api/admin/overview", r.adminOverview)
+	mux.HandleFunc("GET /api/admin/usage", r.adminUsage)
+	mux.HandleFunc("GET /api/admin/keys/export", r.adminExportKeys)
 	mux.HandleFunc("POST /api/admin/keys/{id}/revoke", r.adminRevokeKey)
 	mux.HandleFunc("POST /api/admin/keys/{id}/extend", r.adminExtendKey)
 	mux.HandleFunc("POST /api/diagnostics", r.receiveDiagnostics)
+	mux.HandleFunc("GET /api/status", r.publicStatus)
+	mux.HandleFunc("GET /status", func(w http.ResponseWriter, q *http.Request) {
+		page, err := fs.ReadFile(assets, "web/status.html")
+		if err != nil {
+			http.NotFound(w, q)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(page)
+	})
 	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, q *http.Request) {
 		page, err := fs.ReadFile(assets, "web/admin.html")
 		if err != nil {

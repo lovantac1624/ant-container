@@ -122,6 +122,11 @@ func loadKeyStore(path string) *keyStore {
 }
 
 func (s *keyStore) saveLocked() {
+	// Keep the previous file as a .bak before replacing it: the key list is
+	// the shop's sales record and must survive a corrupt write.
+	if previous, err := os.ReadFile(s.path); err == nil && len(previous) > 0 {
+		_ = os.WriteFile(s.path+".bak", previous, 0o600)
+	}
 	keys := make([]customerKey, 0, len(s.byID))
 	for _, entry := range s.byID {
 		keys = append(keys, *entry)
@@ -434,6 +439,9 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 	delete(r.codeFails, ip)
 	r.mu.Unlock()
 	r.keys.touch(entry.ID)
+	r.recordUsage("claim", map[string]any{
+		"key": formatKey(entry.Key), "keyId": entry.ID, "region": target, "ip": ip,
+	})
 	info := r.sessionInfo(s)
 	info["id"] = id
 	info["region"] = target
@@ -457,14 +465,22 @@ func (r *relay) keyInfoByKey(w http.ResponseWriter, q *http.Request) {
 	regions := make([]map[string]any, 0, len(entry.regionList()))
 	for _, region := range entry.regionList() {
 		live := false
+		busy := false
+		name := ""
 		if r.regions != nil {
+			name = r.regions.nameOf(region)
 			if code, ok := r.regions.codeOf(region); ok {
 				if liveID, ok := r.byCode[code]; ok {
-					live = r.claimable(r.find(liveID))
+					if s := r.find(liveID); r.claimable(s) {
+						live = true
+						busy = s.controller != ""
+					}
 				}
 			}
 		}
-		regions = append(regions, map[string]any{"region": region, "live": live})
+		regions = append(regions, map[string]any{
+			"region": region, "live": live, "busy": busy, "name": name,
+		})
 	}
 	r.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -488,15 +504,19 @@ func (r *relay) adminListKeys(w http.ResponseWriter, q *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"keys": keys})
 }
 
-// keyDuration resolves an admin-supplied key lifetime: hours when given,
-// otherwise days. Keys can be sold by the hour — the minimum is one hour
-// and the cap matches the previous days limit.
-func keyDuration(days, hours float64) (time.Duration, bool) {
+// keyDuration resolves an admin-supplied key lifetime: minutes win over
+// hours, hours over days. The finest unit is minutes so short trial keys
+// (15–30 minutes for a new buyer to test) are sellable; the minimum is
+// five minutes and the cap matches the previous days limit.
+func keyDuration(days, hours, minutes float64) (time.Duration, bool) {
 	d := time.Duration(days * float64(24*time.Hour))
 	if hours > 0 {
 		d = time.Duration(hours * float64(time.Hour))
 	}
-	return d, d >= time.Hour && d <= 3660*24*time.Hour
+	if minutes > 0 {
+		d = time.Duration(minutes * float64(time.Minute))
+	}
+	return d, d >= 5*time.Minute && d <= 3660*24*time.Hour
 }
 
 func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
@@ -510,6 +530,7 @@ func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 		Note    string  `json:"note"`
 		Days    float64 `json:"days"`
 		Hours   float64 `json:"hours"`
+		Minutes float64 `json:"minutes"`
 	}
 	if !decodeJSON(w, q, &body) {
 		return
@@ -518,7 +539,7 @@ func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 	if len(regions) == 0 && body.Region > 0 {
 		regions = []int{body.Region}
 	}
-	duration, valid := keyDuration(body.Days, body.Hours)
+	duration, valid := keyDuration(body.Days, body.Hours, body.Minutes)
 	if r.keys == nil || !validRegionSet(regions) || !valid {
 		http.Error(w, "invalid key request", http.StatusBadRequest)
 		return
@@ -528,6 +549,10 @@ func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 		http.Error(w, "unable to create key", http.StatusInternalServerError)
 		return
 	}
+	r.recordUsage("key_created", map[string]any{
+		"key": formatKey(entry.Key), "keyId": entry.ID,
+		"regions": entry.regionList(), "expiresAt": entry.ExpiresAt.UnixMilli(),
+	})
 	writeJSON(w, http.StatusCreated, keyInfo(entry, time.Now()))
 }
 
@@ -545,6 +570,7 @@ func (r *relay) adminRevokeKey(w http.ResponseWriter, q *http.Request) {
 		http.NotFound(w, q)
 		return
 	}
+	r.recordUsage("key_revoked", map[string]any{"key": formatKey(entry.Key), "keyId": entry.ID})
 	writeJSON(w, http.StatusOK, keyInfo(entry, time.Now()))
 }
 
@@ -554,13 +580,14 @@ func (r *relay) adminExtendKey(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	var body struct {
-		Days  float64 `json:"days"`
-		Hours float64 `json:"hours"`
+		Days    float64 `json:"days"`
+		Hours   float64 `json:"hours"`
+		Minutes float64 `json:"minutes"`
 	}
 	if !decodeJSON(w, q, &body) {
 		return
 	}
-	duration, valid := keyDuration(body.Days, body.Hours)
+	duration, valid := keyDuration(body.Days, body.Hours, body.Minutes)
 	if r.keys == nil || !valid {
 		http.Error(w, "invalid extend request", http.StatusBadRequest)
 		return
@@ -570,5 +597,8 @@ func (r *relay) adminExtendKey(w http.ResponseWriter, q *http.Request) {
 		http.NotFound(w, q)
 		return
 	}
+	r.recordUsage("key_extended", map[string]any{
+		"key": formatKey(entry.Key), "keyId": entry.ID, "expiresAt": entry.ExpiresAt.UnixMilli(),
+	})
 	writeJSON(w, http.StatusOK, keyInfo(entry, time.Now()))
 }

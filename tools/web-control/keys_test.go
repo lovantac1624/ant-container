@@ -195,8 +195,9 @@ func TestKeyClaimDrainsAfterViewerLeaves(t *testing.T) {
 		map[string]string{"controller": controller}, http.StatusOK)
 }
 
-// Keys can be sold by the hour: create and extend accept "hours", and the
-// minimum lifetime is one hour.
+// Keys can be sold by the hour or by the minute (trials): create and
+// extend accept "hours"/"minutes", and the minimum lifetime is five
+// minutes.
 func TestAdminKeysByTheHour(t *testing.T) {
 	r := keyRelay(t)
 	h := r.handler()
@@ -209,7 +210,15 @@ func TestAdminKeysByTheHour(t *testing.T) {
 		t.Fatalf("hour key expiry = %v, want about +5h", expires)
 	}
 	roomRequest(t, h, "POST", "/api/admin/keys", r.publisherKey, "",
-		map[string]any{"region": 9, "hours": 0.5}, http.StatusBadRequest)
+		map[string]any{"region": 9, "minutes": 2}, http.StatusBadRequest)
+	// Trial keys are sold by the minute (30 here); the floor is five.
+	w = roomRequest(t, h, "POST", "/api/admin/keys", r.publisherKey, "",
+		map[string]any{"region": 9, "minutes": 30, "note": "dung thu"}, http.StatusCreated)
+	trial := decodeBody(t, w)
+	trialExpires := time.UnixMilli(int64(trial["expiresAt"].(float64)))
+	if trialExpires.Before(before.Add(25*time.Minute)) || trialExpires.After(before.Add(35*time.Minute)) {
+		t.Fatalf("trial key expiry = %v, want about +30m", trialExpires)
+	}
 	id := created["id"].(string)
 	w = roomRequest(t, h, "POST", "/api/admin/keys/"+id+"/extend", r.publisherKey, "",
 		map[string]any{"hours": 2}, http.StatusOK)
