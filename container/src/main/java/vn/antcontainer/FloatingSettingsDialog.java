@@ -328,6 +328,8 @@ public final class FloatingSettingsDialog {
         memLp.bottomMargin = gap;
         root.addView(memCard, memLp);
 
+        root.addView(buildSectionLabel(dialogCtx, "HIỂN THỊ", density, gap));
+
         // 1. Công tắc chế độ cửa sổ cho danh sách chưa mở
         boolean initialWindowed = isUnopenedWindowedMode(appCtx);
         LinearLayout modeCard = buildCardContainer(dialogCtx, "#132033", "#253954", density);
@@ -337,7 +339,7 @@ public final class FloatingSettingsDialog {
         LinearLayout modeTextCol = new LinearLayout(dialogCtx);
         modeTextCol.setOrientation(LinearLayout.VERTICAL);
         TextView modeTitle = new TextView(dialogCtx);
-        modeTitle.setText("Chế độ cửa sổ");
+        modeTitle.setText("🖥  Chế độ cửa sổ");
         modeTitle.setTextColor(Color.WHITE);
         modeTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         modeTitle.setTypeface(Typeface.DEFAULT_BOLD);
@@ -346,7 +348,7 @@ public final class FloatingSettingsDialog {
         TextView modeSub = new TextView(dialogCtx);
         modeSub.setText(formatWindowedModeSubtitle(initialWindowed));
         modeSub.setTextColor(Color.parseColor(initialWindowed ? "#38BDF8" : "#94A3B8"));
-        modeSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        modeSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         modeSub.setPadding(0, Math.round(2 * density), 0, 0);
         modeTextCol.addView(modeSub);
 
@@ -371,14 +373,7 @@ public final class FloatingSettingsDialog {
         root.addView(modeCard);
 
         // 2. Nhóm Tối ưu RAM đa cửa sổ
-        TextView optLabel = new TextView(dialogCtx);
-        optLabel.setText("TỐI ƯU RAM ĐA CỬA SỔ");
-        optLabel.setTextColor(Color.parseColor("#94A3B8"));
-        optLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        optLabel.setTypeface(Typeface.DEFAULT_BOLD);
-        optLabel.setPadding(Math.round(2 * density), gap + Math.round(4 * density),
-                0, Math.round(6 * density));
-        root.addView(optLabel);
+        root.addView(buildSectionLabel(dialogCtx, "TỐI ƯU RAM ĐA CỬA SỔ", density, gap));
 
         // 2a. Tự động dọn GMS sau khi vào game
         boolean initialReapGms = RegionMemoryOptimizer.isAutoReapGmsEnabled(appCtx);
@@ -389,7 +384,7 @@ public final class FloatingSettingsDialog {
         LinearLayout gmsTextCol = new LinearLayout(dialogCtx);
         gmsTextCol.setOrientation(LinearLayout.VERTICAL);
         TextView gmsTitle = new TextView(dialogCtx);
-        gmsTitle.setText("Tự động dọn GMS sau login");
+        gmsTitle.setText("🧹  Tự động dọn GMS sau login");
         gmsTitle.setTextColor(Color.WHITE);
         gmsTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         gmsTitle.setTypeface(Typeface.DEFAULT_BOLD);
@@ -400,7 +395,7 @@ public final class FloatingSettingsDialog {
                 ? "Đang bật · Tự dừng GMS thừa sau 25s vào game"
                 : "Đang tắt · Giữ tiến trình GMS sống tới khi tắt vùng");
         gmsSub.setTextColor(Color.parseColor(initialReapGms ? "#34D399" : "#94A3B8"));
-        gmsSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        gmsSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         gmsSub.setPadding(0, Math.round(2 * density), 0, 0);
         gmsTextCol.addView(gmsSub);
 
@@ -426,6 +421,33 @@ public final class FloatingSettingsDialog {
         gmsCardLp.bottomMargin = gap;
         root.addView(gmsCard, gmsCardLp);
 
+        // Nâng cao (thu gọn): các núm tinh chỉnh ít dùng nằm trong hộp này.
+        final boolean[] advancedOpen = {appCtx.getSharedPreferences("settings_ui",
+                Context.MODE_PRIVATE).getBoolean("advanced_expanded", false)};
+        TextView advancedToggle = new TextView(dialogCtx);
+        advancedToggle.setTextColor(Color.parseColor("#38BDF8"));
+        advancedToggle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        advancedToggle.setTypeface(Typeface.DEFAULT_BOLD);
+        advancedToggle.setPadding(Math.round(2 * density), Math.round(10 * density),
+                0, Math.round(2 * density));
+        LinearLayout advancedBox = new LinearLayout(dialogCtx);
+        advancedBox.setOrientation(LinearLayout.VERTICAL);
+        final Runnable[] refreshAdvanced = new Runnable[1];
+        refreshAdvanced[0] = () -> {
+            advancedToggle.setText(advancedOpen[0] ? "NÂNG CAO  ▾" : "NÂNG CAO  ▸");
+            advancedBox.setVisibility(advancedOpen[0]
+                    ? android.view.View.VISIBLE : android.view.View.GONE);
+        };
+        advancedToggle.setOnClickListener(v -> {
+            advancedOpen[0] = !advancedOpen[0];
+            appCtx.getSharedPreferences("settings_ui", Context.MODE_PRIVATE).edit()
+                    .putBoolean("advanced_expanded", advancedOpen[0]).apply();
+            refreshAdvanced[0].run();
+        });
+        refreshAdvanced[0].run();
+        root.addView(advancedToggle);
+        root.addView(advancedBox);
+
         // 2b. Bóp FPS nền + ép onTrimMemory
         final int[] currentBgFps = {RegionMemoryOptimizer.getBackgroundFpsLimit(appCtx)};
         LinearLayout fpsCard = buildCardContainer(dialogCtx, "#132033", "#253954", density);
@@ -435,7 +457,7 @@ public final class FloatingSettingsDialog {
         LinearLayout fpsTextCol = new LinearLayout(dialogCtx);
         fpsTextCol.setOrientation(LinearLayout.VERTICAL);
         TextView fpsTitle = new TextView(dialogCtx);
-        fpsTitle.setText("Bóp FPS nền & xả RAM");
+        fpsTitle.setText("⚡  Bóp FPS nền & xả RAM");
         fpsTitle.setTextColor(Color.WHITE);
         fpsTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         fpsTitle.setTypeface(Typeface.DEFAULT_BOLD);
@@ -444,7 +466,7 @@ public final class FloatingSettingsDialog {
         TextView fpsSub = new TextView(dialogCtx);
         fpsSub.setText("Hook eglSwapBuffers + onTrimMemory (tự mở Full FPS khi chạy Xếp Gạch)");
         fpsSub.setTextColor(Color.parseColor("#94A3B8"));
-        fpsSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        fpsSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         fpsSub.setPadding(0, Math.round(2 * density), 0, 0);
         fpsTextCol.addView(fpsSub);
 
@@ -464,7 +486,7 @@ public final class FloatingSettingsDialog {
         LinearLayout.LayoutParams fpsCardLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         fpsCardLp.bottomMargin = gap;
-        root.addView(fpsCard, fpsCardLp);
+        advancedBox.addView(fpsCard, fpsCardLp);
 
         // 2c. Xoay vòng cửa sổ (giới hạn số cửa sổ chạy đồng thời)
         final int[] currentMaxWin = {RegionMemoryOptimizer.getMaxConcurrentWindows(appCtx)};
@@ -475,7 +497,7 @@ public final class FloatingSettingsDialog {
         LinearLayout rotTextCol = new LinearLayout(dialogCtx);
         rotTextCol.setOrientation(LinearLayout.VERTICAL);
         TextView rotTitle = new TextView(dialogCtx);
-        rotTitle.setText("Xoay vòng cửa sổ");
+        rotTitle.setText("🔄  Xoay vòng cửa sổ");
         rotTitle.setTextColor(Color.WHITE);
         rotTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         rotTitle.setTypeface(Typeface.DEFAULT_BOLD);
@@ -484,7 +506,7 @@ public final class FloatingSettingsDialog {
         TextView rotSub = new TextView(dialogCtx);
         rotSub.setText("Tự đóng cửa sổ nền lâu nhất khi vượt giới hạn để tránh tràn RAM");
         rotSub.setTextColor(Color.parseColor("#94A3B8"));
-        rotSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        rotSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         rotSub.setPadding(0, Math.round(2 * density), 0, 0);
         rotTextCol.addView(rotSub);
 
@@ -501,7 +523,7 @@ public final class FloatingSettingsDialog {
             RegionMemoryOptimizer.setMaxConcurrentWindows(appCtx, currentMaxWin[0]);
             rotBadge.setText(RegionMemoryOptimizer.formatMaxConcurrentLabel(currentMaxWin[0]));
         });
-        root.addView(rotCard);
+        advancedBox.addView(rotCard);
 
         TextView tipText = new TextView(dialogCtx);
         String tip = "Mẹo: chỉnh đồ họa & FPS trong game về Thấp nhất trên các acc farm"
@@ -515,14 +537,7 @@ public final class FloatingSettingsDialog {
         root.addView(tipText);
 
         // 3. Nhóm Sao lưu dữ liệu (Export / Import)
-        TextView backupLabel = new TextView(dialogCtx);
-        backupLabel.setText("SAO LƯU DỮ LIỆU");
-        backupLabel.setTextColor(Color.parseColor("#94A3B8"));
-        backupLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        backupLabel.setTypeface(Typeface.DEFAULT_BOLD);
-        backupLabel.setPadding(Math.round(2 * density), gap + Math.round(4 * density),
-                0, Math.round(6 * density));
-        root.addView(backupLabel);
+        root.addView(buildSectionLabel(dialogCtx, "SAO LƯU & DỮ LIỆU", density, gap));
 
         final AlertDialog[] dialogRef = new AlertDialog[1];
 
@@ -572,13 +587,13 @@ public final class FloatingSettingsDialog {
         LinearLayout autoBackupTextCol = new LinearLayout(dialogCtx);
         autoBackupTextCol.setOrientation(LinearLayout.VERTICAL);
         TextView autoBackupTitle = new TextView(dialogCtx);
-        autoBackupTitle.setText("Tự động sao lưu định kỳ");
+        autoBackupTitle.setText("⏰  Tự động sao lưu định kỳ");
         autoBackupTitle.setTextColor(Color.WHITE);
         autoBackupTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         autoBackupTitle.setTypeface(Typeface.DEFAULT_BOLD);
         autoBackupTextCol.addView(autoBackupTitle);
         TextView autoBackupSub = new TextView(dialogCtx);
-        autoBackupSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        autoBackupSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         autoBackupSub.setPadding(0, Math.round(2 * density), 0, 0);
         autoBackupTextCol.addView(autoBackupSub);
         autoBackupRow.addView(autoBackupTextCol, new LinearLayout.LayoutParams(
@@ -590,7 +605,7 @@ public final class FloatingSettingsDialog {
         autoBackupCard.addView(autoBackupRow);
 
         TextView autoBackupMeta = new TextView(dialogCtx);
-        autoBackupMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        autoBackupMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         autoBackupMeta.setTextColor(Color.parseColor("#38BDF8"));
         autoBackupMeta.setPadding(0, Math.round(6 * density), 0, 0);
         autoBackupCard.addView(autoBackupMeta);
@@ -639,6 +654,56 @@ public final class FloatingSettingsDialog {
         autoBackupLp.topMargin = Math.round(8 * density);
         root.addView(autoBackupCard, autoBackupLp);
 
+        LinearLayout storageCard = buildActionCard(
+                dialogCtx,
+                "🗄  Dung lượng từng vùng",
+                "Bấm để xem mỗi vùng đang chiếm bao nhiêu bộ nhớ trong máy",
+                "#93C5FD",
+                "#1B2740",
+                "#2E4566",
+                density,
+                () -> showRegionStorage(dialogCtx, appCtx, useOverlay));
+        LinearLayout.LayoutParams storageLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        storageLp.topMargin = Math.round(8 * density);
+        root.addView(storageCard, storageLp);
+
+        root.addView(buildSectionLabel(dialogCtx, "KẾT NỐI & ĐIỀU KHIỂN WEB", density, gap));
+
+        LinearLayout webControlCard = buildActionCard(
+                dialogCtx,
+                "🌐  Điều khiển trên web",
+                "Phát một màn ảo và nhận click, kéo/vuốt từ trình duyệt",
+                "#A9E978",
+                "#212C1C",
+                "#3A5031",
+                density,
+                () -> {
+                    if (dialogRef[0] != null) dialogRef[0].dismiss();
+                    if (onDismissMenu != null) onDismissMenu.run();
+                    WebControlDialog.show(appCtx, dialogCtx, useOverlay);
+                });
+        LinearLayout.LayoutParams webControlLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        webControlLp.topMargin = Math.round(8 * density);
+        root.addView(webControlCard, webControlLp);
+
+        LinearLayout healthCard = buildActionCard(
+                dialogCtx,
+                "🔌  Kiểm tra kết nối",
+                "Dò cấu hình, máy chủ Windows, liên kết host, khóa và chế độ màn ảo của máy này",
+                "#6EE7B7",
+                "#1C2B26",
+                "#2F5243",
+                density,
+                () -> showConnectionHealth(dialogCtx, appCtx, useOverlay));
+        LinearLayout.LayoutParams healthLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        healthLp.topMargin = Math.round(8 * density);
+        root.addView(healthCard, healthLp);
+
+        root.addView(buildSectionLabel(dialogCtx, "VẬN HÀNH", density, gap));
+
         // Người gác vùng: tự mở lại vùng mà game đã chết.
         boolean initialWatchdog = RegionWatchdog.isEnabled(appCtx);
         LinearLayout watchdogCard = buildCardContainer(dialogCtx, "#132033", "#253954", density);
@@ -647,7 +712,7 @@ public final class FloatingSettingsDialog {
         LinearLayout watchdogTextCol = new LinearLayout(dialogCtx);
         watchdogTextCol.setOrientation(LinearLayout.VERTICAL);
         TextView watchdogTitle = new TextView(dialogCtx);
-        watchdogTitle.setText("Tự khởi động lại vùng khi game chết");
+        watchdogTitle.setText("🛡️  Tự khởi động lại vùng khi game chết");
         watchdogTitle.setTextColor(Color.WHITE);
         watchdogTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         watchdogTitle.setTypeface(Typeface.DEFAULT_BOLD);
@@ -657,7 +722,7 @@ public final class FloatingSettingsDialog {
                 ? "Đang bật · Game tắt bất thường quá 3 phút sẽ tự mở lại (tối đa 3 lần/giờ)"
                 : "Đang tắt · Vùng có game chết sẽ giữ nguyên đến khi bạn mở lại");
         watchdogSub.setTextColor(Color.parseColor(initialWatchdog ? "#34D399" : "#94A3B8"));
-        watchdogSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        watchdogSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         watchdogSub.setPadding(0, Math.round(2 * density), 0, 0);
         watchdogTextCol.addView(watchdogSub);
         watchdogCard.addView(watchdogTextCol, new LinearLayout.LayoutParams(
@@ -678,52 +743,6 @@ public final class FloatingSettingsDialog {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         watchdogLp.topMargin = Math.round(8 * density);
         root.addView(watchdogCard, watchdogLp);
-
-        LinearLayout webControlCard = buildActionCard(
-                dialogCtx,
-                "Điều khiển trên web",
-                "Phát một màn ảo và nhận click, kéo/vuốt từ trình duyệt",
-                "#A9E978",
-                "#212C1C",
-                "#3A5031",
-                density,
-                () -> {
-                    if (dialogRef[0] != null) dialogRef[0].dismiss();
-                    if (onDismissMenu != null) onDismissMenu.run();
-                    WebControlDialog.show(appCtx, dialogCtx, useOverlay);
-                });
-        LinearLayout.LayoutParams webControlLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        webControlLp.topMargin = Math.round(8 * density);
-        root.addView(webControlCard, webControlLp);
-
-        LinearLayout storageCard = buildActionCard(
-                dialogCtx,
-                "Dung lượng từng vùng",
-                "Bấm để xem mỗi vùng đang chiếm bao nhiêu bộ nhớ trong máy",
-                "#93C5FD",
-                "#1B2740",
-                "#2E4566",
-                density,
-                () -> showRegionStorage(dialogCtx, appCtx, useOverlay));
-        LinearLayout.LayoutParams storageLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        storageLp.topMargin = Math.round(8 * density);
-        root.addView(storageCard, storageLp);
-
-        LinearLayout healthCard = buildActionCard(
-                dialogCtx,
-                "Kiểm tra kết nối",
-                "Dò cấu hình, máy chủ Windows, liên kết host, khóa và chế độ màn ảo của máy này",
-                "#6EE7B7",
-                "#1C2B26",
-                "#2F5243",
-                density,
-                () -> showConnectionHealth(dialogCtx, appCtx, useOverlay));
-        LinearLayout.LayoutParams healthLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        healthLp.topMargin = Math.round(8 * density);
-        root.addView(healthCard, healthLp);
 
         AlertDialog dialog = new AlertDialog.Builder(dialogCtx)
                 .setTitle("Cài đặt")
@@ -1141,6 +1160,17 @@ public final class FloatingSettingsDialog {
         runRef[0].run();
     }
 
+    private static TextView buildSectionLabel(Context ctx, String text, float density, int gap) {
+        TextView label = new TextView(ctx);
+        label.setText(text);
+        label.setTextColor(Color.parseColor("#94A3B8"));
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        label.setTypeface(Typeface.DEFAULT_BOLD);
+        label.setPadding(Math.round(2 * density), gap + Math.round(4 * density),
+                0, Math.round(6 * density));
+        return label;
+    }
+
     private static LinearLayout buildCardContainer(Context ctx, String fillHex, String strokeHex,
                                                    float density) {
         LinearLayout box = new LinearLayout(ctx);
@@ -1171,7 +1201,7 @@ public final class FloatingSettingsDialog {
         TextView tvSub = new TextView(ctx);
         tvSub.setText(subtitle);
         tvSub.setTextColor(Color.parseColor("#94A3B8"));
-        tvSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        tvSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         tvSub.setPadding(0, Math.round(2 * density), 0, 0);
         card.addView(tvSub);
 
