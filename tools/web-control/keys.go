@@ -45,6 +45,46 @@ type customerKey struct {
 	Metered  bool  `json:"metered,omitempty"`
 	BudgetMs int64 `json:"budgetMs,omitempty"`
 	UsedMs   int64 `json:"usedMs,omitempty"`
+	// Windowed keys only work inside a daily window (minutes of day,
+	// server-local; end <= start wraps past midnight), so one machine can
+	// be sold to different buyers at different hours.
+	HasWindow   bool `json:"hasWindow,omitempty"`
+	WindowStart int  `json:"windowStart,omitempty"`
+	WindowEnd   int  `json:"windowEnd,omitempty"`
+}
+
+// windowBounds resolves the key's daily window against now: whether now
+// is inside it, plus the current window's end (when active) or the next
+// window's start (when not).
+func windowBounds(k customerKey, now time.Time) (bool, time.Time, time.Time) {
+	if !k.HasWindow {
+		return true, time.Time{}, time.Time{}
+	}
+	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	start := day.Add(time.Duration(k.WindowStart) * time.Minute)
+	end := day.Add(time.Duration(k.WindowEnd) * time.Minute)
+	if k.WindowEnd <= k.WindowStart {
+		// The window wraps past midnight (e.g. 22:00-02:00).
+		if now.Before(end) {
+			return true, start.Add(-24 * time.Hour), end
+		}
+		if !now.Before(start) {
+			return true, start, end.Add(24 * time.Hour)
+		}
+		return false, start, end.Add(24 * time.Hour)
+	}
+	if now.Before(start) {
+		return false, start, end
+	}
+	if !now.Before(end) {
+		return false, start.Add(24 * time.Hour), end.Add(24 * time.Hour)
+	}
+	return true, start, end
+}
+
+func (k customerKey) windowActive(now time.Time) bool {
+	active, _, _ := windowBounds(k, now)
+	return active
 }
 
 // regionList is the key's region set: the multi-region field when present,
@@ -224,7 +264,7 @@ func validRegionSet(regions []int) bool {
 	return true
 }
 
-func (s *keyStore) create(regions []int, note string, ttl time.Duration, metered bool) (customerKey, error) {
+func (s *keyStore) create(regions []int, note string, ttl time.Duration, metered bool, windowStart, windowEnd int) (customerKey, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var key string
@@ -253,6 +293,11 @@ func (s *keyStore) create(regions []int, note string, ttl time.Duration, metered
 		entry.BudgetMs = ttl.Milliseconds()
 	} else {
 		entry.ExpiresAt = now.Add(ttl)
+	}
+	if windowStart >= 0 {
+		entry.HasWindow = true
+		entry.WindowStart = windowStart
+		entry.WindowEnd = windowEnd
 	}
 	s.byID[entry.ID] = entry
 	s.byKey[entry.Key] = entry
@@ -348,10 +393,13 @@ func (s *keyStore) touch(id string) {
 	}
 }
 
-// live reports whether the key may control a session right now.
+// live reports whether the key may control a session right now: not
+// revoked, not expired/exhausted, and inside its daily window — so a
+// renewal also cuts a session when its window closes.
 func (s *keyStore) live(id string) bool {
 	entry, ok := s.get(id)
-	return ok && entry.status(time.Now()) == "active"
+	now := time.Now()
+	return ok && entry.status(now) == "active" && entry.windowActive(now)
 }
 
 func keyInfo(entry customerKey, now time.Time) map[string]any {
@@ -368,6 +416,10 @@ func keyInfo(entry customerKey, now time.Time) map[string]any {
 		info["metered"] = true
 		info["budgetMs"] = entry.BudgetMs
 		info["usedMs"] = entry.UsedMs
+	}
+	if entry.HasWindow {
+		info["windowStartMin"] = entry.WindowStart
+		info["windowEndMin"] = entry.WindowEnd
 	}
 	return info
 }
@@ -451,6 +503,11 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 		http.Error(w, "region not covered by this key", http.StatusBadRequest)
 		return
 	}
+	if entry.HasWindow && !entry.windowActive(time.Now()) {
+		r.mu.Unlock()
+		http.Error(w, "key outside window", http.StatusForbidden)
+		return
+	}
 	var s *session
 	var id string
 	if r.regions != nil {
@@ -494,6 +551,10 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 	if entry.Metered {
 		info["keyMetered"] = true
 		info["keyRemainingMs"] = entry.BudgetMs - entry.UsedMs
+	}
+	if entry.HasWindow {
+		_, _, ends := windowBounds(entry, time.Now())
+		info["windowEndsAt"] = ends.UnixMilli()
 	}
 	writeJSON(w, http.StatusOK, info)
 }
@@ -569,6 +630,13 @@ func (r *relay) keyInfoByKey(w http.ResponseWriter, q *http.Request) {
 		payload["metered"] = true
 		payload["keyRemainingMs"] = r.meteredRemainingLocked(entry, time.Now())
 	}
+	if entry.HasWindow {
+		active, starts, ends := windowBounds(entry, time.Now())
+		payload["window"] = map[string]any{
+			"startMin": entry.WindowStart, "endMin": entry.WindowEnd,
+			"active": active, "startsAt": starts.UnixMilli(), "endsAt": ends.UnixMilli(),
+		}
+	}
 	r.mu.Unlock()
 	writeJSON(w, http.StatusOK, payload)
 }
@@ -609,13 +677,15 @@ func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	var body struct {
-		Region  int     `json:"region"`
-		Regions []int   `json:"regions"`
-		Note    string  `json:"note"`
-		Days    float64 `json:"days"`
-		Hours   float64 `json:"hours"`
-		Minutes float64 `json:"minutes"`
-		Metered bool    `json:"metered"`
+		Region      int     `json:"region"`
+		Regions     []int   `json:"regions"`
+		Note        string  `json:"note"`
+		Days        float64 `json:"days"`
+		Hours       float64 `json:"hours"`
+		Minutes     float64 `json:"minutes"`
+		Metered     bool    `json:"metered"`
+		WindowStart *int    `json:"windowStart"`
+		WindowEnd   *int    `json:"windowEnd"`
 	}
 	if !decodeJSON(w, q, &body) {
 		return
@@ -624,12 +694,24 @@ func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 	if len(regions) == 0 && body.Region > 0 {
 		regions = []int{body.Region}
 	}
+	windowStart, windowEnd := -1, -1
+	if (body.WindowStart == nil) != (body.WindowEnd == nil) {
+		http.Error(w, "invalid key request", http.StatusBadRequest)
+		return
+	}
+	if body.WindowStart != nil {
+		windowStart, windowEnd = *body.WindowStart, *body.WindowEnd
+		if windowStart < 0 || windowStart > 1439 || windowEnd < 0 || windowEnd > 1439 || windowStart == windowEnd {
+			http.Error(w, "invalid key request", http.StatusBadRequest)
+			return
+		}
+	}
 	duration, valid := keyDuration(body.Days, body.Hours, body.Minutes)
 	if r.keys == nil || !validRegionSet(regions) || !valid {
 		http.Error(w, "invalid key request", http.StatusBadRequest)
 		return
 	}
-	entry, err := r.keys.create(regions, strings.TrimSpace(body.Note), duration, body.Metered)
+	entry, err := r.keys.create(regions, strings.TrimSpace(body.Note), duration, body.Metered, windowStart, windowEnd)
 	if err != nil {
 		http.Error(w, "unable to create key", http.StatusInternalServerError)
 		return

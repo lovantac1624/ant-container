@@ -50,6 +50,13 @@
         <input id="create-metered" type="checkbox">
         Tính theo giờ chơi thực tế — thời hạn ở trên là tổng giờ chơi, chỉ trừ khi khách đang điều khiển máy (thoát ra là dừng đồng hồ)
       </label>
+      <label>Khung giờ dùng mỗi ngày (để trống = cả ngày; theo giờ máy chủ)
+        <span class="row">
+          <input id="create-window-start" type="time">
+          <span>đến</span>
+          <input id="create-window-end" type="time">
+        </span>
+      </label>
       <button type="submit">Tạo key</button>
     </form>
     <div id="created" hidden>

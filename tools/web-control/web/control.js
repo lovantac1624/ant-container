@@ -39,6 +39,7 @@ if (embedded) document.body.classList.add("embed");
 let roomCode, activeController;
 // Customer-key state: set when this page claimed a region with a bought key.
 let customerKey, keyExpiresAt = 0, keyTimer, keyEndTimer, keyRegion = 0, keyMetered = false;
+let keyWindowEnd = 0, keyWindow = null;
 // Multi-machine hub state (top-level page only): one key, several regions,
 // shown one at a time (list) or all at once (grid) via embedded tiles.
 let hub = null;
@@ -499,6 +500,24 @@ async function claimByCode(code) {
   await enterSession(session, controller, true);
 }
 
+// fmtClock renders minutes-of-day as HH:MM for window displays.
+function fmtClock(minutes) {
+  const hh = String(Math.floor(minutes / 60)).padStart(2, "0");
+  const mm = String(minutes % 60).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+// windowClosedError is the retryable "outside the key's daily window"
+// failure — distinct from a dead key: the same key works again when its
+// window opens.
+function windowClosedError(window) {
+  const error = new Error(window
+    ? `Key chỉ dùng được trong khung giờ ${fmtClock(window.startMin)}–${fmtClock(window.endMin)} mỗi ngày. Khung giờ tiếp theo bắt đầu ${new Date(window.startsAt).toLocaleString("vi-VN")}.`
+    : "Key đang ngoài khung giờ sử dụng. Quay lại vào khung giờ của key nhé.");
+  error.windowClosed = true;
+  return error;
+}
+
 function deadKeyError(text) {
   const dead = new Error(text.includes("revoked")
     ? "Key đã bị thu hồi. Liên hệ người bán để được hỗ trợ."
@@ -522,7 +541,11 @@ async function claimByKey(keyValue, regionId = 0) {
     offline.offline = true;
     throw offline;
   }
-  if (response.status === 403) throw deadKeyError(await response.text());
+  if (response.status === 403) {
+    const text = await response.text();
+    if (text.includes("outside window")) throw windowClosedError(keyWindow);
+    throw deadKeyError(text);
+  }
   if (response.status === 429) throw new Error("Bạn đã thử quá nhiều lần. Đợi ít phút rồi thử lại.");
   if (response.status === 409) {
     const conflict = new Error("Vùng này đang có người khác điều khiển.");
@@ -534,6 +557,7 @@ async function claimByKey(keyValue, regionId = 0) {
   id = session.id;
   customerKey = keyValue;
   keyRegion = session.region ?? regionId;
+  keyWindowEnd = session.windowEndsAt ?? 0;
   keyMetered = Boolean(session.keyMetered);
   // A metered key's deadline is "now + unspent play time": the page counts
   // down only while it holds the machine, matching the server's metering.
@@ -567,10 +591,12 @@ async function fetchKeyInfo(keyValue) {
 // remote-open button instead of failing.
 async function enterWithKey(keyValue) {
   const info = await fetchKeyInfo(keyValue);
+  keyWindow = info.window ?? null;
   if (info.regions.length > 1) {
     enterHub(keyValue, info);
     return;
   }
+  if (info.window && !info.window.active) throw windowClosedError(info.window);
   const only = info.regions[0];
   if (only && !only.live && info.hostOnline) {
     showOpenPrompt(keyValue, only);
@@ -592,7 +618,11 @@ async function requestOpen(keyValue, regionId) {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ region: regionId }), signal: aborter.signal,
   });
-  if (response.status === 403) throw deadKeyError(await response.text());
+  if (response.status === 403) {
+    const text = await response.text();
+    if (text.includes("outside window")) throw windowClosedError(keyWindow);
+    throw deadKeyError(text);
+  }
   return response.status;
 }
 
@@ -696,31 +726,40 @@ function formatRemaining(ms) {
 function startKeyCountdown() {
   clearInterval(keyTimer);
   clearTimeout(keyEndTimer);
-  if (!keyExpiresAt) {
+  // The view ends at whichever deadline binds first: the key's expiry
+  // (or a metered key's play-time budget) or the end of today's window.
+  const deadlines = [keyExpiresAt, keyWindowEnd].filter(value => value > 0);
+  if (!deadlines.length) {
     keyTime.hidden = true;
     return;
   }
+  const deadline = Math.min(...deadlines);
+  const windowBinds = keyWindowEnd > 0 && keyWindowEnd <= deadline;
   const update = () => {
-    const left = keyExpiresAt - Date.now();
+    const left = deadline - Date.now();
     if (left <= 0) return;
     keyTime.hidden = false;
     keyTime.dataset.warn = String(left < 10 * 60_000);
     keyTime.textContent = keyMetered
       ? `Giờ chơi còn: ${formatRemaining(left)}`
-      : `Key còn hiệu lực: ${formatRemaining(left)}`;
+      : windowBinds
+        ? `Khung giờ còn: ${formatRemaining(left)}`
+        : `Key còn hiệu lực: ${formatRemaining(left)}`;
   };
   update();
   keyTimer = setInterval(update, 15_000);
   const endMessage = keyMetered
     ? "Key đã hết giờ chơi. Mua thêm giờ để chơi tiếp."
-    : "Key đã hết hạn. Gia hạn key để chơi tiếp.";
+    : windowBinds
+      ? "Đã hết khung giờ hôm nay. Key dùng tiếp vào khung giờ ngày mai."
+      : "Key đã hết hạn. Gia hạn key để chơi tiếp.";
   keyEndTimer = setTimeout(() => {
     if (hub) {
       exitHub(endMessage);
     } else if (!ended) {
       end(endMessage);
     }
-  }, Math.max(0, keyExpiresAt - Date.now()));
+  }, Math.max(0, deadline - Date.now()));
 }
 
 joinForm.addEventListener("submit", async event => {
@@ -949,13 +988,19 @@ function enterHub(keyValue, info) {
     active: info.regions[0].region, regions: info.regions,
     focus: info.regions[0].region,
     hostOnline: Boolean(info.hostOnline),
+    window: info.window ?? null,
     statusTimer: setInterval(refreshHubStatus, 15_000),
   };
+  keyWindowEnd = hub.window?.active ? hub.window.endsAt : 0;
   join.hidden = true;
   openPrompt.hidden = true;
   workspaceEl.hidden = true;
   machinesEl.hidden = false;
-  setStatus("connected", `Key gồm ${info.regions.length} máy`);
+  if (hub.window && !hub.window.active) {
+    setStatus("waiting", `Ngoài khung giờ — key dùng ${fmtClock(hub.window.startMin)}–${fmtClock(hub.window.endMin)} mỗi ngày`);
+  } else {
+    setStatus("connected", `Key gồm ${info.regions.length} máy`);
+  }
   startKeyCountdown();
   renderHubTabs();
   renderHubStage();
@@ -968,6 +1013,13 @@ async function refreshHubStatus() {
     if (!hub) return;
     hub.regions = info.regions;
     hub.hostOnline = Boolean(info.hostOnline);
+    hub.window = info.window ?? null;
+    keyWindow = hub.window;
+    const newWindowEnd = hub.window?.active ? hub.window.endsAt : 0;
+    if (newWindowEnd !== keyWindowEnd) {
+      keyWindowEnd = newWindowEnd;
+      startKeyCountdown();
+    }
     if (info.metered) {
       // The server's remaining play time already nets out every tile
       // playing right now; resync the shared countdown each poll.
@@ -1016,6 +1068,16 @@ function renderHubTabs() {
 // when the region is sharing, a "busy" placeholder when someone else holds
 // it, or an offline placeholder with the remote open button when it is off.
 function hubTile(entry) {
+  if (hub.window && !hub.window.active) {
+    const tile = document.createElement("div");
+    tile.className = "open-tile";
+    tile.dataset.region = entry.region;
+    tile.dataset.kind = "window";
+    const label = document.createElement("p");
+    label.textContent = `${regionLabel(entry)} — ngoài khung giờ. Key dùng ${fmtClock(hub.window.startMin)}–${fmtClock(hub.window.endMin)} mỗi ngày.`;
+    tile.append(label);
+    return tile;
+  }
   if (entry.live && !entry.busy) {
     const tile = document.createElement("iframe");
     tile.src = `${location.pathname}#k=${encodeURIComponent(hub.key)}&region=${entry.region}&embed=1`;
@@ -1097,7 +1159,8 @@ function renderHubStage() {
     // A live tile this page already holds is never swapped for the busy
     // placeholder: from the server's side our own claim looks "busy" too.
     let wantKind;
-    if (!entry.live) wantKind = "off";
+    if (hub.window && !hub.window.active) wantKind = "window";
+    else if (!entry.live) wantKind = "off";
     else if (entry.busy && child.dataset.kind !== "live") wantKind = "busy";
     else wantKind = "live";
     // An offline tile also goes stale when the phone's reachability flips:

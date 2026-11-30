@@ -12,6 +12,20 @@ const createDays = document.getElementById("create-days");
 const createUnit = document.getElementById("create-unit");
 const createNote = document.getElementById("create-note");
 const createMetered = document.getElementById("create-metered");
+const createWindowStart = document.getElementById("create-window-start");
+const createWindowEnd = document.getElementById("create-window-end");
+
+// fmtClock renders minutes-of-day as HH:MM for window displays.
+function fmtClock(minutes) {
+  const hh = String(Math.floor(minutes / 60)).padStart(2, "0");
+  const mm = String(minutes % 60).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+function timeToMinutes(value) {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(value ?? "");
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
 const createError = document.getElementById("create-error");
 const createdBox = document.getElementById("created");
 const createdKey = document.getElementById("created-key");
@@ -158,9 +172,10 @@ async function refresh() {
     const cells = [keyCell,
       Object.assign(document.createElement("td"), { textContent: entryRegions.join(", ") }),
       Object.assign(document.createElement("td"), { textContent: entry.note || "—" }),
-      Object.assign(document.createElement("td"), { textContent: entry.metered
+      Object.assign(document.createElement("td"), { textContent: (entry.metered
         ? `Giờ chơi: còn ${fmtDuration((entry.budgetMs ?? 0) - (entry.usedMs ?? 0))} / ${fmtDuration(entry.budgetMs)}`
-        : fmtTime(entry.expiresAt) }),
+        : fmtTime(entry.expiresAt)) + (entry.windowStartMin != null
+          ? ` · Khung giờ ${fmtClock(entry.windowStartMin)}–${fmtClock(entry.windowEndMin)}` : "") }),
       (() => { const td = document.createElement("td"); td.append(status); return td; })(),
       Object.assign(document.createElement("td"), { textContent: fmtTime(entry.lastUsedAt) }),
       actions];
@@ -207,16 +222,26 @@ createForm.addEventListener("submit", async event => {
     createError.textContent = "Nhập các vùng cách nhau dấu phẩy, mỗi vùng từ 1 đến 64. Ví dụ: 20, 21, 22";
     return;
   }
+  const windowStart = timeToMinutes(createWindowStart.value);
+  const windowEnd = timeToMinutes(createWindowEnd.value);
+  if ((windowStart === null) !== (windowEnd === null) || (windowStart !== null && windowStart === windowEnd)) {
+    createError.textContent = "Khung giờ phải có cả giờ bắt đầu và giờ kết thúc, và hai giờ phải khác nhau (để trống cả hai = dùng cả ngày).";
+    return;
+  }
+  const windowPayload = windowStart === null ? {} : { windowStart, windowEnd };
   try {
     const entry = await api("/api/admin/keys", {
       method: "POST",
       body: JSON.stringify({ regions, note: createNote.value.trim(), metered: createMetered.checked,
+        ...windowPayload,
         ...durationPayload(createUnit.value, Number(createDays.value)) }),
     });
     createdKey.textContent = entry.key;
-    createdInfo.textContent = entry.metered
-      ? `Vùng ${(entry.regions ?? [entry.region]).join(", ")} — ${fmtDuration(entry.budgetMs)} giờ chơi thực tế — Link vào thẳng: ${location.origin}/#k=${entry.key}`
-      : `Vùng ${(entry.regions ?? [entry.region]).join(", ")} — hết hạn ${fmtTime(entry.expiresAt)} — Link vào thẳng: ${location.origin}/#k=${entry.key}`;
+    createdInfo.textContent = (entry.metered
+      ? `Vùng ${(entry.regions ?? [entry.region]).join(", ")} — ${fmtDuration(entry.budgetMs)} giờ chơi thực tế`
+      : `Vùng ${(entry.regions ?? [entry.region]).join(", ")} — hết hạn ${fmtTime(entry.expiresAt)}`)
+      + (entry.windowStartMin != null ? ` — chỉ dùng ${fmtClock(entry.windowStartMin)}–${fmtClock(entry.windowEndMin)} mỗi ngày` : "")
+      + ` — Link vào thẳng: ${location.origin}/#k=${entry.key}`;
     createdBox.hidden = false;
     await refresh();
   } catch (error) {
