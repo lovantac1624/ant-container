@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -89,6 +90,19 @@ func (g *regionRegistry) codeFor(region int, name string) (string, error) {
 	g.byRegion[region] = &regionCode{Region: region, Name: name, Code: code}
 	g.saveLocked()
 	return code, nil
+}
+
+// knownCode reports whether code belongs to some region in the registry,
+// regardless of whether that region is currently live.
+func (g *regionRegistry) knownCode(code string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, entry := range g.byRegion {
+		if subtle.ConstantTimeCompare([]byte(entry.Code), []byte(code)) == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 func (g *regionRegistry) list() []regionCode {

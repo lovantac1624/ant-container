@@ -128,3 +128,22 @@ func TestRoomCodeGuessLockout(t *testing.T) {
 	}
 	roomRequest(t, h, "POST", "/api/rooms/"+unknown+"/claim", "", "", map[string]string{"controller": controller}, http.StatusTooManyRequests)
 }
+
+func TestKnownOfflineCodeNeverLocksOut(t *testing.T) {
+	r := roomRelay()
+	r.regions = loadRegionRegistry(t.TempDir() + "/ant-rooms.json")
+	code, err := r.regions.codeFor(7, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := r.handler()
+	controller, err := newToken(32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The region is registered but offline (standing session between
+	// attempts): repeated claims stay 404 and never trip the guess lockout.
+	for i := 0; i < codeFailLimit+3; i++ {
+		roomRequest(t, h, "POST", "/api/rooms/"+code+"/claim", "", "", map[string]string{"controller": controller}, http.StatusNotFound)
+	}
+}

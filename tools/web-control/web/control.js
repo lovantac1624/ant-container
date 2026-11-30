@@ -410,7 +410,11 @@ async function claimByCode(code) {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ controller }), signal: aborter.signal,
   });
-  if (response.status === 404) throw new Error("Mã không đúng, hoặc vùng chưa bật chế độ thường trực hay đang ngoại tuyến.");
+  if (response.status === 404) {
+    const offline = new Error("Mã không đúng, hoặc vùng chưa bật chế độ thường trực hay đang ngoại tuyến.");
+    offline.offline = true;
+    throw offline;
+  }
   if (response.status === 429) throw new Error("Bạn đã nhập sai quá nhiều lần. Đợi ít phút rồi thử lại.");
   if (response.status === 409) throw new Error("Vùng này đang có người khác điều khiển.");
   if (!response.ok) throw new Error("Không kết nối được tới máy chủ.");
@@ -427,7 +431,9 @@ async function claimByCode(code) {
 
 joinForm.addEventListener("submit", async event => {
   event.preventDefault();
-  const code = joinCode.value.trim();
+  // Copying a code out of a console window can smuggle in spaces and line
+  // breaks; the code itself never contains whitespace.
+  const code = joinCode.value.replace(/\s+/g, "");
   if (!/^[\w-]{16,64}$/.test(code)) {
     joinError.textContent = "Mã truy cập gồm 16–64 ký tự chữ, số, dấu - hoặc _.";
     return;
@@ -437,7 +443,20 @@ joinForm.addEventListener("submit", async event => {
   reconnectAttempts = 0;
   setStatus("waiting", "Đang tìm vùng…");
   try {
-    await claimByCode(code);
+    // A standing region cycles through short offline gaps between attempts;
+    // wait through them instead of bouncing the viewer off a single miss.
+    const waitDeadline = Date.now() + 90_000;
+    for (;;) {
+      try {
+        await claimByCode(code);
+        break;
+      } catch (error) {
+        if (!error.offline || ended || Date.now() >= waitDeadline) throw error;
+        setStatus("waiting", "Đang chờ vùng trực tuyến…");
+        await new Promise(resolve => setTimeout(resolve, 3_000));
+        if (ended) return;
+      }
+    }
   } catch (error) {
     if (ended) return;
     if (roomCode) {

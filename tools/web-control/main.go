@@ -413,7 +413,13 @@ func (r *relay) claimByCode(w http.ResponseWriter, q *http.Request) {
 		}
 	}
 	if s == nil {
-		r.noteCodeFailure(ip)
+		// Only unknown codes count toward the lockout. A registered region
+		// that is momentarily offline (its standing session is between
+		// attempts) is a legitimate holder arriving early, not a guesser —
+		// counting those locked real viewers out within a few retries.
+		if r.regions == nil || !r.regions.knownCode(code) {
+			r.noteCodeFailure(ip)
+		}
 		r.mu.Unlock()
 		http.NotFound(w, q)
 		return
@@ -427,6 +433,7 @@ func (r *relay) claimByCode(w http.ResponseWriter, q *http.Request) {
 	if s.https != nil {
 		s.https.lastViewer = time.Now()
 	}
+	delete(r.codeFails, ip)
 	id := r.byCode[code]
 	r.mu.Unlock()
 	info := r.sessionInfo(s)
