@@ -376,6 +376,17 @@ func (r *relay) adminListKeys(w http.ResponseWriter, q *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"keys": keys})
 }
 
+// keyDuration resolves an admin-supplied key lifetime: hours when given,
+// otherwise days. Keys can be sold by the hour — the minimum is one hour
+// and the cap matches the previous days limit.
+func keyDuration(days, hours float64) (time.Duration, bool) {
+	d := time.Duration(days * float64(24*time.Hour))
+	if hours > 0 {
+		d = time.Duration(hours * float64(time.Hour))
+	}
+	return d, d >= time.Hour && d <= 3660*24*time.Hour
+}
+
 func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 	if !tokenMatches(r.publisherKey, q) {
 		http.Error(w, "publisher key rejected", http.StatusUnauthorized)
@@ -385,16 +396,17 @@ func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 		Region int     `json:"region"`
 		Note   string  `json:"note"`
 		Days   float64 `json:"days"`
+		Hours  float64 `json:"hours"`
 	}
 	if !decodeJSON(w, q, &body) {
 		return
 	}
-	if r.keys == nil || body.Region < 1 || body.Region > 64 || body.Days < 0.05 || body.Days > 3660 {
+	duration, valid := keyDuration(body.Days, body.Hours)
+	if r.keys == nil || body.Region < 1 || body.Region > 64 || !valid {
 		http.Error(w, "invalid key request", http.StatusBadRequest)
 		return
 	}
-	entry, err := r.keys.create(body.Region, strings.TrimSpace(body.Note),
-		time.Duration(body.Days*float64(24*time.Hour)))
+	entry, err := r.keys.create(body.Region, strings.TrimSpace(body.Note), duration)
 	if err != nil {
 		http.Error(w, "unable to create key", http.StatusInternalServerError)
 		return
@@ -425,16 +437,18 @@ func (r *relay) adminExtendKey(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	var body struct {
-		Days float64 `json:"days"`
+		Days  float64 `json:"days"`
+		Hours float64 `json:"hours"`
 	}
 	if !decodeJSON(w, q, &body) {
 		return
 	}
-	if r.keys == nil || body.Days < 0.05 || body.Days > 3660 {
+	duration, valid := keyDuration(body.Days, body.Hours)
+	if r.keys == nil || !valid {
 		http.Error(w, "invalid extend request", http.StatusBadRequest)
 		return
 	}
-	entry, ok := r.keys.extend(q.PathValue("id"), time.Duration(body.Days*float64(24*time.Hour)))
+	entry, ok := r.keys.extend(q.PathValue("id"), duration)
 	if !ok {
 		http.NotFound(w, q)
 		return

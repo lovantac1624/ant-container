@@ -13,10 +13,12 @@ h2 { font-size: 16px; margin-top: 0; }
 }
 form { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #9fb0c1; }
-input {
+input, select {
   background: #0d1116; color: #e8edf2; border: 1px solid #2a333f;
   border-radius: 6px; padding: 8px 10px; font-size: 14px;
 }
+.row { display: flex; gap: 6px; }
+td.actions select { margin-right: 6px; }
 button {
   background: #2563eb; color: #fff; border: 0; border-radius: 6px;
   padding: 8px 14px; font-size: 14px; cursor: pointer;

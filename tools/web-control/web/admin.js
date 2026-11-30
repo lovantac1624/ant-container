@@ -9,6 +9,7 @@ const loginError = document.getElementById("login-error");
 const createForm = document.getElementById("create-form");
 const createRegion = document.getElementById("create-region");
 const createDays = document.getElementById("create-days");
+const createUnit = document.getElementById("create-unit");
 const createNote = document.getElementById("create-note");
 const createError = document.getElementById("create-error");
 const createdBox = document.getElementById("created");
@@ -67,6 +68,10 @@ async function refresh() {
     extendDays.min = "0.05";
     extendDays.step = "any";
     extendDays.value = "30";
+    const extendUnit = document.createElement("select");
+    for (const [value, label] of [["days", "ngày"], ["hours", "giờ"]]) {
+      extendUnit.append(Object.assign(document.createElement("option"), { value, textContent: label }));
+    }
     const extendButton = document.createElement("button");
     extendButton.type = "button";
     extendButton.className = "secondary";
@@ -74,8 +79,9 @@ async function refresh() {
     extendButton.addEventListener("click", async () => {
       extendButton.disabled = true;
       try {
+        const amount = Number(extendDays.value) || 30;
         await api(`/api/admin/keys/${encodeURIComponent(entry.id)}/extend`, {
-          method: "POST", body: JSON.stringify({ days: Number(extendDays.value) || 30 }),
+          method: "POST", body: JSON.stringify(extendUnit.value === "hours" ? { hours: amount } : { days: amount }),
         });
         await refresh();
       } catch { extendButton.disabled = false; }
@@ -95,7 +101,7 @@ async function refresh() {
     });
     const actions = document.createElement("td");
     actions.className = "actions";
-    actions.append(extendDays, extendButton, revokeButton);
+    actions.append(extendDays, extendUnit, extendButton, revokeButton);
     const status = document.createElement("span");
     status.className = `status-${entry.status}`;
     status.textContent = STATUS_LABEL[entry.status] ?? entry.status;
@@ -151,7 +157,8 @@ createForm.addEventListener("submit", async event => {
   try {
     const entry = await api("/api/admin/keys", {
       method: "POST",
-      body: JSON.stringify({ region: Number(createRegion.value), days: Number(createDays.value), note: createNote.value.trim() }),
+      body: JSON.stringify({ region: Number(createRegion.value), note: createNote.value.trim(),
+        ...(createUnit.value === "hours" ? { hours: Number(createDays.value) } : { days: Number(createDays.value) }) }),
     });
     createdKey.textContent = entry.key;
     createdInfo.textContent = `Vùng ${entry.region} — hết hạn ${fmtTime(entry.expiresAt)} — Link vào thẳng: ${location.origin}/#k=${entry.key}`;
