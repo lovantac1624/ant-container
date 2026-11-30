@@ -18,12 +18,15 @@ const joinSubmit = document.getElementById("join-submit");
 let { id, key } = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
 // Standing-room state: set when this page claimed a room by access code.
 let roomCode, activeController;
-const aborter = new AbortController();
+let aborter = new AbortController();
+let userEnded = false;
 let peer, control, moves, pointer, latestMove, moveFrame, expiryTimer, disconnectTimer;
 let usingHTTPS = false, usingStream = false, frameURL, frameWidth = 0, frameHeight = 0;
 let ended = false;
 let xepGachState, xepGachPending, xepGachIntent, xepGachPosting, xepGachError, xepGachTimer;
 let xepGachRevision = 0;
+let xepGachGeneration = 0;
+let xepGachBound = false;
 
 function setStatus(state, message) {
   status.dataset.state = state;
@@ -59,8 +62,12 @@ function end(message) {
   clearTimeout(expiryTimer);
   clearTimeout(disconnectTimer);
   clearTimeout(xepGachTimer);
+  xepGachGeneration++;
   control?.close();
   peer?.close();
+  control = undefined;
+  moves = undefined;
+  peer = undefined;
   video.srcObject = null;
   if (frameURL) URL.revokeObjectURL(frameURL);
   frameImage.removeAttribute("src");
@@ -71,6 +78,22 @@ function end(message) {
   setStatus("ended", "Đã ngắt kết nối");
   notice.textContent = message;
   notice.hidden = false;
+  if (roomCode && !userEnded) {
+    // Standing room: the phone keeps the room alive and rotates to a fresh
+    // session whenever an attempt dies, so re-claim by code and carry on
+    // instead of leaving the viewer stranded on a dead session id.
+    setStatus("waiting", "Đang nối lại…");
+    notice.textContent = "Mất kết nối. Đang tự kết nối lại bằng mã vùng…";
+    disconnect.disabled = false;
+    setTimeout(() => {
+      if (userEnded || !ended) return;
+      ended = false;
+      aborter = new AbortController();
+      claimByCode(roomCode).catch(error => {
+        if (!ended) end(error.message || "Không kết nối lại được.");
+      });
+    }, 2_500);
+  }
 }
 
 async function signal(path, token, data) {
@@ -115,14 +138,38 @@ function applyXepGachStatus(report) {
   renderXepGach();
 }
 
-function watchXepGach(controller) {
+function watchXepGach() {
   xepGach.hidden = false;
   renderXepGach();
+  // The toggle listener is bound once and always uses the current session's
+  // controller token, so standing-room reconnects can safely re-enter here.
+  if (!xepGachBound) {
+    xepGachBound = true;
+    xepGachToggle.addEventListener("click", async () => {
+      if (xepGachToggle.disabled) return;
+      xepGachRevision++;
+      xepGachIntent = xepGachState !== "on";
+      xepGachError = undefined;
+      xepGachPosting = true;
+      renderXepGach();
+      try {
+        const report = await signal("xep-gach", activeController, { enabled: xepGachIntent });
+        if (!ended) applyXepGachStatus(report);
+      } catch {
+        if (!ended) xepGachError = "Không gửi được lệnh Auto. Thử lại.";
+        xepGachIntent = undefined;
+      } finally {
+        xepGachPosting = false;
+        renderXepGach();
+      }
+    });
+  }
   async function poll() {
     const revision = xepGachRevision;
+    const generation = xepGachGeneration;
     if (!xepGachPosting && !ended) {
       try {
-        const report = await signal("xep-gach", controller);
+        const report = await signal("xep-gach", activeController);
         if (!ended && revision === xepGachRevision) applyXepGachStatus(report);
       } catch {
         if (!ended && revision === xepGachRevision) {
@@ -130,26 +177,8 @@ function watchXepGach(controller) {
         }
       }
     }
-    if (!ended) xepGachTimer = setTimeout(poll, 750);
+    if (!ended && generation === xepGachGeneration) xepGachTimer = setTimeout(poll, 750);
   }
-  xepGachToggle.addEventListener("click", async () => {
-    if (xepGachToggle.disabled) return;
-    xepGachRevision++;
-    xepGachIntent = xepGachState !== "on";
-    xepGachError = undefined;
-    xepGachPosting = true;
-    renderXepGach();
-    try {
-      const report = await signal("xep-gach", controller, { enabled: xepGachIntent });
-      if (!ended) applyXepGachStatus(report);
-    } catch {
-      if (!ended) xepGachError = "Không gửi được lệnh Auto. Thử lại.";
-      xepGachIntent = undefined;
-    } finally {
-      xepGachPosting = false;
-      renderXepGach();
-    }
-  });
   poll();
 }
 
@@ -386,7 +415,9 @@ joinForm.addEventListener("submit", async event => {
 });
 
 async function enterSession(session, controller, standing) {
-  if (session.xepGach && !ended) watchXepGach(controller);
+  activeController = controller;
+  notice.textContent = "Đang chờ hình ảnh từ Ant Container…";
+  if (session.xepGach && !ended) watchXepGach();
   // Standing rooms are renewed by the app, so the first expiry does not apply;
   // the session ends when the phone stops sharing or the connection drops.
   if (!standing) {
@@ -516,13 +547,16 @@ for (const name of ["pointercancel", "lostpointercapture"]) {
 display.addEventListener("contextmenu", event => event.preventDefault());
 video.addEventListener("click", () => { if (video.paused && video.srcObject) video.play().catch(() => {}); });
 window.addEventListener("blur", cancelPointer);
-window.addEventListener("pagehide", () => end("Phiên đã đóng."));
+window.addEventListener("pagehide", () => { userEnded = true; end("Phiên đã đóng."); });
 window.addEventListener("hashchange", () => {
   if (new URLSearchParams(location.hash.slice(1)).has("key")) location.reload();
 });
 
 back.addEventListener("click", () => { cancelPointer(); send("back"); });
-disconnect.addEventListener("click", () => end(roomCode
-  ? "Đã ngắt điều khiển. Tải lại trang và nhập mã để kết nối lại."
-  : "Đã ngắt điều khiển. Tạo phiên mới trong Ant Container để kết nối lại."));
+disconnect.addEventListener("click", () => {
+  userEnded = true;
+  end(roomCode
+    ? "Đã ngắt điều khiển. Tải lại trang và nhập mã để kết nối lại."
+    : "Đã ngắt điều khiển. Tạo phiên mới trong Ant Container để kết nối lại.");
+});
 connect().catch(error => end(error.message || "Không kết nối được phiên điều khiển."));

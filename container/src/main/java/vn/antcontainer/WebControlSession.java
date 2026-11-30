@@ -103,6 +103,7 @@ final class WebControlSession {
     private volatile boolean inputEnabled;
     private volatile long lastIceCandidateAt;
     private volatile boolean usefulIceCandidate;
+    private volatile boolean relayCandidateSeen;
     private volatile int adaptiveScaleIndex;
     private volatile int statsHeadroomChecks;
     private volatile boolean gpuFramesReceived;
@@ -200,6 +201,7 @@ final class WebControlSession {
         deadline = sessionStartedAt + SESSION_TTL_MS;
         iceReady = new CountDownLatch(1);
         iceReadyMs = -1;
+        relayCandidateSeen = false;
         WebControlSignaling.Room room = null;
         EglBase egl = null;
         PeerConnectionFactory factory = null;
@@ -221,6 +223,7 @@ final class WebControlSession {
             LaunchDiagnostics.record("WebControl: session start region=" + regionId
                     + " transport=" + (room.httpsRelay ? (room.webSocket ? "https-ws" : "https-http") : "webrtc")
                     + " standing=" + (roomCode != null)
+                    + " iceServers=" + room.iceServers.size()
                     + " xepGach=" + room.xepGach);
             if (roomCode != null) {
                 WebControlSignaling.Room renewRoom = room;
@@ -868,6 +871,10 @@ final class WebControlSession {
             String sdp = candidate.sdp;
             if (sdp != null && (sdp.contains("typ relay") || sdp.contains("typ srflx"))) {
                 usefulIceCandidate = true;
+            }
+            if (sdp != null && sdp.contains("typ relay") && !relayCandidateSeen) {
+                relayCandidateSeen = true;
+                LaunchDiagnostics.record("WebControl: TURN relay candidate allocated region=" + regionId);
             }
         }
         @Override public void onIceCandidatesRemoved(IceCandidate[] candidates) {}
