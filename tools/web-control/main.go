@@ -42,7 +42,11 @@ type description struct {
 type session struct {
 	host, viewer, controller string
 	// code binds the session to a standing room code; empty for one-shot link sessions.
-	code                           string
+	code string
+	// keyID is the customer key that claimed the controller slot, if any;
+	// the renew handler reports when that key has lapsed so the host ends
+	// the in-progress session.
+	keyID                          string
 	expires                        time.Time
 	offer, answer                  *description
 	offerReady, answerReady, ended chan struct{}
@@ -59,6 +63,7 @@ type relay struct {
 	ice          []iceServer
 	turn         *turnSource
 	regions      *regionRegistry
+	keys         *keyStore
 	useHTTPS     bool
 }
 
@@ -81,6 +86,7 @@ func main() {
 	r := &relay{publisherKey: publisherKey, sessions: make(map[string]*session),
 		byCode: make(map[string]string), codeFails: make(map[string][]time.Time),
 		ice: []iceServer{}, regions: loadRegionRegistry(defaultRegionRegistryPath()),
+		keys:     loadKeyStore(defaultKeyStorePath()),
 		useHTTPS: *transport == "https"}
 	if raw := os.Getenv("ANT_WEB_ICE_SERVERS"); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &r.ice); err != nil || !validICE(r.ice) {
@@ -139,6 +145,20 @@ func (r *relay) handler() http.Handler {
 	mux.HandleFunc("POST /api/sessions", r.create)
 	mux.HandleFunc("POST /api/sessions/{id}/claim", r.claim)
 	mux.HandleFunc("POST /api/rooms/{code}/claim", r.claimByCode)
+	mux.HandleFunc("POST /api/keys/{key}/claim", r.claimByKey)
+	mux.HandleFunc("GET /api/admin/keys", r.adminListKeys)
+	mux.HandleFunc("POST /api/admin/keys", r.adminCreateKey)
+	mux.HandleFunc("POST /api/admin/keys/{id}/revoke", r.adminRevokeKey)
+	mux.HandleFunc("POST /api/admin/keys/{id}/extend", r.adminExtendKey)
+	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, q *http.Request) {
+		page, err := fs.ReadFile(assets, "web/admin.html")
+		if err != nil {
+			http.NotFound(w, q)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(page)
+	})
 	mux.HandleFunc("POST /api/sessions/{id}/renew", r.renew)
 	mux.HandleFunc("DELETE /api/sessions/{id}", r.stop)
 	mux.HandleFunc("GET /api/sessions/{id}/ready", r.httpsReady)
@@ -430,6 +450,7 @@ func (r *relay) claimByCode(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	s.controller = body.Controller
+	s.keyID = ""
 	if s.https != nil {
 		s.https.lastViewer = time.Now()
 	}
@@ -455,8 +476,15 @@ func (r *relay) renew(w http.ResponseWriter, q *http.Request) {
 	}
 	s.expires = time.Now().Add(sessionTTL)
 	expires := s.expires
+	keyID := s.keyID
 	r.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"expiresAt": expires.UnixMilli()})
+	info := map[string]any{"expiresAt": expires.UnixMilli()}
+	// A buyer whose key lapsed mid-session loses the stream: the host ends
+	// the attempt when its renewal reports the lapse.
+	if keyID != "" && (r.keys == nil || !r.keys.live(keyID)) {
+		info["controllerExpired"] = true
+	}
+	writeJSON(w, http.StatusOK, info)
 }
 
 func (r *relay) stop(w http.ResponseWriter, q *http.Request) {

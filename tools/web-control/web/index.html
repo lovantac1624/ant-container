@@ -16,13 +16,14 @@
         <h1>Điều khiển vùng</h1>
       </div>
       <p id="status" class="status" role="status" data-state="waiting">Đang kiểm tra phiên</p>
+      <p id="keytime" class="keytime" hidden></p>
     </header>
 
     <section class="join" id="join" hidden>
       <form id="join-form">
-        <label for="join-code">Mã truy cập của vùng</label>
+        <label for="join-code">Key hoặc mã truy cập của vùng</label>
         <div class="join-row">
-          <input id="join-code" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Dán mã từ Ant Container">
+          <input id="join-code" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Nhập key đã mua hoặc mã của vùng">
           <button id="join-submit" type="submit">Kết nối</button>
         </div>
         <p id="join-error" class="join-error" role="alert"></p>

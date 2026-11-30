@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ant Container — Quản lý key</title>
+<link rel="stylesheet" href="admin.css">
+</head>
+<body>
+<header>
+  <h1>Quản lý key truy cập</h1>
+  <button id="logout" type="button" hidden>Đăng xuất</button>
+</header>
+
+<section id="login">
+  <p>Nhập khóa tạo phiên (publisher key) để vào trang quản lý.</p>
+  <form id="login-form">
+    <input id="login-key" type="password" autocomplete="off" placeholder="Khóa tạo phiên">
+    <button type="submit">Đăng nhập</button>
+  </form>
+  <p id="login-error" class="error"></p>
+</section>
+
+<main id="app" hidden>
+  <section class="card">
+    <h2>Tạo key mới</h2>
+    <form id="create-form">
+      <label>Vùng
+        <input id="create-region" type="number" min="1" max="64" required>
+      </label>
+      <label>Số ngày
+        <input id="create-days" type="number" min="0.05" max="3660" step="any" value="30" required>
+      </label>
+      <label>Khách / ghi chú
+        <input id="create-note" type="text" maxlength="120" placeholder="Tên khách">
+      </label>
+      <button type="submit">Tạo key</button>
+    </form>
+    <div id="created" hidden>
+      <p>Key mới — gửi cho khách:</p>
+      <p><code id="created-key"></code> <button id="copy-key" type="button">Sao chép</button></p>
+      <p id="created-info" class="muted"></p>
+    </div>
+    <p id="create-error" class="error"></p>
+  </section>
+
+  <section class="card">
+    <h2>Danh sách key</h2>
+    <table>
+      <thead>
+        <tr><th>Key</th><th>Vùng</th><th>Khách</th><th>Hết hạn</th><th>Trạng thái</th><th>Dùng lần cuối</th><th>Thao tác</th></tr>
+      </thead>
+      <tbody id="keys-body"></tbody>
+    </table>
+    <p id="keys-empty" class="muted">Chưa có key nào.</p>
+  </section>
+
+  <section class="card">
+    <h2>Trạng thái vùng</h2>
+    <ul id="regions-list"></ul>
+  </section>
+</main>
+
+<script src="admin.js"></script>
+</body>
+</html>

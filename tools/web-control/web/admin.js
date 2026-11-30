@@ -1,0 +1,172 @@
+"use strict";
+
+const loginSection = document.getElementById("login");
+const appSection = document.getElementById("app");
+const logoutButton = document.getElementById("logout");
+const loginForm = document.getElementById("login-form");
+const loginKey = document.getElementById("login-key");
+const loginError = document.getElementById("login-error");
+const createForm = document.getElementById("create-form");
+const createRegion = document.getElementById("create-region");
+const createDays = document.getElementById("create-days");
+const createNote = document.getElementById("create-note");
+const createError = document.getElementById("create-error");
+const createdBox = document.getElementById("created");
+const createdKey = document.getElementById("created-key");
+const createdInfo = document.getElementById("created-info");
+const copyKey = document.getElementById("copy-key");
+const keysBody = document.getElementById("keys-body");
+const keysEmpty = document.getElementById("keys-empty");
+const regionsList = document.getElementById("regions-list");
+
+const STATUS_LABEL = { active: "Đang hiệu lực", expired: "Hết hạn", revoked: "Đã thu hồi" };
+let publisherKey = "";
+try { publisherKey = localStorage.getItem("ant-admin-key") ?? ""; } catch { /* storage unavailable */ }
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {
+    ...options,
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${publisherKey}`, ...(options.headers ?? {}) },
+  });
+  if (response.status === 401) {
+    showLogin("Khóa tạo phiên không đúng.");
+    throw new Error("unauthorized");
+  }
+  if (!response.ok) throw new Error((await response.text()).trim() || `HTTP ${response.status}`);
+  return response.json();
+}
+
+function showLogin(message = "") {
+  loginSection.hidden = false;
+  appSection.hidden = true;
+  logoutButton.hidden = true;
+  loginError.textContent = message;
+}
+
+function showApp() {
+  loginSection.hidden = true;
+  appSection.hidden = false;
+  logoutButton.hidden = false;
+}
+
+function fmtTime(ms) {
+  return ms ? new Date(ms).toLocaleString("vi-VN") : "—";
+}
+
+async function refresh() {
+  const [{ keys }, regionsData] = await Promise.all([
+    api("/api/admin/keys"),
+    api("/api/regions").catch(() => ({ regions: [] })),
+  ]);
+  keysBody.replaceChildren();
+  keysEmpty.hidden = keys.length > 0;
+  for (const entry of keys) {
+    const row = document.createElement("tr");
+    const extendDays = document.createElement("input");
+    extendDays.type = "number";
+    extendDays.min = "0.05";
+    extendDays.step = "any";
+    extendDays.value = "30";
+    const extendButton = document.createElement("button");
+    extendButton.type = "button";
+    extendButton.className = "secondary";
+    extendButton.textContent = "Gia hạn";
+    extendButton.addEventListener("click", async () => {
+      extendButton.disabled = true;
+      try {
+        await api(`/api/admin/keys/${encodeURIComponent(entry.id)}/extend`, {
+          method: "POST", body: JSON.stringify({ days: Number(extendDays.value) || 30 }),
+        });
+        await refresh();
+      } catch { extendButton.disabled = false; }
+    });
+    const revokeButton = document.createElement("button");
+    revokeButton.type = "button";
+    revokeButton.className = "danger";
+    revokeButton.textContent = "Thu hồi";
+    revokeButton.disabled = entry.status === "revoked";
+    revokeButton.addEventListener("click", async () => {
+      if (!confirm(`Thu hồi key ${entry.key} của vùng ${entry.region}? Khách sẽ bị ngắt và không vào lại được.`)) return;
+      revokeButton.disabled = true;
+      try {
+        await api(`/api/admin/keys/${encodeURIComponent(entry.id)}/revoke`, { method: "POST", body: "{}" });
+        await refresh();
+      } catch { revokeButton.disabled = false; }
+    });
+    const actions = document.createElement("td");
+    actions.className = "actions";
+    actions.append(extendDays, extendButton, revokeButton);
+    const status = document.createElement("span");
+    status.className = `status-${entry.status}`;
+    status.textContent = STATUS_LABEL[entry.status] ?? entry.status;
+    const keyCell = document.createElement("td");
+    const code = document.createElement("code");
+    code.textContent = entry.key;
+    keyCell.append(code);
+    const cells = [keyCell,
+      Object.assign(document.createElement("td"), { textContent: String(entry.region) }),
+      Object.assign(document.createElement("td"), { textContent: entry.note || "—" }),
+      Object.assign(document.createElement("td"), { textContent: fmtTime(entry.expiresAt) }),
+      (() => { const td = document.createElement("td"); td.append(status); return td; })(),
+      Object.assign(document.createElement("td"), { textContent: fmtTime(entry.lastUsedAt) }),
+      actions];
+    row.append(...cells);
+    keysBody.append(row);
+  }
+  regionsList.replaceChildren();
+  for (const region of regionsData.regions ?? []) {
+    if (!region.live && !region.name) continue;
+    const item = document.createElement("li");
+    item.textContent = `Vùng ${region.region}${region.name ? ` — ${region.name}` : ""}: ${region.live ? "ĐANG TRỰC TUYẾN" : "chưa mở trong app"}`;
+    regionsList.append(item);
+  }
+  if (!regionsList.children.length) {
+    const item = document.createElement("li");
+    item.textContent = "Chưa có vùng nào.";
+    regionsList.append(item);
+  }
+}
+
+loginForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  publisherKey = loginKey.value.trim();
+  if (!publisherKey) return;
+  try {
+    await api("/api/admin/keys");
+    try { localStorage.setItem("ant-admin-key", publisherKey); } catch { /* storage unavailable */ }
+    showApp();
+    await refresh();
+  } catch { /* api already showed the login error */ }
+});
+
+logoutButton.addEventListener("click", () => {
+  publisherKey = "";
+  try { localStorage.removeItem("ant-admin-key"); } catch { /* storage unavailable */ }
+  showLogin();
+});
+
+createForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  createError.textContent = "";
+  try {
+    const entry = await api("/api/admin/keys", {
+      method: "POST",
+      body: JSON.stringify({ region: Number(createRegion.value), days: Number(createDays.value), note: createNote.value.trim() }),
+    });
+    createdKey.textContent = entry.key;
+    createdInfo.textContent = `Vùng ${entry.region} — hết hạn ${fmtTime(entry.expiresAt)} — Link vào thẳng: ${location.origin}/#k=${entry.key}`;
+    createdBox.hidden = false;
+    await refresh();
+  } catch (error) {
+    createError.textContent = error.message || "Không tạo được key.";
+  }
+});
+
+copyKey.addEventListener("click", () => {
+  navigator.clipboard?.writeText(createdKey.textContent).catch(() => {});
+});
+
+if (publisherKey) {
+  api("/api/admin/keys").then(() => { showApp(); return refresh(); }).catch(() => {});
+}
+setInterval(() => { if (!appSection.hidden) refresh().catch(() => {}); }, 20_000);

@@ -104,6 +104,9 @@ final class WebControlSession {
     private volatile boolean inputEnabled;
     private volatile long lastIceCandidateAt;
     private volatile boolean usefulIceCandidate;
+    // Set by the renew loop when the relay reports the controlling customer
+    // key has expired or been revoked; the capture loops then end the session.
+    private volatile boolean keyLapsed;
     private volatile boolean relayCandidateSeen;
     private volatile boolean turnConfigured;
     private volatile int adaptiveScaleIndex;
@@ -182,7 +185,13 @@ final class WebControlSession {
                 return;
             }
             if (stopped.get() || activeRoom != room) return;
-            if (signaling.renew(room)) {
+            int renewResult = signaling.renew(room);
+            if (renewResult == WebControlSignaling.RENEW_KEY_LAPSED) {
+                keyLapsed = true;
+                LaunchDiagnostics.record("WebControl: customer key lapsed, ending session region=" + regionId);
+                return;
+            }
+            if (renewResult == WebControlSignaling.RENEW_OK) {
                 deadline = SystemClock.elapsedRealtime() + SESSION_TTL_MS;
                 LaunchDiagnostics.recordThrottled("webcontrol-renew-ok",
                         "WebControl: room renewed region=" + regionId, 60_000);
@@ -206,6 +215,7 @@ final class WebControlSession {
         relayCandidateSeen = false;
         turnConfigured = false;
         usefulIceCandidate = false;
+        keyLapsed = false;
         WebControlSignaling.Room room = null;
         EglBase egl = null;
         PeerConnectionFactory factory = null;
@@ -661,6 +671,7 @@ final class WebControlSession {
 
     private void requireDisplay() throws IOException {
         if (stopped.get()) throw new IOException(stopReason);
+        if (keyLapsed) throw new IOException("Key của khách đã hết hạn hoặc bị thu hồi.");
         if (SystemClock.elapsedRealtime() >= deadline) throw new IOException("Phiên điều khiển đã hết hạn.");
         if (DataBackupManager.areRegionsSuspended() || !display.isCurrent()) {
             throw new IOException("Màn ảo của vùng đã đóng hoặc thay đổi.");

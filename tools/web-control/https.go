@@ -210,6 +210,7 @@ func (r *relay) disconnectViewer(w http.ResponseWriter, q *http.Request) {
 		// Standing room: the viewer leaving frees the controller slot, but the
 		// host keeps the room alive for the next visit.
 		s.controller = ""
+		s.keyID = ""
 	} else {
 		r.remove(id, s)
 	}

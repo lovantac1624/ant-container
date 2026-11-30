@@ -1,0 +1,159 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+func keyRelay(t *testing.T) *relay {
+	t.Helper()
+	r := roomRelay()
+	r.regions = loadRegionRegistry(t.TempDir() + "/ant-rooms.json")
+	r.keys = loadKeyStore(t.TempDir() + "/ant-keys.json")
+	return r
+}
+
+func decodeBody(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
+	t.Helper()
+	var value map[string]any
+	if err := json.NewDecoder(w.Body).Decode(&value); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	return value
+}
+
+// liveRoom registers a region code and opens a standing session bound to it,
+// returning the session id and host token.
+func liveRoom(t *testing.T, r *relay, h http.Handler, region int) (string, string) {
+	t.Helper()
+	code, err := r.regions.codeFor(region, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := roomRequest(t, h, "POST", "/api/sessions", r.publisherKey, code, nil, http.StatusCreated)
+	info := decodeBody(t, w)
+	return info["id"].(string), info["hostToken"].(string)
+}
+
+func TestCustomerKeyClaimAndRenewFlag(t *testing.T) {
+	r := keyRelay(t)
+	h := r.handler()
+	sessionID, hostToken := liveRoom(t, r, h, 5)
+	controller, err := newToken(32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := newToken(32)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Admin creates a one-day key for region 5.
+	w := roomRequest(t, h, "POST", "/api/admin/keys", r.publisherKey, "",
+		map[string]any{"region": 5, "days": 1, "note": "khach A"}, http.StatusCreated)
+	created := decodeBody(t, w)
+	keyID := created["id"].(string)
+	formatted := created["key"].(string)
+
+	// The buyer claims with the formatted (dashed) key as printed.
+	w = roomRequest(t, h, "POST", "/api/keys/"+formatted+"/claim", "", "",
+		map[string]string{"controller": controller}, http.StatusOK)
+	claim := decodeBody(t, w)
+	if claim["id"] != sessionID {
+		t.Fatalf("claim returned session %v, want %v", claim["id"], sessionID)
+	}
+	if _, ok := claim["keyExpiresAt"]; !ok {
+		t.Fatal("claim response is missing keyExpiresAt")
+	}
+
+	// A second browser cannot take the slot while the buyer holds it.
+	roomRequest(t, h, "POST", "/api/keys/"+formatted+"/claim", "", "",
+		map[string]string{"controller": other}, http.StatusConflict)
+
+	// Renewal is quiet while the key is live.
+	w = roomRequest(t, h, "POST", "/api/sessions/"+sessionID+"/renew", hostToken, "", nil, http.StatusOK)
+	if renewed := decodeBody(t, w); renewed["controllerExpired"] == true {
+		t.Fatal("renew flagged a live customer key as expired")
+	}
+
+	// Revoking the key blocks new claims and flags the next renewal so the
+	// host ends the in-progress session.
+	roomRequest(t, h, "POST", "/api/admin/keys/"+keyID+"/revoke", r.publisherKey, "", nil, http.StatusOK)
+	roomRequest(t, h, "POST", "/api/keys/"+formatted+"/claim", "", "",
+		map[string]string{"controller": other}, http.StatusForbidden)
+	w = roomRequest(t, h, "POST", "/api/sessions/"+sessionID+"/renew", hostToken, "", nil, http.StatusOK)
+	if renewed := decodeBody(t, w); renewed["controllerExpired"] != true {
+		t.Fatal("renew did not flag the revoked customer key")
+	}
+}
+
+func TestCustomerKeyExpiredUnknownAndOffline(t *testing.T) {
+	r := keyRelay(t)
+	h := r.handler()
+	controller, err := newToken(32)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// An already-lapsed key is refused as expired, not as a wrong guess.
+	lapsed, err := r.keys.create(5, "het han", -time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roomRequest(t, h, "POST", "/api/keys/"+lapsed.Key+"/claim", "", "",
+		map[string]string{"controller": controller}, http.StatusForbidden)
+
+	// A valid key for an offline region stays 404 without ever locking the
+	// buyer out, however often they retry while the region is down.
+	offline, err := r.keys.create(6, "chua mo", 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < codeFailLimit+3; i++ {
+		roomRequest(t, h, "POST", "/api/keys/"+offline.Key+"/claim", "", "",
+			map[string]string{"controller": controller}, http.StatusNotFound)
+	}
+
+	// Unknown keys still count toward the guess lockout.
+	unknown, err := newKeyString()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < codeFailLimit; i++ {
+		roomRequest(t, h, "POST", "/api/keys/"+unknown+"/claim", "", "",
+			map[string]string{"controller": controller}, http.StatusNotFound)
+	}
+	roomRequest(t, h, "POST", "/api/keys/"+unknown+"/claim", "", "",
+		map[string]string{"controller": controller}, http.StatusTooManyRequests)
+}
+
+func TestAdminKeysRequirePublisherAndExtend(t *testing.T) {
+	r := keyRelay(t)
+	h := r.handler()
+
+	roomRequest(t, h, "GET", "/api/admin/keys", "", "", nil, http.StatusUnauthorized)
+	roomRequest(t, h, "POST", "/api/admin/keys", "", "",
+		map[string]any{"region": 5, "days": 1}, http.StatusUnauthorized)
+
+	w := roomRequest(t, h, "POST", "/api/admin/keys", r.publisherKey, "",
+		map[string]any{"region": 5, "days": 1, "note": ""}, http.StatusCreated)
+	created := decodeBody(t, w)
+	keyID := created["id"].(string)
+	before := created["expiresAt"].(float64)
+
+	w = roomRequest(t, h, "POST", "/api/admin/keys/"+keyID+"/extend", r.publisherKey, "",
+		map[string]any{"days": 7}, http.StatusOK)
+	extended := decodeBody(t, w)
+	if extended["expiresAt"].(float64) <= before {
+		t.Fatal("extend did not move the expiry forward")
+	}
+
+	w = roomRequest(t, h, "GET", "/api/admin/keys", r.publisherKey, "", nil, http.StatusOK)
+	list := decodeBody(t, w)
+	if keys := list["keys"].([]any); len(keys) != 1 {
+		t.Fatalf("admin list has %d keys, want 1", len(keys))
+	}
+}

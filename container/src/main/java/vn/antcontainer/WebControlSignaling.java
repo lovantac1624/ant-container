@@ -116,12 +116,22 @@ final class WebControlSignaling {
         return code != null && code.matches("[A-Za-z0-9_-]{16,64}") ? code : null;
     }
 
-    /** Extends a standing room's server-side expiry; false once the room is gone. */
-    boolean renew(Room room) {
+    static final int RENEW_FAILED = 0;
+    static final int RENEW_OK = 1;
+    static final int RENEW_KEY_LAPSED = 2;
+
+    /**
+     * Extends a standing room's server-side expiry. RENEW_KEY_LAPSED when the
+     * customer key currently controlling the room expired or was revoked, so
+     * the host can end the in-progress session.
+     */
+    int renew(Room room) {
         try {
-            return request("POST", room.endpoint + "/renew", room.hostToken, null) != null;
+            JSONObject value = request("POST", room.endpoint + "/renew", room.hostToken, null);
+            if (value == null) return RENEW_FAILED;
+            return value.optBoolean("controllerExpired") ? RENEW_KEY_LAPSED : RENEW_OK;
         } catch (IOException | JSONException error) {
-            return false;
+            return RENEW_FAILED;
         }
     }
 

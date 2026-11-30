@@ -92,6 +92,17 @@ func (g *regionRegistry) codeFor(region int, name string) (string, error) {
 	return code, nil
 }
 
+// codeOf returns the region's code without creating one.
+func (g *regionRegistry) codeOf(region int) (string, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	entry, ok := g.byRegion[region]
+	if !ok {
+		return "", false
+	}
+	return entry.Code, true
+}
+
 // knownCode reports whether code belongs to some region in the registry,
 // regardless of whether that region is currently live.
 func (g *regionRegistry) knownCode(code string) bool {

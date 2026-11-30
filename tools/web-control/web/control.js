@@ -15,9 +15,12 @@ const joinForm = document.getElementById("join-form");
 const joinCode = document.getElementById("join-code");
 const joinError = document.getElementById("join-error");
 const joinSubmit = document.getElementById("join-submit");
-let { id, key, code } = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+const keyTime = document.getElementById("keytime");
+let { id, key, code, k } = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
 // Standing-room state: set when this page claimed a room by access code.
 let roomCode, activeController;
+// Customer-key state: set when this page claimed a region with a bought key.
+let customerKey, keyExpiresAt = 0, keyTimer, keyEndTimer;
 let aborter = new AbortController();
 let userEnded = false;
 let reconnectAttempts = 0;
@@ -56,7 +59,7 @@ function end(message) {
   if (ended) return;
   cancelPointer();
   ended = true;
-  if (roomCode && id && activeController) {
+  if ((roomCode || customerKey) && id && activeController) {
     // Free the standing room's controller slot so the next visit can claim it;
     // the room itself stays alive on the phone. keepalive lets this finish
     // even when end() runs from pagehide.
@@ -67,6 +70,9 @@ function end(message) {
   aborter.abort();
   clearTimeout(expiryTimer);
   clearTimeout(disconnectTimer);
+  clearInterval(keyTimer);
+  clearTimeout(keyEndTimer);
+  keyTime.hidden = true;
   clearTimeout(xepGachTimer);
   clearTimeout(reconnectTimer);
   xepGachGeneration++;
@@ -85,7 +91,7 @@ function end(message) {
   setStatus("ended", "Đã ngắt kết nối");
   notice.textContent = message;
   notice.hidden = false;
-  if (roomCode && !userEnded) {
+  if ((roomCode || customerKey) && !userEnded) {
     // Standing room: the phone keeps the room alive and rotates to a fresh
     // session whenever an attempt dies, so re-claim by code and carry on
     // instead of leaving the viewer stranded on a dead session id.
@@ -98,20 +104,27 @@ function end(message) {
       setStatus("waiting", "Nhập mã truy cập để kết nối");
       notice.textContent = "Không tự kết nối lại được. Kiểm tra vùng còn đang chia sẻ rồi nhập lại mã ở ô phía trên.";
       join.hidden = false;
-      try { joinCode.value = localStorage.getItem("ant-room-code") ?? ""; } catch { /* storage unavailable */ }
+      try { joinCode.value = customerKey ?? localStorage.getItem("ant-room-code") ?? ""; } catch { /* storage unavailable */ }
       joinCode.focus();
       return;
     }
     const delay = Math.min(30_000, 2_500 * 2 ** reconnectAttempts);
     reconnectAttempts++;
     setStatus("waiting", "Đang nối lại…");
-    notice.textContent = "Mất kết nối. Đang tự kết nối lại bằng mã vùng…";
+    notice.textContent = customerKey ? "Mất kết nối. Đang tự kết nối lại bằng key…" : "Mất kết nối. Đang tự kết nối lại bằng mã vùng…";
     disconnect.disabled = false;
     reconnectTimer = setTimeout(() => {
       if (userEnded || !ended) return;
       ended = false;
       aborter = new AbortController();
-      claimByCode(roomCode).catch(error => {
+      const reclaim = customerKey ? claimByKey(customerKey) : claimByCode(roomCode);
+      reclaim.catch(error => {
+        if (error.keyDead) {
+          // A lapsed key never comes back by retrying: stop for good.
+          customerKey = null;
+          if (!ended) end(error.message);
+          return;
+        }
         if (!ended) end(error.message || "Không kết nối lại được.");
       });
     }, delay);
@@ -378,6 +391,20 @@ async function connect() {
     end("Mở liên kết điều khiển được tạo từ Ant Container.");
     return;
   }
+  if (k) {
+    // Direct customer link (/#k=<key>): enter straight away; fall back to
+    // the form, prefilled with the key, when the region is not live yet.
+    try {
+      await claimByKey(k.toUpperCase().replace(/[\s-]/g, ""));
+      history.replaceState(null, "", location.pathname);
+      return;
+    } catch (error) {
+      showJoinForm();
+      joinCode.value = k;
+      joinError.textContent = error.message;
+      return;
+    }
+  }
   if (code) {
     // Direct region link (the Windows launcher prints one per region): enter
     // straight away; fall back to the code form when the room is not live.
@@ -399,7 +426,7 @@ function showJoinForm() {
   notice.textContent = "Khi vùng đã bật chế độ thường trực trong Ant Container, nhập mã của vùng để xem và điều khiển.";
   notice.hidden = false;
   join.hidden = false;
-  try { joinCode.value = localStorage.getItem("ant-room-code") ?? ""; } catch { /* storage unavailable */ }
+  try { joinCode.value = localStorage.getItem("ant-customer-key") ?? localStorage.getItem("ant-room-code") ?? ""; } catch { /* storage unavailable */ }
   if (joinCode.value) joinCode.select();
   joinCode.focus();
 }
@@ -429,15 +456,82 @@ async function claimByCode(code) {
   await enterSession(session, controller, true);
 }
 
-joinForm.addEventListener("submit", async event => {
-  event.preventDefault();
-  // Copying a code out of a console window can smuggle in spaces and line
-  // breaks; the code itself never contains whitespace.
-  const code = joinCode.value.replace(/\s+/g, "");
-  if (!/^[\w-]{16,64}$/.test(code)) {
-    joinError.textContent = "Mã truy cập gồm 16–64 ký tự chữ, số, dấu - hoặc _.";
+async function claimByKey(keyValue) {
+  const controller = controllerToken();
+  const response = await fetch(`/api/keys/${encodeURIComponent(keyValue)}/claim`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ controller }), signal: aborter.signal,
+  });
+  if (response.status === 404) {
+    const offline = new Error("Vùng của key này đang ngoại tuyến. Đợi vùng mở chia sẻ rồi thử lại.");
+    offline.offline = true;
+    throw offline;
+  }
+  if (response.status === 403) {
+    const text = await response.text();
+    const dead = new Error(text.includes("revoked")
+      ? "Key đã bị thu hồi. Liên hệ người bán để được hỗ trợ."
+      : "Key đã hết hạn. Gia hạn key để chơi tiếp.");
+    dead.keyDead = true;
+    throw dead;
+  }
+  if (response.status === 429) throw new Error("Bạn đã thử quá nhiều lần. Đợi ít phút rồi thử lại.");
+  if (response.status === 409) throw new Error("Vùng này đang có người khác điều khiển.");
+  if (!response.ok) throw new Error("Không kết nối được tới máy chủ.");
+  const session = await response.json();
+  id = session.id;
+  customerKey = keyValue;
+  keyExpiresAt = session.keyExpiresAt ?? 0;
+  reconnectAttempts = 0;
+  activeController = controller;
+  try { localStorage.setItem("ant-customer-key", keyValue); } catch { /* storage unavailable */ }
+  join.hidden = true;
+  disconnect.disabled = false;
+  await enterSession(session, controller, true);
+  startKeyCountdown();
+}
+
+function formatRemaining(ms) {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes >= 60 * 24) return `${Math.floor(minutes / (60 * 24))} ngày ${Math.floor((minutes % (60 * 24)) / 60)} giờ`;
+  if (minutes >= 60) return `${Math.floor(minutes / 60)} giờ ${minutes % 60} phút`;
+  return `${Math.max(1, minutes)} phút`;
+}
+
+function startKeyCountdown() {
+  clearInterval(keyTimer);
+  clearTimeout(keyEndTimer);
+  if (!keyExpiresAt) {
+    keyTime.hidden = true;
     return;
   }
+  const update = () => {
+    const left = keyExpiresAt - Date.now();
+    if (left <= 0) return;
+    keyTime.hidden = false;
+    keyTime.textContent = `Key còn hiệu lực: ${formatRemaining(left)}`;
+  };
+  update();
+  keyTimer = setInterval(update, 15_000);
+  keyEndTimer = setTimeout(() => {
+    if (!ended) end("Key đã hết hạn. Gia hạn key để chơi tiếp.");
+  }, Math.max(0, keyExpiresAt - Date.now()));
+}
+
+joinForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  // Copying a credential out of a console window can smuggle in spaces and
+  // line breaks; neither keys nor codes contain whitespace. A bought key is
+  // 12 characters from a confusion-free alphabet (typed with or without its
+  // display dashes); a region code is a long token.
+  const raw = joinCode.value.replace(/\s+/g, "");
+  const keyCandidate = raw.toUpperCase().replace(/-/g, "");
+  const isKey = /^[A-HJ-KM-NP-Z2-9]{12}$/.test(keyCandidate);
+  if (!isKey && !/^[\w-]{16,64}$/.test(raw)) {
+    joinError.textContent = "Key gồm 12 ký tự (dạng XXXX-XXXX-XXXX); mã vùng gồm 16–64 ký tự chữ, số, dấu - hoặc _.";
+    return;
+  }
+  const claim = isKey ? () => claimByKey(keyCandidate) : () => claimByCode(raw);
   joinError.textContent = "";
   joinSubmit.disabled = true;
   reconnectAttempts = 0;
@@ -448,7 +542,7 @@ joinForm.addEventListener("submit", async event => {
     const waitDeadline = Date.now() + 90_000;
     for (;;) {
       try {
-        await claimByCode(code);
+        await claim();
         break;
       } catch (error) {
         if (!error.offline || ended || Date.now() >= waitDeadline) throw error;
@@ -459,7 +553,7 @@ joinForm.addEventListener("submit", async event => {
     }
   } catch (error) {
     if (ended) return;
-    if (roomCode) {
+    if (roomCode || customerKey) {
       end(error.message || "Không kết nối được phiên điều khiển.");
       return;
     }
@@ -611,7 +705,7 @@ window.addEventListener("hashchange", () => {
 back.addEventListener("click", () => { cancelPointer(); send("back"); });
 disconnect.addEventListener("click", () => {
   userEnded = true;
-  end(roomCode
+  end(roomCode || customerKey
     ? "Đã ngắt điều khiển. Tải lại trang và nhập mã để kết nối lại."
     : "Đã ngắt điều khiển. Tạo phiên mới trong Ant Container để kết nối lại.");
 });
