@@ -578,6 +578,20 @@ public final class FloatingSettingsDialog {
         webControlLp.topMargin = Math.round(8 * density);
         root.addView(webControlCard, webControlLp);
 
+        LinearLayout storageCard = buildActionCard(
+                dialogCtx,
+                "Dung lượng từng vùng",
+                "Bấm để xem mỗi vùng đang chiếm bao nhiêu bộ nhớ trong máy",
+                "#93C5FD",
+                "#1B2740",
+                "#2E4566",
+                density,
+                () -> showRegionStorage(dialogCtx, appCtx, useOverlay));
+        LinearLayout.LayoutParams storageLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        storageLp.topMargin = Math.round(8 * density);
+        root.addView(storageCard, storageLp);
+
         AlertDialog dialog = new AlertDialog.Builder(dialogCtx)
                 .setTitle("Cài đặt")
                 .setView(scrollView)
@@ -600,6 +614,104 @@ public final class FloatingSettingsDialog {
             LaunchDiagnostics.record("FloatingSettingsDialog show failed: "
                     + err.getClass().getSimpleName() + ": " + err.getMessage());
         }
+    }
+
+    private static void showRegionStorage(Context dialogCtx, Context appCtx, boolean useOverlay) {
+        float density = dialogCtx.getResources().getDisplayMetrics().density;
+        int pad = Math.round(14 * density);
+
+        ScrollView scrollView = new ScrollView(dialogCtx);
+        LinearLayout root = new LinearLayout(dialogCtx);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(pad, Math.round(8 * density), pad, Math.round(4 * density));
+        scrollView.addView(root);
+
+        TextView totalText = new TextView(dialogCtx);
+        totalText.setText("Tổng: Đang tính…");
+        totalText.setTextColor(Color.WHITE);
+        totalText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        totalText.setTypeface(Typeface.DEFAULT_BOLD);
+        totalText.setPadding(0, 0, 0, Math.round(8 * density));
+        root.addView(totalText);
+
+        java.util.List<Integer> regionIds = RegionSessionCoordinator.getAllCreatedRegions(appCtx);
+        java.util.List<TextView> sizeViews = new java.util.ArrayList<>();
+        if (regionIds.isEmpty()) {
+            TextView empty = new TextView(dialogCtx);
+            empty.setText("Chưa có vùng nào");
+            empty.setTextColor(Color.parseColor("#94A3B8"));
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            root.addView(empty);
+            totalText.setText("Tổng: 0 B");
+        }
+        for (int regionId : regionIds) {
+            LinearLayout row = new LinearLayout(dialogCtx);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, Math.round(5 * density), 0, Math.round(5 * density));
+
+            TextView nameView = new TextView(dialogCtx);
+            nameView.setText(RegionSessionCoordinator.getRegionName(
+                    appCtx, regionId, "ACC " + regionId) + "  ·  Vùng " + regionId);
+            nameView.setTextColor(Color.parseColor("#E2E8F0"));
+            nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            row.addView(nameView, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView sizeView = new TextView(dialogCtx);
+            sizeView.setText("Đang tính…");
+            sizeView.setTextColor(Color.parseColor("#94A3B8"));
+            sizeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            sizeView.setTypeface(Typeface.DEFAULT_BOLD);
+            row.addView(sizeView);
+            sizeViews.add(sizeView);
+            root.addView(row);
+        }
+
+        AlertDialog dialog = new AlertDialog.Builder(dialogCtx)
+                .setTitle("Dung lượng từng vùng")
+                .setView(scrollView)
+                .setPositiveButton("Đóng", null)
+                .create();
+        if (useOverlay && dialog.getWindow() != null) {
+            dialog.getWindow().setType(AutoClickUiKit.getOverlayWindowType());
+        }
+        final java.util.concurrent.atomic.AtomicBoolean cancelled =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        dialog.setOnDismissListener(d -> cancelled.set(true));
+        try {
+            dialog.show();
+        } catch (Throwable err) {
+            LaunchDiagnostics.record("Region storage dialog show failed: "
+                    + err.getClass().getSimpleName() + ": " + err.getMessage());
+            return;
+        }
+        if (regionIds.isEmpty()) {
+            return;
+        }
+        LaunchDiagnostics.runBackground("region-storage", () -> {
+            long total = 0L;
+            for (int i = 0; i < regionIds.size(); i++) {
+                if (cancelled.get()) {
+                    return;
+                }
+                long bytes = RegionStorageStats.sizeBytes(appCtx, regionIds.get(i));
+                total += bytes;
+                final TextView sizeView = sizeViews.get(i);
+                final String sizeText = RegionStorageStats.formatSize(bytes);
+                final long totalSoFar = total;
+                final boolean done = i == regionIds.size() - 1;
+                sizeView.post(() -> {
+                    if (cancelled.get()) {
+                        return;
+                    }
+                    sizeView.setText(sizeText);
+                    sizeView.setTextColor(Color.parseColor("#38BDF8"));
+                    totalText.setText("Tổng: " + RegionStorageStats.formatSize(totalSoFar)
+                            + (done ? "" : " …"));
+                });
+            }
+        });
     }
 
     private static LinearLayout buildCardContainer(Context ctx, String fillHex, String strokeHex,
