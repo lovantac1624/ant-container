@@ -315,7 +315,7 @@ final class WebControlSession {
                 if (transientFailure()) {
                     // Standing mode: the outer loop recreates the room instead of ending.
                     stopReason = "Mất kết nối: " + error.getMessage();
-                    LaunchDiagnostics.recordThrottled("webcontrol-standing-retry",
+                    LaunchDiagnostics.recordThrottled("webcontrol-standing-retry-" + regionId,
                             "WebControl: standing attempt failed region=" + regionId + ": " + error.getMessage(), 60_000);
                 } else {
                     stop(error.getMessage());
@@ -329,7 +329,7 @@ final class WebControlSession {
             if (!stopped.get()) {
                 if (transientFailure()) {
                     stopReason = "Mất kết nối, đang thử lại…";
-                    LaunchDiagnostics.recordThrottled("webcontrol-standing-retry",
+                    LaunchDiagnostics.recordThrottled("webcontrol-standing-retry-" + regionId,
                             "WebControl: standing attempt failed region=" + regionId + ": " + error.getClass().getSimpleName(), 60_000);
                 } else {
                     stop("Không mở được phiên điều khiển. Kiểm tra kết nối và máy chủ.");
