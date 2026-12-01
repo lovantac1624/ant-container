@@ -187,10 +187,12 @@ final class RegionWatchdog {
             }
             if (state.deadSinceMs == 0L) {
                 state.deadSinceMs = now;
+                long lastAct = RegionMemoryOptimizer.lastGameActivityMs(regionId);
+                long ageSec = lastAct > 0L
+                        ? (SystemClock.uptimeMillis() - lastAct) / 1000L : -1L;
                 LaunchDiagnostics.record("Watchdog: region=" + regionId
                         + " game not running; watching before restart"
-                        + " (lastGameActivityMs="
-                        + RegionMemoryOptimizer.lastGameActivityMs(regionId) + ")");
+                        + " (lastGameActivityAgeSec=" + ageSec + ")");
                 continue;
             }
             if (now - state.deadSinceMs < DEAD_SUSTAIN_MS) {

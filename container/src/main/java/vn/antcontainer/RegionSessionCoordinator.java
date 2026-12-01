@@ -366,6 +366,39 @@ final class RegionSessionCoordinator {
         LaunchDiagnostics.record("Region removed from running list: region=" + region + "; task=" + taskId);
         final Context appCtx = resolveAppContext(context);
         sHandler.post(() -> notifyUi(appCtx, false, appCtx != null));
+        // Guest-exit teardown for VD regions. The classic path's window
+        // IS the guest task's window, so unregistering ends it; a VD
+        // region's overlay/fullscreen window is a separate host window
+        // that nothing closed when the guest game finished its last
+        // activity - it stayed open forever on the frozen last frame
+        // ("bam thoat trong game nhung vung khong dong"). Close it the
+        // same way closeSingleWindow does. Posted + revision-gated so a
+        // region reopened in the meantime is never torn down, and the
+        // VD close paths' own unregister calls no-op (entry already
+        // gone, isRunning already false by then).
+        if (vn.antcontainer.virtualdisplay.RegionFullscreenActivity.isRunning(region)
+                || vn.antcontainer.virtualdisplay.VirtualDisplayOverlayWindow.isRunning(region)) {
+            final long revAtUnregister = sWindowState.revision(region);
+            sHandler.post(() -> {
+                if (!sWindowState.canRemove(region, revAtUnregister,
+                        android.os.SystemClock.uptimeMillis())) {
+                    return;
+                }
+                if (sWindows.containsKey(region)) {
+                    return;
+                }
+                if (vn.antcontainer.virtualdisplay.RegionFullscreenActivity.isRunning(region)) {
+                    vn.antcontainer.virtualdisplay.RegionFullscreenActivity.close(region);
+                    LaunchDiagnostics.record(
+                            "Region fullscreen closed after guest exit: region=" + region);
+                } else if (vn.antcontainer.virtualdisplay.VirtualDisplayOverlayWindow
+                        .isRunning(region)) {
+                    vn.antcontainer.virtualdisplay.VirtualDisplayOverlayWindow.close(region);
+                    LaunchDiagnostics.record(
+                            "Region window closed after guest exit: region=" + region);
+                }
+            });
+        }
     }
 
     static int resolveActiveRegion(Map<Integer, FloatingBubbleManager.WindowEntry> runningWindows,
