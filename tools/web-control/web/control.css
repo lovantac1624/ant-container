@@ -47,8 +47,14 @@ h1 { margin: 0; font-size: clamp(1.55rem, 4vw, 2.35rem); letter-spacing: -.035em
 .workspace.pseudo-fullscreen .display { flex: 1; height: auto; min-height: 0; }
 /* In fullscreen the buttons float over the picture's bottom edge
    instead of taking a row of their own, so the game gets the full
-   height of the screen. */
-.workspace:fullscreen .controls, .workspace:-webkit-full-screen .controls, .workspace.pseudo-fullscreen .controls { position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; border-top: 0; background: rgba(24, 28, 37, .92); padding-bottom: calc(.7rem + env(safe-area-inset-bottom)); }
+   height of the screen — and they auto-hide after a few seconds,
+   because the game's own navigation sits on that same edge. A
+   small pill at the top centre (the least UI-dense spot) brings
+   them back. */
+.workspace:fullscreen .controls, .workspace:-webkit-full-screen .controls, .workspace.pseudo-fullscreen .controls { position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; border-top: 0; background: rgba(24, 28, 37, .92); padding-bottom: calc(.7rem + env(safe-area-inset-bottom)); transition: opacity .25s ease, transform .25s ease; }
+.workspace:fullscreen[data-controls="hidden"] .controls, .workspace:-webkit-full-screen[data-controls="hidden"] .controls, .workspace.pseudo-fullscreen[data-controls="hidden"] .controls { opacity: 0; pointer-events: none; transform: translateY(30%); }
+#fs-menu { display: none; }
+.workspace:fullscreen #fs-menu, .workspace:-webkit-full-screen #fs-menu, .workspace.pseudo-fullscreen #fs-menu { display: block; position: absolute; top: calc(.5rem + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 6; min-height: 2rem; padding: .2rem .95rem; border-radius: 999px; background: rgba(24, 28, 37, .55); letter-spacing: .15em; }
 .notice { position: absolute; max-width: 28rem; margin: 1rem; padding: .75rem 1rem; border-radius: .5rem; background: #191f2b; color: var(--muted); line-height: 1.4; text-align: center; pointer-events: none; }
 .controls { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .75rem; padding: .7rem; border-top: 1px solid var(--border); }
 .xep-gach { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .75rem; }

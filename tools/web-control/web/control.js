@@ -25,6 +25,8 @@ const modeGridButton = document.getElementById("mode-grid");
 const hubDisconnect = document.getElementById("hub-disconnect");
 const hubFullscreen = document.getElementById("hub-fullscreen");
 const fullscreenButton = document.getElementById("fullscreen");
+const fsMenu = document.getElementById("fs-menu");
+const controlsEl = document.querySelector(".controls");
 const openPrompt = document.getElementById("open-prompt");
 const openText = document.getElementById("open-text");
 const openButton = document.getElementById("open-button");
@@ -1506,6 +1508,49 @@ function exitHub(message) {
 modeListButton.addEventListener("click", () => setHubMode("list"));
 modeGridButton.addEventListener("click", () => setHubMode("grid"));
 hubDisconnect.addEventListener("click", () => exitHub("Đã ngắt kết nối. Nhập key để kết nối lại."));
+// In fullscreen the control bar auto-hides, because the game's own
+// navigation sits on the bottom edge the bar would cover. The •••
+// pill brings it back for a few seconds; touching the bar itself
+// also restarts the countdown.
+const CONTROLS_HIDE_MS = 3500;
+let controlsHideTimer = 0;
+
+function fullscreenActive() {
+  return Boolean(document.fullscreenElement || document.webkitFullscreenElement ||
+    workspaceEl.classList.contains("pseudo-fullscreen"));
+}
+
+function armControlsHide() {
+  clearTimeout(controlsHideTimer);
+  if (!fullscreenActive()) return;
+  controlsHideTimer = setTimeout(() => {
+    if (fullscreenActive()) workspaceEl.dataset.controls = "hidden";
+  }, CONTROLS_HIDE_MS);
+}
+
+function showControls() {
+  workspaceEl.removeAttribute("data-controls");
+  armControlsHide();
+}
+
+function resetControls() {
+  clearTimeout(controlsHideTimer);
+  workspaceEl.removeAttribute("data-controls");
+}
+
+fsMenu.addEventListener("click", () => {
+  if (workspaceEl.dataset.controls === "hidden") showControls();
+  else {
+    workspaceEl.dataset.controls = "hidden";
+    clearTimeout(controlsHideTimer);
+  }
+});
+controlsEl.addEventListener("pointerdown", armControlsHide);
+document.addEventListener("fullscreenchange", () => {
+  if (fullscreenActive()) showControls();
+  else resetControls();
+});
+
 // Fullscreen must keep the page's own touch layer: the video's
 // native fullscreen (iPhone) plays the stream like a PiP clip with
 // no way to control the game, so it is never used here. Paths: the
@@ -1520,10 +1565,12 @@ function toggleFullscreen(element, allowPseudo) {
     const exit = document.exitFullscreen || document.webkitExitFullscreen;
     if (exit) Promise.resolve(exit.call(document)).catch(() => {});
     element.classList.remove("pseudo-fullscreen");
+    resetControls();
     return;
   }
   if (element.classList.contains("pseudo-fullscreen")) {
     element.classList.remove("pseudo-fullscreen");
+    resetControls();
     return;
   }
   const request = element.requestFullscreen || element.webkitRequestFullscreen;
@@ -1531,7 +1578,10 @@ function toggleFullscreen(element, allowPseudo) {
     Promise.resolve(request.call(element)).catch(() => {});
     return;
   }
-  if (allowPseudo) element.classList.add("pseudo-fullscreen");
+  if (allowPseudo) {
+    element.classList.add("pseudo-fullscreen");
+    showControls();
+  }
 }
 
 hubFullscreen.addEventListener("click", () => toggleFullscreen(stage, false));
