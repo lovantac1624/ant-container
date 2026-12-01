@@ -224,6 +224,15 @@ func (r *relay) handler() http.Handler {
 	mux.HandleFunc("POST /api/admin/keys/{id}/extend", r.adminExtendKey)
 	mux.HandleFunc("POST /api/diagnostics", r.receiveDiagnostics)
 	mux.HandleFunc("GET /api/status", r.publicStatus)
+	mux.HandleFunc("GET /manifest.webmanifest", func(w http.ResponseWriter, q *http.Request) {
+		page, err := fs.ReadFile(assets, "web/manifest.webmanifest")
+		if err != nil {
+			http.NotFound(w, q)
+			return
+		}
+		w.Header().Set("Content-Type", "application/manifest+json")
+		_, _ = w.Write(page)
+	})
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, q *http.Request) {
 		page, err := fs.ReadFile(assets, "web/status.html")
 		if err != nil {
@@ -261,7 +270,7 @@ func (r *relay) handler() http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-src 'self'; base-uri 'none'; frame-ancestors 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; manifest-src 'self'; frame-src 'self'; base-uri 'none'; frame-ancestors 'self'")
 		mux.ServeHTTP(w, q)
 	})
 }

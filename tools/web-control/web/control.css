@@ -45,6 +45,10 @@ h1 { margin: 0; font-size: clamp(1.55rem, 4vw, 2.35rem); letter-spacing: -.035em
    fill that keeps the touch surface and the buttons on screen. */
 .workspace.pseudo-fullscreen { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; width: 100%; height: 100dvh; background: #181c25; }
 .workspace.pseudo-fullscreen .display { flex: 1; height: auto; min-height: 0; }
+/* In fullscreen the buttons float over the picture's bottom edge
+   instead of taking a row of their own, so the game gets the full
+   height of the screen. */
+.workspace:fullscreen .controls, .workspace:-webkit-full-screen .controls, .workspace.pseudo-fullscreen .controls { position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; border-top: 0; background: rgba(24, 28, 37, .92); padding-bottom: calc(.7rem + env(safe-area-inset-bottom)); }
 .notice { position: absolute; max-width: 28rem; margin: 1rem; padding: .75rem 1rem; border-radius: .5rem; background: #191f2b; color: var(--muted); line-height: 1.4; text-align: center; pointer-events: none; }
 .controls { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .75rem; padding: .7rem; border-top: 1px solid var(--border); }
 .xep-gach { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .75rem; }
