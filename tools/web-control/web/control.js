@@ -498,7 +498,7 @@ async function connect() {
 
 function showJoinForm() {
   setStatus("waiting", "Nhập mã truy cập để kết nối");
-  notice.textContent = "Khi máy đã bật chế độ thường trực trong Ant Container, nhập mã của máy để xem và điều khiển.";
+  notice.textContent = "Nhập mã để xem và điều khiển.";
   notice.hidden = false;
   openPrompt.hidden = true;
   join.hidden = false;
