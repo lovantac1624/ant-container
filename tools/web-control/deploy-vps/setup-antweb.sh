@@ -53,6 +53,10 @@ ANT_WEB_USAGE_FILE=/opt/antweb/ant-usage.jsonl
 ANT_WEB_LOG_DIR=/opt/antweb/ant-logs
 EOF
 chmod 600 /opt/antweb/antweb.env
+# Optional shop blurb for the public /status page, from the config.
+[ -n "${SHOP_TITLE:-}" ] && echo "ANT_WEB_SHOP_TITLE=$SHOP_TITLE" >> /opt/antweb/antweb.env
+[ -n "${SHOP_CONTACT:-}" ] && echo "ANT_WEB_SHOP_CONTACT=$SHOP_CONTACT" >> /opt/antweb/antweb.env
+[ -n "${SHOP_PRICES:-}" ] && echo "ANT_WEB_SHOP_PRICES=$SHOP_PRICES" >> /opt/antweb/antweb.env
 cat > /etc/systemd/system/antweb.service <<EOF
 [Unit]
 Description=Ant Container Web Control relay

@@ -7,6 +7,24 @@ const buyCard = document.getElementById("buy-card");
 const shopTitle = document.getElementById("shop-title");
 const shopPrices = document.getElementById("shop-prices");
 const shopContact = document.getElementById("shop-contact");
+const shopMachine = document.getElementById("shop-machine");
+
+// The machine a prospective buyer tapped: tiles are re-rendered on
+// every refresh, so the selection is kept here and re-applied.
+let selectedMachine = null;
+
+function chooseMachine(region) {
+  selectedMachine = region;
+  for (const item of machinesList.children) {
+    item.dataset.selected = Number(item.dataset.region) === region.region ? "true" : "false";
+  }
+  shopMachine.hidden = false;
+  shopMachine.textContent =
+    `Bạn đang chọn: ${region.name ? `${region.name} · ` : ""}Máy ${region.region}` +
+    ` — khi liên hệ mua key, nhắn kèm "Máy ${region.region}" để được cấp key đúng máy.`;
+  buyCard.hidden = false;
+  buyCard.scrollIntoView({ behavior: "smooth", block: "start" });
+}
 
 const STATE_LABEL = { free: "Đang trống — thuê là chơi ngay", busy: "Đang có người chơi", off: "Đang tắt — mua key vẫn mở từ xa được" };
 
@@ -40,6 +58,9 @@ async function refresh() {
     machinesEmpty.hidden = (data.regions ?? []).length > 0;
     for (const region of data.regions ?? []) {
       const item = document.createElement("li");
+      item.dataset.region = region.region;
+      if (selectedMachine?.region === region.region) item.dataset.selected = "true";
+      item.addEventListener("click", () => chooseMachine(region));
       const dot = document.createElement("span");
       dot.className = "dot";
       dot.dataset.state = region.state;
