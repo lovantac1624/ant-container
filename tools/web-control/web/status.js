@@ -3,28 +3,15 @@
 const machinesList = document.getElementById("machines");
 const machinesEmpty = document.getElementById("machines-empty");
 const hostNote = document.getElementById("host-note");
-const buyCard = document.getElementById("buy-card");
 const shopTitle = document.getElementById("shop-title");
 const shopPrices = document.getElementById("shop-prices");
 const shopContact = document.getElementById("shop-contact");
-const shopMachine = document.getElementById("shop-machine");
-
-// The machine a prospective buyer tapped: tiles are re-rendered on
-// every refresh, so the selection is kept here and re-applied.
-let selectedMachine = null;
-
-function chooseMachine(region) {
-  selectedMachine = region;
-  for (const item of machinesList.children) {
-    item.dataset.selected = Number(item.dataset.region) === region.region ? "true" : "false";
-  }
-  shopMachine.hidden = false;
-  shopMachine.textContent =
-    `Bạn đang chọn: ${region.name ? `${region.name} · ` : ""}Máy ${region.region}` +
-    ` — khi liên hệ mua key, nhắn kèm "Máy ${region.region}" để được cấp key đúng máy.`;
-  buyCard.hidden = false;
-  buyCard.scrollIntoView({ behavior: "smooth", block: "start" });
-}
+const shopEmpty = document.getElementById("shop-empty");
+const buyModal = document.getElementById("buy-modal");
+document.getElementById("buy-open").addEventListener("click", () => { buyModal.hidden = false; });
+document.getElementById("buy-close").addEventListener("click", () => { buyModal.hidden = true; });
+buyModal.addEventListener("click", (event) => { if (event.target === buyModal) buyModal.hidden = true; });
+document.addEventListener("keydown", (event) => { if (event.key === "Escape") buyModal.hidden = true; });
 
 const STATE_LABEL = { free: "Đang trống — thuê là chơi ngay", busy: "Đang có người chơi", off: "Đang tắt — mua key vẫn mở từ xa được" };
 
@@ -35,21 +22,20 @@ async function refresh() {
     const data = await response.json();
     const shop = data.shop ?? {};
     if (shop.title) shopTitle.textContent = shop.title;
-    if (shop.contact || shop.prices) {
-      buyCard.hidden = false;
-      shopPrices.textContent = shop.prices ?? "";
-      shopPrices.hidden = !shop.prices;
-      if (shop.contact) {
-        if (/^https?:\/\//.test(shop.contact)) {
-          shopContact.href = shop.contact;
-          shopContact.textContent = "Liên hệ mua key";
-        } else {
-          shopContact.removeAttribute("href");
-          shopContact.textContent = `Liên hệ mua key: ${shop.contact}`;
-        }
+    shopPrices.textContent = shop.prices ?? "";
+    shopPrices.hidden = !shop.prices;
+    shopEmpty.hidden = Boolean(shop.prices || shop.contact);
+    if (shop.contact) {
+      shopContact.hidden = false;
+      if (/^https?:\/\//.test(shop.contact)) {
+        shopContact.href = shop.contact;
+        shopContact.textContent = "Liên hệ mua key";
       } else {
-        shopContact.hidden = true;
+        shopContact.removeAttribute("href");
+        shopContact.textContent = `Liên hệ mua key: ${shop.contact}`;
       }
+    } else {
+      shopContact.hidden = true;
     }
     hostNote.textContent = data.hostOnline
       ? "Máy đang tắt vẫn mở từ xa được ngay sau khi bạn nhập key."
@@ -58,9 +44,6 @@ async function refresh() {
     machinesEmpty.hidden = (data.regions ?? []).length > 0;
     for (const region of data.regions ?? []) {
       const item = document.createElement("li");
-      item.dataset.region = region.region;
-      if (selectedMachine?.region === region.region) item.dataset.selected = "true";
-      item.addEventListener("click", () => chooseMachine(region));
       const dot = document.createElement("span");
       dot.className = "dot";
       dot.dataset.state = region.state;

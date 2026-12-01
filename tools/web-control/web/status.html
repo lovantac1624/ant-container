@@ -14,12 +14,19 @@
     <p class="muted">Mua key, mở trang điều khiển, nhập key là chơi ngay trên trình duyệt — không cần cài thêm gì.</p>
   </header>
 
-  <section class="card" id="buy-card" hidden>
-    <h2>Mua key</h2>
-    <p id="shop-machine" class="shop-machine" hidden></p>
-    <p id="shop-prices" class="pre"></p>
-    <p><a id="shop-contact" href="#" target="_blank" rel="noopener">Liên hệ mua key</a></p>
-  </section>
+  <p class="buy-row"><button id="buy-open" type="button" class="buy-button">Mua key</button></p>
+
+  <div id="buy-modal" hidden>
+    <div class="buy-box">
+      <div class="buy-head">
+        <h2>Mua key</h2>
+        <button id="buy-close" type="button">Đóng</button>
+      </div>
+      <p id="shop-prices" class="pre"></p>
+      <p id="shop-empty" class="muted" hidden>Chưa có bảng giá trên trang — vui lòng liên hệ trực tiếp người bán để mua key.</p>
+      <p><a id="shop-contact" href="#" target="_blank" rel="noopener">Liên hệ mua key</a></p>
+    </div>
+  </div>
 
   <section class="card">
     <h2>Đã có key?</h2>
@@ -33,7 +40,6 @@
 
   <section class="card">
     <h2>Danh sách máy</h2>
-    <p class="muted">Bấm vào một máy để xem cách thuê máy đó.</p>
     <p id="host-note" class="muted"></p>
     <ul id="machines" class="machines"></ul>
     <p id="machines-empty" class="muted" hidden>Chưa có máy nào được mở bán.</p>
