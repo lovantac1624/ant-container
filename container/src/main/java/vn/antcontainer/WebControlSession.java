@@ -89,8 +89,8 @@ final class WebControlSession {
     // behaviour (12 fps, 2.5 Mbps) and stays the floor every attempt starts
     // from: the stats loop only climbs while the encoder reports sustained
     // headroom, and drops a step on the first bandwidth/CPU limitation.
-    private static final int[] FPS_STEPS = {FRAME_RATE, 16, 20, 24};
-    private static final int[] FPS_BITRATE_BPS = {MAX_BITRATE_BPS, 3_400_000, 4_400_000, 5_500_000};
+    private static final int[] FPS_STEPS = {FRAME_RATE, 16, 20, 24, 30};
+    private static final int[] FPS_BITRATE_BPS = {MAX_BITRATE_BPS, 3_400_000, 4_400_000, 5_500_000, 6_600_000};
     private static boolean initialized;
 
     private final Context context;
