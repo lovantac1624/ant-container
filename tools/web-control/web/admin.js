@@ -38,6 +38,12 @@ const regionViewer = document.getElementById("region-viewer");
 const regionViewerTitle = document.getElementById("region-viewer-title");
 const regionViewerFrame = document.getElementById("region-viewer-frame");
 document.getElementById("region-viewer-close").addEventListener("click", closeRegionViewer);
+regionViewer.addEventListener("click", (event) => {
+  if (event.target === regionViewer) closeRegionViewer();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !regionViewer.hidden) closeRegionViewer();
+});
 
 // openRegionViewer shows one region's live virtual display right in
 // the board: the control page embedded with the region's own room
@@ -50,7 +56,6 @@ function openRegionViewer(region, hostOnline) {
   // embedded page waits for the region to come up on its own.
   if (region.state === "off" && hostOnline) regionCommand(region.region, "open");
   regionViewerFrame.src = `/#code=${encodeURIComponent(region.code)}&embed=1`;
-  regionViewer.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function closeRegionViewer() {
