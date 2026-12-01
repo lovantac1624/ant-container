@@ -51,6 +51,20 @@ type customerKey struct {
 	HasWindow   bool `json:"hasWindow,omitempty"`
 	WindowStart int  `json:"windowStart,omitempty"`
 	WindowEnd   int  `json:"windowEnd,omitempty"`
+	// Floating keys are not bound to machines when sold: the key rents
+	// Slots machines and the relay assigns whichever machine is free
+	// when the buyer claims. Assigned holds the current reservations:
+	// a fresh one bridges the remote-open gap, afterwards the region's
+	// live session (stamped with this key's ID) is what backs it.
+	Floating bool            `json:"floating,omitempty"`
+	Slots    int             `json:"slots,omitempty"`
+	Assigned []keyAssignment `json:"assigned,omitempty"`
+}
+
+// keyAssignment is one machine a floating key currently holds.
+type keyAssignment struct {
+	Region int   `json:"region"`
+	At     int64 `json:"at"` // unix milli, when the reservation was made
 }
 
 // windowBounds resolves the key's daily window against now: whether now
@@ -106,6 +120,18 @@ func (k customerKey) covers(region int) bool {
 		}
 	}
 	return false
+}
+
+// slotCount is how many machines the key may hold at once: the slot
+// count for a floating key, the region count for a bound one.
+func (k customerKey) slotCount() int {
+	if k.Floating {
+		if k.Slots > 0 {
+			return k.Slots
+		}
+		return 1
+	}
+	return len(k.regionList())
 }
 
 func (k customerKey) status(now time.Time) string {
@@ -269,35 +295,31 @@ func validRegionSet(regions []int) bool {
 	return true
 }
 
-func (s *keyStore) create(regions []int, note string, ttl time.Duration, metered bool, windowStart, windowEnd int) (customerKey, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var key string
+// mintLocked generates a fresh key string and ID; caller holds s.mu.
+func (s *keyStore) mintLocked() (string, string, error) {
 	for {
 		candidate, err := newKeyString()
 		if err != nil {
-			return customerKey{}, err
+			return "", "", err
 		}
 		if _, taken := s.byKey[candidate]; !taken {
-			key = candidate
-			break
+			idBytes := make([]byte, 9)
+			if _, err := rand.Read(idBytes); err != nil {
+				return "", "", err
+			}
+			return base64.RawURLEncoding.EncodeToString(idBytes), candidate, nil
 		}
 	}
-	idBytes := make([]byte, 9)
-	if _, err := rand.Read(idBytes); err != nil {
-		return customerKey{}, err
-	}
-	now := time.Now()
-	entry := &customerKey{
-		ID: base64.RawURLEncoding.EncodeToString(idBytes), Key: key,
-		Region: regions[0], Regions: append([]int(nil), regions...),
-		Note: note, CreatedAt: now,
-	}
+}
+
+// finishLocked applies the shared duration/window terms, stores the
+// entry and persists it; caller holds s.mu.
+func (s *keyStore) finishLocked(entry *customerKey, ttl time.Duration, metered bool, windowStart, windowEnd int) customerKey {
 	if metered {
 		entry.Metered = true
 		entry.BudgetMs = ttl.Milliseconds()
 	} else {
-		entry.ExpiresAt = now.Add(ttl)
+		entry.ExpiresAt = entry.CreatedAt.Add(ttl)
 	}
 	if windowStart >= 0 {
 		entry.HasWindow = true
@@ -307,7 +329,67 @@ func (s *keyStore) create(regions []int, note string, ttl time.Duration, metered
 	s.byID[entry.ID] = entry
 	s.byKey[entry.Key] = entry
 	s.saveLocked()
-	return *entry, nil
+	return *entry
+}
+
+func (s *keyStore) create(regions []int, note string, ttl time.Duration, metered bool, windowStart, windowEnd int) (customerKey, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id, key, err := s.mintLocked()
+	if err != nil {
+		return customerKey{}, err
+	}
+	entry := &customerKey{
+		ID: id, Key: key,
+		Region: regions[0], Regions: append([]int(nil), regions...),
+		Note: note, CreatedAt: time.Now(),
+	}
+	return s.finishLocked(entry, ttl, metered, windowStart, windowEnd), nil
+}
+
+// createFloating mints a key bound to no machine: it rents slots
+// machines, assigned from whichever are free at claim time.
+func (s *keyStore) createFloating(slots int, note string, ttl time.Duration, metered bool, windowStart, windowEnd int) (customerKey, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id, key, err := s.mintLocked()
+	if err != nil {
+		return customerKey{}, err
+	}
+	if slots < 1 {
+		slots = 1
+	}
+	entry := &customerKey{
+		ID: id, Key: key, Note: note, CreatedAt: time.Now(),
+		Floating: true, Slots: slots,
+	}
+	return s.finishLocked(entry, ttl, metered, windowStart, windowEnd), nil
+}
+
+// setAssigned replaces a floating key's reservations and persists.
+func (s *keyStore) setAssigned(id string, assigned []keyAssignment) (customerKey, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry, ok := s.byID[id]
+	if !ok {
+		return customerKey{}, false
+	}
+	entry.Assigned = append([]keyAssignment(nil), assigned...)
+	s.saveLocked()
+	return *entry, true
+}
+
+// addAssigned appends one reservation to a floating key.
+func (s *keyStore) addAssigned(id string, region int, now time.Time) (customerKey, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry, ok := s.byID[id]
+	if !ok {
+		return customerKey{}, false
+	}
+	entry.Assigned = append(entry.Assigned, keyAssignment{Region: region, At: now.UnixMilli()})
+	s.saveLocked()
+	return *entry, true
 }
 
 // addUsage settles elapsed play time into a metered key. The update is
@@ -451,6 +533,15 @@ func keyInfo(entry customerKey, now time.Time) map[string]any {
 		info["windowStartMin"] = entry.WindowStart
 		info["windowEndMin"] = entry.WindowEnd
 	}
+	if entry.Floating {
+		info["floating"] = true
+		info["slots"] = entry.slotCount()
+		assigned := []int{}
+		for _, a := range entry.Assigned {
+			assigned = append(assigned, a.Region)
+		}
+		info["assigned"] = assigned
+	}
 	return info
 }
 
@@ -500,10 +591,168 @@ func writeKeyLookupError(w http.ResponseWriter, q *http.Request, entry customerK
 // (the buyer page's hub claims each rented machine separately); a
 // single-region key may omit it. Unknown keys count toward the same guess
 // lockout as room codes; a valid key whose region is offline does not.
+// assignmentGrace is how long a floating key's reservation stands
+// on its own: long enough for the buyer to remote-open the machine
+// and claim it; afterwards only a live claim backs the reservation.
+const assignmentGrace = 3 * time.Minute
+
+// regionSessionLocked resolves a region's current session through
+// its room code, or nil. Caller holds r.mu.
+func (r *relay) regionSessionLocked(region int) *session {
+	if r.regions == nil {
+		return nil
+	}
+	code, ok := r.regions.codeOf(region)
+	if !ok {
+		return nil
+	}
+	id, ok := r.byCode[code]
+	if !ok {
+		return nil
+	}
+	return r.find(id)
+}
+
+// floatingHeldLocked lists the machines a floating key actively
+// holds: fresh reservations plus reservations backed by a live
+// session this key controls. Stale ones are pruned and the pruning
+// persisted. Caller holds r.mu.
+func (r *relay) floatingHeldLocked(entry customerKey, now time.Time) []int {
+	if !entry.Floating || r.keys == nil {
+		return nil
+	}
+	held := []int{}
+	kept := make([]keyAssignment, 0, len(entry.Assigned))
+	changed := false
+	for _, a := range entry.Assigned {
+		backed := false
+		if s := r.regionSessionLocked(a.Region); s != nil && s.keyID == entry.ID && s.controller != "" {
+			backed = true
+		}
+		if backed || now.Sub(time.UnixMilli(a.At)) < assignmentGrace {
+			kept = append(kept, a)
+			held = append(held, a.Region)
+		} else {
+			changed = true
+		}
+	}
+	if changed {
+		r.keys.setAssigned(entry.ID, kept)
+	}
+	return held
+}
+
+// machineBusyLocked reports whether a machine is unavailable to a
+// floating key: someone controls its session, another key holds
+// its claim, or another floating key reserves it. Caller holds r.mu.
+func (r *relay) machineBusyLocked(region int, exceptKeyID string, now time.Time) bool {
+	if s := r.regionSessionLocked(region); s != nil {
+		if s.controller != "" {
+			return true
+		}
+		if s.keyID != "" && s.keyID != exceptKeyID {
+			return true
+		}
+	}
+	if r.keys != nil {
+		for _, other := range r.keys.list() {
+			if !other.Floating || other.ID == exceptKeyID {
+				continue
+			}
+			for _, held := range r.floatingHeldLocked(other, now) {
+				if held == region {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// freeMachinesLocked lists every machine a floating key could take
+// right now, best first: already-sharing machines, then ones whose
+// display is open, then closed ones (needing a remote open).
+// Caller holds r.mu.
+func (r *relay) freeMachinesLocked(exceptKeyID string, now time.Time) []int {
+	candidates := map[int]bool{}
+	r.hostMu.Lock()
+	for region := range r.hostReport {
+		candidates[region] = true
+	}
+	r.hostMu.Unlock()
+	if r.regions != nil {
+		for _, rc := range r.regions.list() {
+			candidates[rc.Region] = true
+		}
+	}
+	type scored struct{ region, tier int }
+	free := []scored{}
+	for region := range candidates {
+		if r.machineBusyLocked(region, exceptKeyID, now) {
+			continue
+		}
+		tier := 2
+		if s := r.regionSessionLocked(region); s != nil && r.claimable(s) {
+			tier = 0
+		} else {
+			r.hostMu.Lock()
+			if state, ok := r.hostReport[region]; ok && state.Open {
+				tier = 1
+			}
+			r.hostMu.Unlock()
+		}
+		free = append(free, scored{region, tier})
+	}
+	sort.Slice(free, func(i, j int) bool {
+		if free[i].tier != free[j].tier {
+			return free[i].tier < free[j].tier
+		}
+		return free[i].region < free[j].region
+	})
+	out := make([]int, 0, len(free))
+	for _, f := range free {
+		out = append(out, f.region)
+	}
+	return out
+}
+
+// resolveFloatingTargetLocked decides which machine a floating
+// key's claim lands on: an explicitly named held machine, the one
+// machine it already holds, or a fresh assignment of a free one.
+// The failure is an HTTP status plus its text (409 splits into
+// "key slots full" and "no free machine available"). Caller holds
+// r.mu.
+func (r *relay) resolveFloatingTargetLocked(entry customerKey, target int, assignNew bool, now time.Time) (int, int, string) {
+	held := r.floatingHeldLocked(entry, now)
+	if target != 0 {
+		for _, region := range held {
+			if region == target {
+				return target, 0, ""
+			}
+		}
+		return 0, http.StatusBadRequest, "region not covered by this key"
+	}
+	if !assignNew && len(held) == 1 {
+		return held[0], 0, ""
+	}
+	if len(held) >= entry.slotCount() {
+		return 0, http.StatusConflict, "key slots full"
+	}
+	free := r.freeMachinesLocked(entry.ID, now)
+	if len(free) == 0 {
+		return 0, http.StatusConflict, "no free machine available"
+	}
+	if _, ok := r.keys.addAssigned(entry.ID, free[0], now); !ok {
+		return 0, http.StatusInternalServerError, "unable to assign machine"
+	}
+	return free[0], 0, ""
+}
+
 func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 	var body struct {
 		Controller string `json:"controller"`
 		Region     int    `json:"region"`
+		AssignNew  bool   `json:"assignNew"`
 	}
 	if !decodeJSON(w, q, &body) {
 		return
@@ -523,15 +772,25 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	target := body.Region
-	if target == 0 {
-		if regions := entry.regionList(); len(regions) == 1 {
-			target = regions[0]
+	if entry.Floating {
+		resolved, failStatus, failText := r.resolveFloatingTargetLocked(entry, target, body.AssignNew, time.Now())
+		if failStatus != 0 {
+			r.mu.Unlock()
+			http.Error(w, failText, failStatus)
+			return
 		}
-	}
-	if target == 0 || !entry.covers(target) {
-		r.mu.Unlock()
-		http.Error(w, "region not covered by this key", http.StatusBadRequest)
-		return
+		target = resolved
+	} else {
+		if target == 0 {
+			if regions := entry.regionList(); len(regions) == 1 {
+				target = regions[0]
+			}
+		}
+		if target == 0 || !entry.covers(target) {
+			r.mu.Unlock()
+			http.Error(w, "region not covered by this key", http.StatusBadRequest)
+			return
+		}
 	}
 	if entry.HasWindow && !entry.windowActive(time.Now()) {
 		r.mu.Unlock()
@@ -554,6 +813,12 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 	}
 	if s == nil {
 		r.mu.Unlock()
+		if entry.Floating {
+			// The assignment stands; the page needs the region so it
+			// can offer the remote-open button for exactly that one.
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "offline", "assignedRegion": target})
+			return
+		}
 		http.NotFound(w, q)
 		return
 	}
@@ -645,8 +910,26 @@ func (r *relay) keyInfoByKey(w http.ResponseWriter, q *http.Request) {
 		writeKeyLookupError(w, q, entry, lookupStatus)
 		return
 	}
-	regions := make([]map[string]any, 0, len(entry.regionList()))
-	for _, region := range entry.regionList() {
+	regionNumbers := entry.regionList()
+	freeAvailable := 0
+	if entry.Floating {
+		now := time.Now()
+		regionNumbers = r.floatingHeldLocked(entry, now)
+		// Machines this key could still take: free ones minus the
+		// ones it already holds (its own reservations count as free
+		// for itself in the assignment scan).
+		freeList := r.freeMachinesLocked(entry.ID, now)
+		freeAvailable = len(freeList)
+		for _, held := range regionNumbers {
+			for _, free := range freeList {
+				if free == held {
+					freeAvailable--
+				}
+			}
+		}
+	}
+	regions := make([]map[string]any, 0, len(regionNumbers))
+	for _, region := range regionNumbers {
 		live := false
 		busy := false
 		name := ""
@@ -668,6 +951,11 @@ func (r *relay) keyInfoByKey(w http.ResponseWriter, q *http.Request) {
 	payload := map[string]any{
 		"regions": regions, "keyExpiresAt": entry.ExpiresAt.UnixMilli(),
 		"hostOnline": r.hostOnline(),
+	}
+	if entry.Floating {
+		payload["floating"] = true
+		payload["slots"] = entry.slotCount()
+		payload["freeAvailable"] = freeAvailable
 	}
 	if entry.Metered {
 		payload["metered"] = true
@@ -729,6 +1017,9 @@ func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 		Metered     bool    `json:"metered"`
 		WindowStart *int    `json:"windowStart"`
 		WindowEnd   *int    `json:"windowEnd"`
+		// Floating keys rent Slots machines, assigned at claim time.
+		Floating bool `json:"floating"`
+		Slots    int  `json:"slots"`
 	}
 	if !decodeJSON(w, q, &body) {
 		return
@@ -750,11 +1041,25 @@ func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 		}
 	}
 	duration, valid := keyDuration(body.Days, body.Hours, body.Minutes)
-	if r.keys == nil || !validRegionSet(regions) || !valid {
+	if r.keys == nil || !valid {
 		http.Error(w, "invalid key request", http.StatusBadRequest)
 		return
 	}
-	entry, err := r.keys.create(regions, strings.TrimSpace(body.Note), duration, body.Metered, windowStart, windowEnd)
+	var entry customerKey
+	var err error
+	if body.Floating {
+		if body.Slots < 1 || body.Slots > 64 {
+			http.Error(w, "invalid key request", http.StatusBadRequest)
+			return
+		}
+		entry, err = r.keys.createFloating(body.Slots, strings.TrimSpace(body.Note), duration, body.Metered, windowStart, windowEnd)
+	} else {
+		if !validRegionSet(regions) {
+			http.Error(w, "invalid key request", http.StatusBadRequest)
+			return
+		}
+		entry, err = r.keys.create(regions, strings.TrimSpace(body.Note), duration, body.Metered, windowStart, windowEnd)
+	}
 	if err != nil {
 		http.Error(w, "unable to create key", http.StatusInternalServerError)
 		return
@@ -762,6 +1067,7 @@ func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 	r.recordUsage("key_created", map[string]any{
 		"key": formatKey(entry.Key), "keyId": entry.ID,
 		"regions": entry.regionList(), "expiresAt": entry.ExpiresAt.UnixMilli(),
+		"floating": entry.Floating, "slots": entry.slotCount(),
 	})
 	writeJSON(w, http.StatusCreated, keyInfo(entry, time.Now()))
 }

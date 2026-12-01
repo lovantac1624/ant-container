@@ -8,6 +8,24 @@ const loginKey = document.getElementById("login-key");
 const loginError = document.getElementById("login-error");
 const createForm = document.getElementById("create-form");
 const createRegions = document.getElementById("create-regions");
+const createFloating = document.getElementById("create-floating");
+const createSlots = document.getElementById("create-slots");
+
+createFloating.addEventListener("change", () => {
+  createRegions.disabled = createFloating.checked;
+  createRegions.required = !createFloating.checked;
+  createSlots.disabled = !createFloating.checked;
+});
+
+// machinesText is how a key's machines read everywhere in admin:
+// the bound list, or the floating summary with its live holds.
+function machinesText(entry) {
+  if (entry.floating) {
+    const held = entry.assigned?.length ? ` · đang giữ máy ${entry.assigned.join(", ")}` : "";
+    return `Bất kỳ · tối đa ${entry.slots ?? 1} máy${held}`;
+  }
+  return (entry.regions ?? [entry.region]).join(", ");
+}
 const createDays = document.getElementById("create-days");
 const createUnit = document.getElementById("create-unit");
 const createNote = document.getElementById("create-note");
@@ -127,7 +145,9 @@ function describeUsage(entry) {
     case "open": return `Key ${entry.key} bấm mở máy ${entry.region} từ web`;
     case "admin_open": return `Quản trị mở máy ${entry.region} từ trang /admin`;
     case "admin_close": return `Quản trị đóng máy ${entry.region} từ trang /admin`;
-    case "key_created": return `Tạo key ${entry.key} — máy ${(entry.regions ?? []).join(", ")}`;
+    case "key_created": return entry.floating
+      ? `Tạo key ${entry.key} — máy bất kỳ ×${entry.slots ?? 1}`
+      : `Tạo key ${entry.key} — máy ${(entry.regions ?? []).join(", ")}`;
     case "key_revoked": return `Thu hồi key ${entry.key}`;
     case "key_extended": return `Gia hạn key ${entry.key} đến ${fmtTime(entry.expiresAt)}`;
     default: return entry.event;
@@ -296,7 +316,7 @@ async function refresh() {
     revokeButton.disabled = entry.status === "revoked";
     const entryRegions = entry.regions ?? [entry.region];
     revokeButton.addEventListener("click", async () => {
-      if (!confirm(`Thu hồi key ${entry.key} của máy ${entryRegions.join(", ")}? Khách sẽ bị ngắt và không vào lại được.`)) return;
+      if (!confirm(`Thu hồi key ${entry.key} (${machinesText(entry)})? Khách sẽ bị ngắt và không vào lại được.`)) return;
       revokeButton.disabled = true;
       try {
         await api(`/api/admin/keys/${encodeURIComponent(entry.id)}/revoke`, { method: "POST", body: "{}" });
@@ -314,7 +334,7 @@ async function refresh() {
     code.textContent = entry.key;
     keyCell.append(code);
     const cells = [keyCell,
-      Object.assign(document.createElement("td"), { textContent: entryRegions.join(", ") }),
+      Object.assign(document.createElement("td"), { textContent: machinesText(entry) }),
       Object.assign(document.createElement("td"), { textContent: entry.note || "—" }),
       Object.assign(document.createElement("td"), { textContent: (entry.metered
         ? `Giờ chơi: còn ${fmtDuration((entry.budgetMs ?? 0) - (entry.usedMs ?? 0))} / ${fmtDuration(entry.budgetMs)}`
@@ -364,9 +384,15 @@ logoutButton.addEventListener("click", () => {
 createForm.addEventListener("submit", async event => {
   event.preventDefault();
   createError.textContent = "";
-  const regions = [...new Set(createRegions.value.split(/[,\s]+/).filter(Boolean).map(Number))];
-  if (!regions.length || regions.some(region => !Number.isInteger(region) || region < 1 || region > 64)) {
+  const floating = createFloating.checked;
+  const regions = floating ? [] : [...new Set(createRegions.value.split(/[,\s]+/).filter(Boolean).map(Number))];
+  if (!floating && (!regions.length || regions.some(region => !Number.isInteger(region) || region < 1 || region > 64))) {
     createError.textContent = "Nhập các máy cách nhau dấu phẩy, mỗi máy từ 1 đến 64. Ví dụ: 20, 21, 22";
+    return;
+  }
+  const slots = Number(createSlots.value);
+  if (floating && (!Number.isInteger(slots) || slots < 1 || slots > 64)) {
+    createError.textContent = "Số máy phải từ 1 đến 64.";
     return;
   }
   const windowStart = timeToMinutes(createWindowStart.value);
@@ -379,14 +405,15 @@ createForm.addEventListener("submit", async event => {
   try {
     const entry = await api("/api/admin/keys", {
       method: "POST",
-      body: JSON.stringify({ regions, note: createNote.value.trim(), metered: createMetered.checked,
+      body: JSON.stringify({ regions, floating, slots: floating ? slots : 0,
+        note: createNote.value.trim(), metered: createMetered.checked,
         ...windowPayload,
         ...durationPayload(createUnit.value, Number(createDays.value)) }),
     });
     createdKey.textContent = entry.key;
     createdInfo.textContent = (entry.metered
-      ? `Máy ${(entry.regions ?? [entry.region]).join(", ")} — ${fmtDuration(entry.budgetMs)} giờ chơi thực tế`
-      : `Máy ${(entry.regions ?? [entry.region]).join(", ")} — hết hạn ${fmtTime(entry.expiresAt)}`)
+      ? `${machinesText(entry)} — ${fmtDuration(entry.budgetMs)} giờ chơi thực tế`
+      : `${machinesText(entry)} — hết hạn ${fmtTime(entry.expiresAt)}`)
       + (entry.windowStartMin != null ? ` — chỉ dùng ${fmtClock(entry.windowStartMin)}–${fmtClock(entry.windowEndMin)} mỗi ngày` : "")
       + ` — Link vào thẳng: ${location.origin}/#k=${entry.key}`;
     createdBox.hidden = false;

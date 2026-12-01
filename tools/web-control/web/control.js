@@ -31,7 +31,7 @@ const openPrompt = document.getElementById("open-prompt");
 const openText = document.getElementById("open-text");
 const openButton = document.getElementById("open-button");
 const openError = document.getElementById("open-error");
-let { id, key, code, k, region, embed } = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+let { id, key, code, k, region, embed, assign } = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
 // Embedded pages are the tiles of the multi-machine hub: the same control
 // page claimed for one specific region of a multi-region key, without the
 // page chrome and without ever entering hub mode itself.
@@ -431,6 +431,12 @@ async function connect() {
     history.replaceState(null, "", location.pathname);
     if (k) {
       await claimEmbeddedKey(k.toUpperCase().replace(/[\s-]/g, ""));
+      // An assignment tile asked the server for a fresh machine; tell
+      // the hub which one it got so the tile is adopted as that
+      // machine's tile instead of being replaced by a second claim.
+      if (assign === "1" && keyRegion) {
+        window.parent?.postMessage({ antAssigned: keyRegion }, location.origin);
+      }
       return;
     }
     if (code) {
@@ -559,10 +565,11 @@ function deadKeyError(text) {
   return dead;
 }
 
-async function claimByKey(keyValue, regionId = 0) {
+async function claimByKey(keyValue, regionId = 0, opts = {}) {
   const controller = controllerToken();
   const payload = { controller };
   if (regionId) payload.region = regionId;
+  if (opts.assignNew) payload.assignNew = true;
   const response = await fetch(`/api/keys/${encodeURIComponent(keyValue)}/claim`, {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload), signal: aborter.signal,
@@ -570,6 +577,12 @@ async function claimByKey(keyValue, regionId = 0) {
   if (response.status === 404) {
     const offline = new Error("Máy của key này đang ngoại tuyến. Đợi máy mở chia sẻ rồi thử lại.");
     offline.offline = true;
+    // A floating key's claim names the machine it was assigned, so
+    // the page can offer to remote-open exactly that one.
+    try {
+      const data = await response.clone().json();
+      if (data.assignedRegion) offline.assignedRegion = data.assignedRegion;
+    } catch { /* plain-text 404 from a bound key */ }
     throw offline;
   }
   if (response.status === 403) {
@@ -579,6 +592,17 @@ async function claimByKey(keyValue, regionId = 0) {
   }
   if (response.status === 429) throw new Error("Bạn đã thử quá nhiều lần. Đợi ít phút rồi thử lại.");
   if (response.status === 409) {
+    const text = await response.text();
+    if (text.includes("no free machine")) {
+      const none = new Error("Tất cả máy đang bận. Thử lại sau ít phút.");
+      none.noMachine = true;
+      throw none;
+    }
+    if (text.includes("slots full")) {
+      const full = new Error("Key đã dùng đủ số máy cho phép.");
+      full.slotsFull = true;
+      throw full;
+    }
     const conflict = new Error("Máy này đang có người khác điều khiển.");
     conflict.conflict = true;
     throw conflict;
@@ -705,6 +729,10 @@ async function fetchKeyInfo(keyValue) {
 async function enterWithKey(keyValue) {
   const info = await fetchKeyInfo(keyValue);
   keyWindow = info.window ?? null;
+  if (info.floating) {
+    await enterFloatingKey(keyValue, info);
+    return;
+  }
   if (info.regions.length > 1) {
     enterHub(keyValue, info);
     return;
@@ -729,6 +757,65 @@ async function enterWithKey(keyValue) {
       // instead of a dead end.
       if (error.conflict && only) {
         showWatchPrompt(keyValue, only);
+        return;
+      }
+      if (!error.offline || Date.now() >= waitDeadline) throw error;
+      setStatus("waiting", "Đang chờ máy trực tuyến…");
+      await new Promise(resolve => setTimeout(resolve, 3_000));
+    }
+  }
+}
+
+// enterFloatingKey is the buyer entry for a machine-less key: the
+// key rents a number of machines, not specific ones. With several
+// slots (or machines already held) the hub shows what it holds plus
+// a "find a free machine" action; with one slot the claim goes
+// straight through and the server assigns a free machine.
+async function enterFloatingKey(keyValue, info) {
+  if (info.window && !info.window.active) throw windowClosedError(info.window);
+  const held = info.regions ?? [];
+  if ((info.slots ?? 1) > 1 || held.length > 1) {
+    enterHub(keyValue, info);
+    return;
+  }
+  if (held.length === 1) {
+    const only = held[0];
+    if (!only.live && info.hostOnline) {
+      showOpenPrompt(keyValue, only);
+      return;
+    }
+    await claimFloatingLoop(keyValue, only.region, only);
+    return;
+  }
+  if (!info.hostOnline && !info.freeAvailable) {
+    throw new Error("Điện thoại đang ngoại tuyến. Thử lại sau ít phút.");
+  }
+  await claimFloatingLoop(keyValue, 0, null);
+}
+
+// claimFloatingLoop claims one machine for a floating key, waiting
+// through offline gaps like the single-machine path. When the
+// server assigned a machine that is still off, it hands over to
+// the remote-open prompt for exactly that machine.
+async function claimFloatingLoop(keyValue, regionId, entry) {
+  const waitDeadline = Date.now() + 90_000;
+  for (;;) {
+    try {
+      await claimByKey(keyValue, regionId);
+      return;
+    } catch (error) {
+      if (error.assignedRegion) {
+        const fresh = await fetchKeyInfo(keyValue);
+        const assigned = (fresh.regions ?? []).find(item => item.region === error.assignedRegion);
+        if (assigned) {
+          showOpenPrompt(keyValue, assigned);
+          return;
+        }
+        throw error;
+      }
+      if (error.noMachine || error.slotsFull || error.keyDead) throw error;
+      if (error.conflict && entry) {
+        showWatchPrompt(keyValue, entry);
         return;
       }
       if (!error.offline || Date.now() >= waitDeadline) throw error;
@@ -891,7 +978,7 @@ async function claimEmbeddedKey(keyValue) {
   const conflictDeadline = Date.now() + 20_000;
   for (;;) {
     try {
-      await claimByKey(keyValue, target);
+      await claimByKey(keyValue, target, { assignNew: assign === "1" });
       return;
     } catch (error) {
       if (error.keyDead) throw error;
@@ -1224,10 +1311,15 @@ function enterHub(keyValue, info) {
   try { localStorage.setItem("ant-customer-key", keyValue); } catch { /* storage unavailable */ }
   hub = {
     key: keyValue, mode: "list",
-    active: info.regions[0].region, regions: info.regions,
-    focus: info.regions[0].region,
+    active: info.regions[0]?.region ?? 0, regions: info.regions,
+    focus: info.regions[0]?.region ?? 0,
     hostOnline: Boolean(info.hostOnline),
     window: info.window ?? null,
+    floating: Boolean(info.floating),
+    slots: info.slots ?? info.regions.length,
+    freeAvailable: info.freeAvailable ?? 0,
+    showAssign: false,
+    assignTile: null,
     statusTimer: setInterval(refreshHubStatus, 15_000),
   };
   keyWindowEnd = hub.window?.active ? hub.window.endsAt : 0;
@@ -1237,6 +1329,8 @@ function enterHub(keyValue, info) {
   machinesEl.hidden = false;
   if (hub.window && !hub.window.active) {
     setStatus("waiting", `Ngoài khung giờ — key dùng ${fmtClock(hub.window.startMin)}–${fmtClock(hub.window.endMin)} mỗi ngày`);
+  } else if (hub.floating) {
+    setStatus("connected", `Key máy bất kỳ — đang giữ ${info.regions.length}/${hub.slots} máy`);
   } else {
     setStatus("connected", `Key gồm ${info.regions.length} máy`);
   }
@@ -1254,6 +1348,8 @@ async function refreshHubStatus() {
     const info = await fetchKeyInfo(hub.key);
     if (!hub) return;
     hub.regions = info.regions;
+    if (info.slots != null) hub.slots = info.slots;
+    if (info.freeAvailable != null) hub.freeAvailable = info.freeAvailable;
     hub.hostOnline = Boolean(info.hostOnline);
     hub.window = info.window ?? null;
     keyWindow = hub.window;
@@ -1298,11 +1394,25 @@ function renderHubTabs() {
     tab.addEventListener("click", () => {
       hub.active = entry.region;
       hub.focus = entry.region;
+      hub.showAssign = false;
       if (hub.mode !== "list") setHubMode("list");
       renderHubTabs();
       renderHubStage();
     });
     machineTabs.append(tab);
+  }
+  if (hub.floating && hub.regions.length < hub.slots) {
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "machine-tab";
+    add.dataset.active = String(hub.showAssign && hub.mode === "list");
+    add.textContent = "➕ Tìm máy trống";
+    add.addEventListener("click", () => {
+      hub.showAssign = true;
+      renderHubTabs();
+      renderHubStage();
+    });
+    machineTabs.append(add);
   }
   modeListButton.dataset.active = String(hub.mode === "list");
   modeGridButton.dataset.active = String(hub.mode === "grid");
@@ -1327,7 +1437,20 @@ function armTileWatchdog(tile) {
 }
 
 window.addEventListener("message", event => {
-  if (event.origin !== location.origin || !event.data?.antReady) return;
+  if (event.origin !== location.origin) return;
+  if (event.data?.antAssigned && hub && hub.assignTile && hub.assignTile.contentWindow === event.source) {
+    // The assignment tile claimed its machine: adopt it in place as
+    // that machine's tile so the stream is not claimed twice.
+    const regionId = event.data.antAssigned;
+    hub.assignTile.dataset.region = regionId;
+    hub.assignTile.dataset.kind = "live";
+    hub.assignTile = null;
+    hub.active = regionId;
+    hub.focus = regionId;
+    refreshHubStatus();
+    return;
+  }
+  if (!event.data?.antReady) return;
   for (const tile of stage.querySelectorAll("iframe")) {
     if (tile.contentWindow === event.source) {
       tile._tileReady = true;
@@ -1457,9 +1580,11 @@ function hubWatchTile(entry) {
 function renderHubStage() {
   if (!hub) return;
   stage.dataset.mode = hub.mode;
-  const shown = hub.mode === "grid" ? hub.regions : hub.regions.filter(entry => entry.region === hub.active);
+  const shown = hub.showAssign && hub.mode === "list" ? []
+    : hub.mode === "grid" ? hub.regions : hub.regions.filter(entry => entry.region === hub.active);
   const byRegion = new Map(hub.regions.map(entry => [entry.region, entry]));
   for (const child of [...stage.children]) {
+    if (child.dataset.kind === "assign") continue;
     const regionId = Number(child.dataset.region);
     const entry = byRegion.get(regionId);
     if (!entry || !shown.includes(entry)) {
@@ -1487,6 +1612,24 @@ function renderHubStage() {
   }
   for (const entry of shown) {
     if (!stage.querySelector(`[data-region="${entry.region}"]`)) stage.append(hubTile(entry));
+  }
+  // A floating key's assignment tile lives outside the region sync:
+  // it is created on demand, claims a fresh machine itself, and is
+  // adopted as that machine's tile when it reports back.
+  if (hub.floating && hub.showAssign) {
+    if (!hub.assignTile) {
+      const tile = document.createElement("iframe");
+      tile.src = `${location.pathname}#k=${encodeURIComponent(hub.key)}&assign=1&embed=1`;
+      tile.title = "Tìm máy trống";
+      tile.allow = "autoplay; fullscreen";
+      tile.allowFullscreen = true;
+      tile.dataset.kind = "assign";
+      hub.assignTile = tile;
+    }
+    if (hub.assignTile.parentElement !== stage) stage.append(hub.assignTile);
+  } else if (hub.assignTile) {
+    hub.assignTile.remove();
+    hub.assignTile = null;
   }
   applyHubQuality();
 }

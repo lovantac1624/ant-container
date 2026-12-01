@@ -24,11 +24,13 @@ import (
 
 // A sellable package, configured with ANT_WEB_SHOP_PACKAGES:
 //
-//	"Gói ngày|50000|1|ngày;Gói tuần|300000|7|ngày;Gói giờ|5000|1|giờ"
+//	"Gói ngày|50000|1|ngày;Gói tuần|300000|7|ngày;2 máy ngày|90000|1|ngày|2"
 //
 // label | amount in VND | duration value | unit (ngày/giờ/phút or
-// days/hours/minutes). The free-text ANT_WEB_SHOP_PRICES stays as
-// the chat-to-buy price list; packages are what can be paid online.
+// days/hours/minutes) | machines (optional, default 1). Packages
+// sell floating keys: the buyer rents that many machines, assigned
+// from whichever are free when they play. The free-text
+// ANT_WEB_SHOP_PRICES stays as the chat-to-buy price list.
 type shopPackage struct {
 	ID         string  `json:"id"`
 	Label      string  `json:"label"`
@@ -36,6 +38,7 @@ type shopPackage struct {
 	AmountText string  `json:"amountText"`
 	Value      float64 `json:"-"`
 	Unit       string  `json:"-"`
+	Machines   int     `json:"-"`
 }
 
 func (p shopPackage) ttl() (time.Duration, bool) {
@@ -57,12 +60,20 @@ func parseShopPackages() []shopPackage {
 	var packages []shopPackage
 	for i, entry := range strings.Split(raw, ";") {
 		fields := strings.Split(strings.TrimSpace(entry), "|")
-		if len(fields) != 4 {
-			log.Printf("shop package %q: want label|amount|value|unit, skipped", entry)
+		if len(fields) != 4 && len(fields) != 5 {
+			log.Printf("shop package %q: want label|amount|value|unit[|machines], skipped", entry)
 			continue
 		}
 		amount, err := strconv.ParseInt(strings.TrimSpace(fields[1]), 10, 64)
 		value, ferr := strconv.ParseFloat(strings.TrimSpace(fields[2]), 64)
+		machines := 1
+		if len(fields) == 5 {
+			if parsed, merr := strconv.Atoi(strings.TrimSpace(fields[4])); merr == nil {
+				machines = parsed
+			} else {
+				machines = 0
+			}
+		}
 		unit := ""
 		switch strings.ToLower(strings.TrimSpace(fields[3])) {
 		case "ngày", "day", "days", "d":
@@ -73,12 +84,12 @@ func parseShopPackages() []shopPackage {
 			unit = "minutes"
 		}
 		label := strings.TrimSpace(fields[0])
-		if err != nil || ferr != nil || amount <= 0 || value <= 0 || unit == "" || label == "" {
+		if err != nil || ferr != nil || amount <= 0 || value <= 0 || unit == "" || label == "" || machines < 1 || machines > 64 {
 			log.Printf("shop package %q: invalid, skipped", entry)
 			continue
 		}
 		pkg := shopPackage{ID: fmt.Sprintf("p%d", i), Label: label, Amount: amount,
-			AmountText: formatVND(amount), Value: value, Unit: unit}
+			AmountText: formatVND(amount), Value: value, Unit: unit, Machines: machines}
 		if _, ok := pkg.ttl(); !ok {
 			log.Printf("shop package %q: duration out of range, skipped", entry)
 			continue
@@ -114,8 +125,7 @@ type shopOrder struct {
 	OrderCode    int64     `json:"orderCode"`
 	PackageLabel string    `json:"packageLabel"`
 	Amount       int64     `json:"amount"`
-	Region       int       `json:"region"`
-	RegionName   string    `json:"regionName,omitempty"`
+	Machines     int       `json:"machines"`
 	Status       string    `json:"status"`
 	CheckoutURL  string    `json:"checkoutUrl,omitempty"`
 	KeyID        string    `json:"keyId,omitempty"`
@@ -217,7 +227,6 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 	}
 	var body struct {
 		PackageID string `json:"packageId"`
-		Region    int    `json:"region"`
 	}
 	if err := json.NewDecoder(q.Body).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid request"})
@@ -233,15 +242,6 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 	if pkg == nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unknown package"})
 		return
-	}
-	if _, ok := r.regions.codeOf(body.Region); !ok {
-		r.hostMu.Lock()
-		_, reported := r.hostReport[body.Region]
-		r.hostMu.Unlock()
-		if !reported {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unknown machine"})
-			return
-		}
 	}
 	ip := clientIP(q)
 	r.orders.mu.Lock()
@@ -261,8 +261,8 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 	}
 	order := &shopOrder{
 		ID: r.orders.newOrderIDLocked(), OrderCode: r.orders.newOrderCode(),
-		PackageLabel: pkg.Label, Amount: pkg.Amount, Region: body.Region,
-		RegionName: r.regions.nameOf(body.Region), Status: orderPending,
+		PackageLabel: pkg.Label, Amount: pkg.Amount, Machines: pkg.Machines,
+		Status: orderPending,
 		DurValue: pkg.Value, DurUnit: pkg.Unit, ClientIP: ip, CreatedAt: time.Now(),
 	}
 	r.orders.byID[order.ID] = order
@@ -289,7 +289,7 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 	r.orders.saveLocked()
 	r.orders.mu.Unlock()
 	r.recordUsage("order_created", map[string]any{"order": order.ID,
-		"region": order.Region, "amount": order.Amount, "package": order.PackageLabel})
+		"machines": order.Machines, "amount": order.Amount, "package": order.PackageLabel})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id": order.ID, "checkoutUrl": link.CheckoutURL, "qrCode": link.QRCode,
 		"amount": order.Amount, "amountText": formatVND(order.Amount),
@@ -322,7 +322,7 @@ func (r *relay) shopOrderStatus(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	out := map[string]any{"status": order.Status, "amount": order.Amount,
-		"packageLabel": order.PackageLabel, "region": order.Region}
+		"packageLabel": order.PackageLabel, "machines": order.Machines}
 	if order.Status == orderPending {
 		out["checkoutUrl"] = order.CheckoutURL
 	}
@@ -401,7 +401,7 @@ func (r *relay) fulfillFromWebhook(data map[string]any) error {
 	if !ok {
 		return fmt.Errorf("order %s: stored duration invalid", order.ID)
 	}
-	created, err := r.keys.create([]int{order.Region}, "PayOS "+order.ID, ttl, false, 0, 0)
+	created, err := r.keys.createFloating(order.Machines, "PayOS "+order.ID, ttl, false, 0, 0)
 	if err != nil {
 		return err
 	}
@@ -411,6 +411,6 @@ func (r *relay) fulfillFromWebhook(data map[string]any) error {
 	order.PaidAt = time.Now()
 	r.orders.saveLocked()
 	r.recordUsage("order_paid", map[string]any{"order": order.ID,
-		"region": order.Region, "amount": order.Amount, "key": created.Key})
+		"machines": order.Machines, "amount": order.Amount, "key": created.Key})
 	return nil
 }

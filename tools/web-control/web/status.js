@@ -6,7 +6,6 @@ const hostNote = document.getElementById("host-note");
 const shopTitle = document.getElementById("shop-title");
 const shopPackages = document.getElementById("shop-packages");
 const shopPackagesLabel = document.getElementById("shop-packages-label");
-const shopMachines = document.getElementById("shop-machines");
 const shopMessage = document.getElementById("shop-message");
 const shopCopy = document.getElementById("shop-copy");
 const shopContact = document.getElementById("shop-contact");
@@ -30,28 +29,23 @@ document.addEventListener("keydown", (event) => { if (event.key === "Escape") bu
 
 const STATE_LABEL = { free: "Đang trống — thuê là chơi ngay", busy: "Đang có người chơi", off: "Đang tắt — mua key vẫn mở từ xa được" };
 
-// Buy-modal choices: with online payment configured, step 1 is the
-// sellable packages; otherwise each free-text price line becomes a
-// tappable chip. Either way the pair of choices composes the
-// message the buyer copies into the shop chat. Selections survive
-// refreshes.
+// Buy-modal choices: with online payment configured, the packages
+// are the tappable chips; otherwise each free-text price line is.
+// Keys are not bound to a machine — the chosen package composes
+// the message the buyer copies into the shop chat, and at play
+// time the key is assigned whichever machine is free. Selections
+// survive refreshes.
 let buyPackage = "";
 let buyPkg = null;
-let buyMachine = null;
-
-function machineLabel(region) {
-  return `${region.name ? `${region.name} · ` : ""}Máy ${region.region}`;
-}
 
 function updateBuyMessage() {
   let message = "Tôi muốn mua key";
   if (buyPkg) message += ` gói "${buyPkg.label} — ${buyPkg.amountText}"`;
   else if (buyPackage) message += ` gói "${buyPackage}"`;
-  if (buyMachine) message += ` cho ${machineLabel(buyMachine)}`;
   shopMessage.value = message + ".";
 }
 
-function renderBuyChoices(shop, regions) {
+function renderBuyChoices(shop) {
   shopPackages.replaceChildren();
   if (shop.packages?.length) {
     for (const pkg of shop.packages) {
@@ -62,7 +56,7 @@ function renderBuyChoices(shop, regions) {
       chip.dataset.active = buyPkg?.id === pkg.id ? "true" : "false";
       chip.addEventListener("click", () => {
         buyPkg = buyPkg?.id === pkg.id ? null : pkg;
-        renderBuyChoices(shop, regions);
+        renderBuyChoices(shop);
       });
       shopPackages.append(chip);
     }
@@ -75,26 +69,13 @@ function renderBuyChoices(shop, regions) {
       chip.dataset.active = line === buyPackage ? "true" : "false";
       chip.addEventListener("click", () => {
         buyPackage = buyPackage === line ? "" : line;
-        renderBuyChoices(shop, regions);
+        renderBuyChoices(shop);
       });
       shopPackages.append(chip);
     }
   }
   shopPackagesLabel.hidden = !shopPackages.children.length;
   shopPay.hidden = !shop.online;
-  shopMachines.replaceChildren();
-  for (const region of regions) {
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "chip";
-    chip.textContent = `${machineLabel(region)} · ${region.state === "free" ? "trống" : region.state === "busy" ? "đang bận" : "đang tắt"}`;
-    chip.dataset.active = buyMachine?.region === region.region ? "true" : "false";
-    chip.addEventListener("click", () => {
-      buyMachine = buyMachine?.region === region.region ? null : region;
-      renderBuyChoices(shop, regions);
-    });
-    shopMachines.append(chip);
-  }
   updateBuyMessage();
 }
 
@@ -152,8 +133,8 @@ async function pollOrder() {
 }
 
 shopPayButton.addEventListener("click", async () => {
-  if (!buyPkg || !buyMachine) {
-    shopPayHint.textContent = "Chọn gói và máy trước đã.";
+  if (!buyPkg) {
+    shopPayHint.textContent = "Chọn gói trước đã.";
     return;
   }
   shopPayHint.textContent = "";
@@ -162,7 +143,7 @@ shopPayButton.addEventListener("click", async () => {
     const response = await fetch("/api/shop/order", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ packageId: buyPkg.id, region: buyMachine.region }),
+      body: JSON.stringify({ packageId: buyPkg.id }),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error ?? "order failed");
@@ -230,7 +211,7 @@ async function refresh() {
       item.append(dot, text);
       machinesList.append(item);
     }
-    renderBuyChoices(shop, data.regions ?? []);
+    renderBuyChoices(shop);
   } catch { /* keep the last rendered state */ }
 }
 

@@ -236,7 +236,18 @@ func (r *relay) openByKey(w http.ResponseWriter, q *http.Request) {
 		writeKeyLookupError(w, q, entry, lookupStatus)
 		return
 	}
-	if body.Region == 0 || !entry.covers(body.Region) {
+	region := body.Region
+	if entry.Floating {
+		// A floating key opens a machine it already holds, or — with
+		// no region named — a fresh assignment.
+		resolved, failStatus, failText := r.resolveFloatingTargetLocked(entry, region, false, time.Now())
+		if failStatus != 0 {
+			r.mu.Unlock()
+			http.Error(w, failText, failStatus)
+			return
+		}
+		region = resolved
+	} else if region == 0 || !entry.covers(region) {
 		r.mu.Unlock()
 		http.Error(w, "region not covered by this key", http.StatusBadRequest)
 		return
@@ -248,7 +259,7 @@ func (r *relay) openByKey(w http.ResponseWriter, q *http.Request) {
 	}
 	live := false
 	if r.regions != nil {
-		if code, ok := r.regions.codeOf(body.Region); ok {
+		if code, ok := r.regions.codeOf(region); ok {
 			if liveID, ok := r.byCode[code]; ok {
 				live = r.claimable(r.find(liveID))
 			}
@@ -256,18 +267,18 @@ func (r *relay) openByKey(w http.ResponseWriter, q *http.Request) {
 	}
 	r.mu.Unlock()
 	if live {
-		writeJSON(w, http.StatusOK, map[string]any{"state": "live", "region": body.Region})
+		writeJSON(w, http.StatusOK, map[string]any{"state": "live", "region": region})
 		return
 	}
 	if !r.hostOnline() {
 		http.Error(w, "host offline", http.StatusServiceUnavailable)
 		return
 	}
-	r.queueOpenRegion(body.Region)
+	r.queueOpenRegion(region)
 	r.recordUsage("open", map[string]any{
-		"key": formatKey(entry.Key), "keyId": entry.ID, "region": body.Region, "ip": ip,
+		"key": formatKey(entry.Key), "keyId": entry.ID, "region": region, "ip": ip,
 	})
-	writeJSON(w, http.StatusAccepted, map[string]any{"state": "opening", "region": body.Region})
+	writeJSON(w, http.StatusAccepted, map[string]any{"state": "opening", "region": region})
 }
 
 // adminRegions is the operator's region board: every region the host app

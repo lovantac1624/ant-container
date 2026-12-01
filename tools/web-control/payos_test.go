@@ -50,11 +50,8 @@ func TestPayOSWebhookFulfillsOnce(t *testing.T) {
 	r.packages = []shopPackage{{ID: "p0", Label: "Gói ngày", Amount: 50000, Value: 1, Unit: "days"}}
 	h := r.handler()
 
-	if _, err := r.regions.codeFor(7, ""); err != nil {
-		t.Fatalf("register region: %v", err)
-	}
 	order := &shopOrder{ID: "ORDER12345", OrderCode: 424242, PackageLabel: "Gói ngày",
-		Amount: 50000, Region: 7, Status: orderPending, DurValue: 1, DurUnit: "days",
+		Amount: 50000, Machines: 2, Status: orderPending, DurValue: 1, DurUnit: "days",
 		CreatedAt: time.Now()}
 	r.orders.mu.Lock()
 	r.orders.byID[order.ID] = order
@@ -88,7 +85,7 @@ func TestPayOSWebhookFulfillsOnce(t *testing.T) {
 		t.Fatalf("wrong amount issued %d keys", got)
 	}
 
-	// Right amount: one key, order paid, key bound to region 7.
+	// Right amount: one key, order paid, key floating with 2 slots.
 	if w := sendWebhook(50000); w.Code != http.StatusOK {
 		t.Fatalf("paid webhook: HTTP %d", w.Code)
 	}
@@ -96,8 +93,8 @@ func TestPayOSWebhookFulfillsOnce(t *testing.T) {
 	if len(keys) != 1 {
 		t.Fatalf("issued %d keys, want 1", len(keys))
 	}
-	if keys[0].Region != 7 || len(keys[0].Regions) != 1 || keys[0].Regions[0] != 7 {
-		t.Fatalf("key regions = %v/%v, want machine 7", keys[0].Region, keys[0].Regions)
+	if !keys[0].Floating || keys[0].Slots != 2 {
+		t.Fatalf("key floating=%v slots=%d, want a 2-machine floating key", keys[0].Floating, keys[0].Slots)
 	}
 	r.orders.mu.Lock()
 	paid := r.orders.byID[order.ID]
