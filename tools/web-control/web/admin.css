@@ -38,6 +38,11 @@ td.actions { white-space: nowrap; }
 td.actions input { width: 64px; margin-right: 6px; }
 td.actions button { margin-right: 6px; padding: 5px 10px; font-size: 13px; }
 ul { margin: 0; padding-left: 18px; }
+.tabs { display: flex; gap: 8px; margin: 4px 0 0; }
+.tab { background: #2a333f; }
+.tab.active { background: #2563eb; }
+.usage-scroll { max-height: 65vh; overflow-y: auto; padding-right: 6px; }
+.usage-scroll li { padding: 3px 0; border-bottom: 1px solid #1d242e; }
 .regions-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 .region-tile { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid #2a333f; border-radius: 8px; background: #0d1116; }
 .region-tile-name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

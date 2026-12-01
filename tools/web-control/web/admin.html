@@ -22,6 +22,12 @@
 </section>
 
 <main id="app" hidden>
+  <nav class="tabs">
+    <button type="button" class="tab active" data-tab="manage">Quản lý</button>
+    <button type="button" class="tab" data-tab="usage">Nhật ký sử dụng</button>
+  </nav>
+
+  <div id="tab-manage">
   <section class="card">
     <h2>Tổng quan</h2>
     <p id="overview">Đang tải…</p>
@@ -85,11 +91,19 @@
     <div id="regions-list" class="regions-grid"></div>
   </section>
 
+  </div>
+
+  <div id="tab-usage" hidden>
   <section class="card">
     <h2>Nhật ký sử dụng</h2>
-    <ul id="usage-list"></ul>
+    <ul id="usage-list" class="usage-scroll"></ul>
     <p id="usage-empty" class="muted">Chưa có hoạt động nào.</p>
+    <p>
+      <button id="usage-more" type="button" class="secondary" hidden>Tải thêm</button>
+      <span id="usage-count" class="muted"></span>
+    </p>
   </section>
+  </div>
 </main>
 
 <script src="admin.js"></script>

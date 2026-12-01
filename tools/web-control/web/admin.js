@@ -37,6 +37,11 @@ const regionsList = document.getElementById("regions-list");
 const overviewEl = document.getElementById("overview");
 const usageList = document.getElementById("usage-list");
 const usageEmpty = document.getElementById("usage-empty");
+const usageMore = document.getElementById("usage-more");
+const usageCount = document.getElementById("usage-count");
+const tabButtons = document.querySelectorAll(".tab");
+const tabManage = document.getElementById("tab-manage");
+const tabUsage = document.getElementById("tab-usage");
 const exportButton = document.getElementById("export-keys");
 
 const STATUS_LABEL = { active: "Đang hiệu lực", expired: "Hết hạn", revoked: "Đã thu hồi", exhausted: "Hết giờ chơi" };
@@ -100,25 +105,58 @@ function describeUsage(entry) {
   }
 }
 
+// The usage journal lives in its own tab: the management tab no
+// longer grows into an endless scroll, and the journal is only
+// fetched (and rebuilt) while its tab is open.
+let activeTab = "manage";
+let usageLimit = 100;
+
+async function refreshUsage() {
+  const usage = await api(`/api/admin/usage?limit=${usageLimit}`)
+    .catch(() => ({ entries: [] }));
+  const entries = usage.entries ?? [];
+  const scrollTop = usageList.scrollTop;
+  usageList.replaceChildren();
+  usageEmpty.hidden = entries.length > 0;
+  for (const entry of entries) {
+    const item = document.createElement("li");
+    item.textContent = `${fmtTime(entry.at)} — ${describeUsage(entry)}`;
+    usageList.append(item);
+  }
+  usageList.scrollTop = scrollTop;
+  usageCount.textContent = entries.length ? `Đang hiện ${entries.length} dòng gần nhất` : "";
+  usageMore.hidden = entries.length < usageLimit || usageLimit >= 500;
+}
+
+usageMore.addEventListener("click", () => {
+  usageLimit = Math.min(500, usageLimit + 100);
+  refreshUsage().catch(() => {});
+});
+
+for (const button of tabButtons) {
+  button.addEventListener("click", () => {
+    activeTab = button.dataset.tab;
+    for (const other of tabButtons) {
+      other.classList.toggle("active", other === button);
+    }
+    tabManage.hidden = activeTab !== "manage";
+    tabUsage.hidden = activeTab !== "usage";
+    if (activeTab === "usage") refreshUsage().catch(() => {});
+  });
+}
+
 async function refresh() {
-  const [{ keys }, regionsData, overview, usage] = await Promise.all([
+  const [{ keys }, regionsData, overview] = await Promise.all([
     api("/api/admin/keys"),
     api("/api/admin/regions").catch(() => ({ hostOnline: false, regions: [] })),
     api("/api/admin/overview").catch(() => null),
-    api("/api/admin/usage?limit=50").catch(() => ({ entries: [] })),
   ]);
+  if (activeTab === "usage") refreshUsage().catch(() => {});
   if (overview) {
     overviewEl.textContent =
       `Key đang hiệu lực: ${overview.keysActive ?? 0} · Hết hạn: ${overview.keysExpired ?? 0} · Đã thu hồi: ${overview.keysRevoked ?? 0}` +
       ` — Máy đang mở: ${overview.regionsLive ?? 0} · Đang có khách chơi: ${overview.regionsBusy ?? 0}` +
       ` — Điện thoại: ${overview.hostOnline ? "đang liên lạc với máy chủ" : "MẤT LIÊN LẠC với máy chủ"}`;
-  }
-  usageList.replaceChildren();
-  usageEmpty.hidden = (usage.entries ?? []).length > 0;
-  for (const entry of usage.entries ?? []) {
-    const item = document.createElement("li");
-    item.textContent = `${fmtTime(entry.at)} — ${describeUsage(entry)}`;
-    usageList.append(item);
   }
   // The 10 s auto-refresh rebuilds this table; without this, a
   // half-typed extend value (and the focus) is wiped back to the
