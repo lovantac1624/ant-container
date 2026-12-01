@@ -4,7 +4,11 @@ const machinesList = document.getElementById("machines");
 const machinesEmpty = document.getElementById("machines-empty");
 const hostNote = document.getElementById("host-note");
 const shopTitle = document.getElementById("shop-title");
-const shopPrices = document.getElementById("shop-prices");
+const shopPackages = document.getElementById("shop-packages");
+const shopPackagesLabel = document.getElementById("shop-packages-label");
+const shopMachines = document.getElementById("shop-machines");
+const shopMessage = document.getElementById("shop-message");
+const shopCopy = document.getElementById("shop-copy");
 const shopContact = document.getElementById("shop-contact");
 const shopEmpty = document.getElementById("shop-empty");
 const buyModal = document.getElementById("buy-modal");
@@ -15,6 +19,65 @@ document.addEventListener("keydown", (event) => { if (event.key === "Escape") bu
 
 const STATE_LABEL = { free: "Đang trống — thuê là chơi ngay", busy: "Đang có người chơi", off: "Đang tắt — mua key vẫn mở từ xa được" };
 
+// Buy-modal choices: each price line becomes a tappable package and
+// each machine a tappable chip; the pair composes the message the
+// buyer copies into the shop chat. Selections survive refreshes.
+let buyPackage = "";
+let buyMachine = null;
+
+function machineLabel(region) {
+  return `${region.name ? `${region.name} · ` : ""}Máy ${region.region}`;
+}
+
+function updateBuyMessage() {
+  let message = "Tôi muốn mua key";
+  if (buyPackage) message += ` gói "${buyPackage}"`;
+  if (buyMachine) message += ` cho ${machineLabel(buyMachine)}`;
+  shopMessage.value = message + ".";
+}
+
+function renderBuyChoices(shop, regions) {
+  shopPackages.replaceChildren();
+  for (const line of (shop.prices ?? "").split("\n").map((s) => s.trim()).filter(Boolean)) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "chip";
+    chip.textContent = line;
+    chip.dataset.active = line === buyPackage ? "true" : "false";
+    chip.addEventListener("click", () => {
+      buyPackage = buyPackage === line ? "" : line;
+      renderBuyChoices(shop, regions);
+    });
+    shopPackages.append(chip);
+  }
+  shopPackagesLabel.hidden = !shopPackages.children.length;
+  shopMachines.replaceChildren();
+  for (const region of regions) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "chip";
+    chip.textContent = `${machineLabel(region)} · ${region.state === "free" ? "trống" : region.state === "busy" ? "đang bận" : "đang tắt"}`;
+    chip.dataset.active = buyMachine?.region === region.region ? "true" : "false";
+    chip.addEventListener("click", () => {
+      buyMachine = buyMachine?.region === region.region ? null : region;
+      renderBuyChoices(shop, regions);
+    });
+    shopMachines.append(chip);
+  }
+  updateBuyMessage();
+}
+
+shopCopy.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(shopMessage.value);
+  } catch {
+    shopMessage.select();
+    document.execCommand("copy");
+  }
+  shopCopy.textContent = "Đã chép ✓";
+  setTimeout(() => { shopCopy.textContent = "Chép tin nhắn"; }, 2000);
+});
+
 async function refresh() {
   try {
     const response = await fetch("/api/status");
@@ -22,8 +85,6 @@ async function refresh() {
     const data = await response.json();
     const shop = data.shop ?? {};
     if (shop.title) shopTitle.textContent = shop.title;
-    shopPrices.textContent = shop.prices ?? "";
-    shopPrices.hidden = !shop.prices;
     shopEmpty.hidden = Boolean(shop.prices || shop.contact);
     if (shop.contact) {
       shopContact.hidden = false;
@@ -58,6 +119,7 @@ async function refresh() {
       item.append(dot, text);
       machinesList.append(item);
     }
+    renderBuyChoices(shop, data.regions ?? []);
   } catch { /* keep the last rendered state */ }
 }
 

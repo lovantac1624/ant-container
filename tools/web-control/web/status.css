@@ -25,7 +25,14 @@ h2 { margin: 0 0 .7rem; font-size: 1.1rem; }
 /* The price list opens as a modal box over the page. */
 #buy-modal { position: fixed; inset: 0; z-index: 50; background: rgba(4, 6, 10, .72); display: flex; align-items: center; justify-content: center; padding: 1rem; }
 #buy-modal[hidden] { display: none; }
-.buy-box { width: min(34rem, 100%); background: #181c25; border: 1px solid var(--border); border-radius: .8rem; padding: 1rem 1.1rem; }
+.buy-box { width: min(38rem, 100%); max-height: 88vh; overflow-y: auto; background: #181c25; border: 1px solid var(--border); border-radius: .8rem; padding: 1rem 1.1rem; }
+.buy-label { font-weight: 700; margin: .85rem 0 .45rem; }
+.chips { display: flex; flex-wrap: wrap; gap: .45rem; }
+.chip { background: #1d222d; border: 1px solid var(--border); border-radius: 999px; color: inherit; font: inherit; padding: .45rem .8rem; cursor: pointer; }
+.chip[data-active="true"] { border-color: var(--accent); color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+#shop-message { width: 100%; background: #11141b; border: 1px solid var(--border); border-radius: .5rem; color: inherit; font: inherit; padding: .55rem .7rem; resize: none; }
+.buy-actions { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; }
+.buy-actions .buy-button { padding: .55rem 1.1rem; font-size: 1rem; }
 .buy-box a { color: var(--accent); font-weight: 600; }
 .buy-head { display: flex; justify-content: space-between; align-items: center; }
 .buy-head h2 { margin: 0; }

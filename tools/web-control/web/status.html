@@ -22,9 +22,17 @@
         <h2>Mua key</h2>
         <button id="buy-close" type="button">Đóng</button>
       </div>
-      <p id="shop-prices" class="pre"></p>
+      <p class="buy-label" id="shop-packages-label">1. Chọn gói</p>
+      <div id="shop-packages" class="chips"></div>
+      <p class="buy-label">2. Chọn máy</p>
+      <div id="shop-machines" class="chips"></div>
+      <p class="buy-label">3. Chép tin nhắn này rồi gửi cho shop</p>
+      <textarea id="shop-message" rows="3" readonly></textarea>
       <p id="shop-empty" class="muted" hidden>Chưa có bảng giá trên trang — vui lòng liên hệ trực tiếp người bán để mua key.</p>
-      <p><a id="shop-contact" href="#" target="_blank" rel="noopener">Liên hệ mua key</a></p>
+      <p class="buy-actions">
+        <button id="shop-copy" type="button" class="buy-button">Chép tin nhắn</button>
+        <a id="shop-contact" href="#" target="_blank" rel="noopener">Liên hệ mua key</a>
+      </p>
     </div>
   </div>
 
