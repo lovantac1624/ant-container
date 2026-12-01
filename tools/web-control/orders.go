@@ -279,6 +279,20 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 	}
 	ip := clientIP(q)
 	r.orders.mu.Lock()
+	// Sweep expired pending orders first: expiry is otherwise lazy
+	// (only the polled order ever lapses), so abandoned checkouts
+	// would count against the caps forever and lock the buyer out.
+	now := time.Now()
+	swept := false
+	for _, entry := range r.orders.byID {
+		if entry.Status == orderPending && now.Sub(entry.CreatedAt) > orderLifetime {
+			entry.Status = orderExpired
+			swept = true
+		}
+	}
+	if swept {
+		r.orders.saveLocked()
+	}
 	pendingForIP, pendingTotal := 0, 0
 	for _, entry := range r.orders.byID {
 		if entry.Status == orderPending {
@@ -290,6 +304,7 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 	}
 	if pendingForIP >= 5 || pendingTotal >= 300 {
 		r.orders.mu.Unlock()
+		log.Printf("shop order create refused: too many pending orders (ip %s has %d, total %d)", ip, pendingForIP, pendingTotal)
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "too many pending orders"})
 		return
 	}
