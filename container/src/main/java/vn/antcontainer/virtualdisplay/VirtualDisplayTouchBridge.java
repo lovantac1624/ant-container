@@ -259,7 +259,21 @@ public final class VirtualDisplayTouchBridge {
         }
         LaunchDiagnostics.record("VDTouchBridge server ensured from application: region="
                 + regionId + "; socket=" + procSocket);
-        broadcastTarget(regionId, procSocket, anyContext);
+        // Only the package's MAIN process may claim the region's touch
+        // target (the caller passes bindLegacyRegionSocket=true only for
+        // it). A secondary process of the game package (e.g. the Getui
+        // ":pushservice" process, started seconds after the game) has no
+        // Activity and never will: when it broadcast its socket, the
+        // host client switched to it and every packet was dropped there
+        // with "target activity null" - the game stayed visible but no
+        // tap ever landed. Its server may exist; it must not advertise.
+        if (bindLegacyRegionSocket) {
+            broadcastTarget(regionId, procSocket, anyContext);
+        } else {
+            LaunchDiagnostics.record("VDTouchBridge: secondary process server not "
+                    + "advertised as touch target: region=" + regionId
+                    + "; socket=" + procSocket);
+        }
     }
 
     private static void broadcastTarget(int regionId, String procSocket, Context fallbackContext) {
