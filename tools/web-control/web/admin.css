@@ -43,6 +43,12 @@ ul { margin: 0; padding-left: 18px; }
 .tab.active { background: #2563eb; }
 .usage-scroll { max-height: 65vh; overflow-y: auto; padding-right: 6px; }
 .usage-scroll li { padding: 3px 0; border-bottom: 1px solid #1d242e; }
+.keys-scroll { max-height: 60vh; overflow-y: auto; }
+.keys-scroll thead th { position: sticky; top: 0; background: #171d24; z-index: 1; }
+.hint { color: #9fb0c1; font-size: 12px; }
+.check { flex-direction: row; align-items: flex-start; gap: 8px; flex-basis: 100%; }
+.check input { width: 16px; height: 16px; margin-top: 2px; flex: none; }
+.check strong { color: #e8edf2; font-size: 13px; }
 .regions-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 .region-tile { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid #2a333f; border-radius: 8px; background: #0d1116; }
 .region-tile-name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

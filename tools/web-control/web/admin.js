@@ -41,6 +41,7 @@ const usageMore = document.getElementById("usage-more");
 const usageCount = document.getElementById("usage-count");
 const tabButtons = document.querySelectorAll(".tab");
 const tabManage = document.getElementById("tab-manage");
+const tabRegions = document.getElementById("tab-regions");
 const tabUsage = document.getElementById("tab-usage");
 const exportButton = document.getElementById("export-keys");
 
@@ -140,17 +141,62 @@ for (const button of tabButtons) {
       other.classList.toggle("active", other === button);
     }
     tabManage.hidden = activeTab !== "manage";
+    tabRegions.hidden = activeTab !== "regions";
     tabUsage.hidden = activeTab !== "usage";
+    if (activeTab === "regions") refreshRegions().catch(() => {});
     if (activeTab === "usage") refreshUsage().catch(() => {});
   });
 }
 
+// The region board lives in its own tab (like the usage journal):
+// it is only fetched and rebuilt while that tab is open, so the
+// management tab stays short.
+async function refreshRegions() {
+  const regionsData = await api("/api/admin/regions")
+    .catch(() => ({ hostOnline: false, regions: [] }));
+  regionsList.replaceChildren();
+  document.getElementById("regions-host").textContent = regionsData.hostOnline
+    ? "Điện thoại đang kết nối — mở/đóng vùng ngay trên trang này."
+    : "Điện thoại đang mất kết nối — không gửi được lệnh mở/đóng.";
+  for (const region of regionsData.regions ?? []) {
+    const item = document.createElement("div");
+    item.className = "region-tile";
+    item.dataset.state = region.state;
+    const label = document.createElement("span");
+    label.className = "region-tile-name";
+    label.textContent = `Vùng ${region.region}${region.name ? ` — ${region.name}` : ""}`;
+    const state = document.createElement("span");
+    state.className = "region-tile-state";
+    state.textContent = region.state === "live" ? "ĐANG TRỰC TUYẾN"
+      : region.state === "open" ? "ĐANG MỞ" : "ĐANG TẮT";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "secondary";
+    button.disabled = !regionsData.hostOnline;
+    if (region.state === "off") {
+      button.textContent = "Mở máy";
+      button.addEventListener("click", () => regionCommand(region.region, "open"));
+    } else {
+      button.textContent = "Đóng máy";
+      button.addEventListener("click", () => regionCommand(region.region, "close"));
+    }
+    item.append(label, state, button);
+    regionsList.append(item);
+  }
+  if (!regionsList.children.length) {
+    const item = document.createElement("p");
+    item.className = "muted";
+    item.textContent = "Chưa có vùng nào — app chưa báo cáo, hoặc chưa vùng nào được mở.";
+    regionsList.append(item);
+  }
+}
+
 async function refresh() {
-  const [{ keys }, regionsData, overview] = await Promise.all([
+  const [{ keys }, overview] = await Promise.all([
     api("/api/admin/keys"),
-    api("/api/admin/regions").catch(() => ({ hostOnline: false, regions: [] })),
     api("/api/admin/overview").catch(() => null),
   ]);
+  if (activeTab === "regions") refreshRegions().catch(() => {});
   if (activeTab === "usage") refreshUsage().catch(() => {});
   if (overview) {
     overviewEl.textContent =
@@ -249,41 +295,6 @@ async function refresh() {
     const focusedInput = focusedRow ? focusedRow.querySelector("input[type=number]") : null;
     if (focusedInput) focusedInput.focus();
   }
-  regionsList.replaceChildren();
-  document.getElementById("regions-host").textContent = regionsData.hostOnline
-    ? "Điện thoại đang kết nối — mở/đóng vùng ngay trên trang này."
-    : "Điện thoại đang mất kết nối — không gửi được lệnh mở/đóng.";
-  for (const region of regionsData.regions ?? []) {
-    const item = document.createElement("div");
-    item.className = "region-tile";
-    item.dataset.state = region.state;
-    const label = document.createElement("span");
-    label.className = "region-tile-name";
-    label.textContent = `Vùng ${region.region}${region.name ? ` — ${region.name}` : ""}`;
-    const state = document.createElement("span");
-    state.className = "region-tile-state";
-    state.textContent = region.state === "live" ? "ĐANG TRỰC TUYẾN"
-      : region.state === "open" ? "ĐANG MỞ" : "ĐANG TẮT";
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "secondary";
-    button.disabled = !regionsData.hostOnline;
-    if (region.state === "off") {
-      button.textContent = "Mở máy";
-      button.addEventListener("click", () => regionCommand(region.region, "open"));
-    } else {
-      button.textContent = "Đóng máy";
-      button.addEventListener("click", () => regionCommand(region.region, "close"));
-    }
-    item.append(label, state, button);
-    regionsList.append(item);
-  }
-  if (!regionsList.children.length) {
-    const item = document.createElement("p");
-    item.className = "muted";
-    item.textContent = "Chưa có vùng nào — app chưa báo cáo, hoặc chưa vùng nào được mở.";
-    regionsList.append(item);
-  }
 }
 
 // regionCommand queues a remote open/close on the phone; the board
@@ -293,7 +304,7 @@ async function regionCommand(region, action) {
   try {
     await api(`/api/admin/regions/${region}/${action}`, { method: "POST" });
   } catch { /* the next refresh shows the real state */ }
-  setTimeout(() => refresh().catch(() => {}), 2000);
+  setTimeout(() => refreshRegions().catch(() => {}), 2000);
 }
 
 loginForm.addEventListener("submit", async event => {
