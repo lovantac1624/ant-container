@@ -35,6 +35,9 @@ import vn.antcontainer.virtualdisplay.VirtualDisplayManager;
  * map that survives the region's own close/reopen cycle.
  */
 final class RegionWatchdog {
+    // Last tick's raw signal values, for the flag log line.
+    private static boolean sLastProcAlive;
+    private static boolean sLastTaskAlive;
 
     static final String PREFS = "region_watchdog";
     static final String KEY_ENABLED = "enabled";
@@ -153,19 +156,45 @@ final class RegionWatchdog {
             if (pkg == null || pkg.isEmpty()) {
                 continue;
             }
-            boolean alive;
+            // Liveness is judged from three independent signals; ANY one
+            // saying "alive" wins, because a false restart destroys a
+            // paying user's session while a missed restart only delays
+            // recovery of a region nobody can use anyway.
+            //  1. The game's main PROCESS exists in the region (the same
+            //     BActivityManager query reconcileRunningWindows uses).
+            //     This is the primary signal: field logs proved the
+            //     task-stack scan below returns false for this game even
+            //     after it was fixed to match activities by package -
+            //     its tasks simply are not visible in that map.
+            //  2. The task-stack scan (kept for engines where it works).
+            //  3. A game-activity event within the grace+sustain window.
+            boolean procAlive = false;
             try {
-                alive = BlackBoxCore.isRunningApplication(pkg, regionId);
+                top.niunaijun.blackbox.entity.am.RunningAppProcessInfo info =
+                        BlackBoxCore.getBActivityManager()
+                                .getRunningAppProcesses(pkg, regionId);
+                if (info != null && info.mAppProcessInfoList != null) {
+                    for (android.app.ActivityManager.RunningAppProcessInfo p
+                            : info.mAppProcessInfoList) {
+                        if (p != null && pkg.equals(p.processName)) {
+                            procAlive = true;
+                            break;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+                // Query unavailable: fall through to the other signals.
+            }
+            sLastProcAlive = procAlive;
+            boolean taskAlive;
+            try {
+                taskAlive = BlackBoxCore.isRunningApplication(pkg, regionId);
             } catch (Throwable error) {
                 continue;
             }
+            sLastTaskAlive = taskAlive;
+            boolean alive = procAlive || taskAlive;
             if (!alive) {
-                // Independent second signal: the optimizer records game
-                // activity events (create/resume) per region. A game
-                // that produced one recently is alive even if the task
-                // scan above misjudges its task structure - the
-                // affinity-based scan did exactly that for this game
-                // and the watchdog restarted healthy regions.
                 long lastActivity = RegionMemoryOptimizer.lastGameActivityMs(regionId);
                 if (lastActivity > 0L && SystemClock.uptimeMillis() - lastActivity
                         < DEAD_SUSTAIN_MS + OPEN_GRACE_MS) {
@@ -192,7 +221,9 @@ final class RegionWatchdog {
                         ? (SystemClock.uptimeMillis() - lastAct) / 1000L : -1L;
                 LaunchDiagnostics.record("Watchdog: region=" + regionId
                         + " game not running; watching before restart"
-                        + " (lastGameActivityAgeSec=" + ageSec + ")");
+                        + " (procAlive=" + sLastProcAlive
+                        + "; taskAlive=" + sLastTaskAlive
+                        + "; lastGameActivityAgeSec=" + ageSec + ")");
                 continue;
             }
             if (now - state.deadSinceMs < DEAD_SUSTAIN_MS) {
