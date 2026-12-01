@@ -89,7 +89,7 @@ type relay struct {
 	// legacy single-key behavior (publisher key opens admin).
 	adminKey  string
 	ice       []iceServer
-	turn      *turnSource
+	turn      turnProvider
 	regions   *regionRegistry
 	keys      *keyStore
 	logDir    string
@@ -142,11 +142,21 @@ func main() {
 	if r.ice == nil {
 		r.ice = []iceServer{}
 	}
+	turnHost, turnSecret := os.Getenv("ANT_WEB_TURN_HOST"), os.Getenv("ANT_WEB_TURN_SECRET")
 	turnKeyID, turnAPIToken := os.Getenv("ANT_WEB_TURN_KEY_ID"), os.Getenv("ANT_WEB_TURN_API_TOKEN")
-	if turnKeyID != "" && turnAPIToken != "" {
+	switch {
+	case turnHost != "" && turnSecret != "":
+		// Self-hosted coturn (the VPS deployment): takes precedence
+		// over Cloudflare so a migrated server stops depending on
+		// Cloudflare TURN the moment the env is set.
+		r.turn = newCoturnSource(turnHost, turnSecret)
+		log.Printf("coturn: ephemeral credentials for %s enabled", turnHost)
+	case turnHost != "" || turnSecret != "":
+		log.Printf("coturn: ANT_WEB_TURN_HOST and ANT_WEB_TURN_SECRET must be set together; ignoring")
+	case turnKeyID != "" && turnAPIToken != "":
 		r.turn = newTurnSource(turnKeyID, turnAPIToken)
 		log.Printf("Cloudflare TURN: automatic credential refresh enabled")
-	} else if turnKeyID != "" || turnAPIToken != "" {
+	case turnKeyID != "" || turnAPIToken != "":
 		log.Printf("Cloudflare TURN: ANT_WEB_TURN_KEY_ID and ANT_WEB_TURN_API_TOKEN must be set together; ignoring")
 	}
 	srv := &http.Server{

@@ -11,6 +11,13 @@ import (
 	"time"
 )
 
+// turnProvider is the ICE source currentICE consults before the
+// static configuration: Cloudflare's generated credentials, or a
+// self-hosted coturn's minted ones.
+type turnProvider interface {
+	servers(now time.Time) ([]iceServer, bool)
+}
+
 // turnSource generates short-lived Cloudflare Realtime TURN credentials and
 // caches them, so a long-running relay never hands out expired ICE servers.
 // Cloudflare credentials live for the requested TTL (one hour here); the
