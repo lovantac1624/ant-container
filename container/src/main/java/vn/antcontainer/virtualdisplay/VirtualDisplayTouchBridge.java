@@ -354,6 +354,8 @@ public final class VirtualDisplayTouchBridge {
                         + " (hostUid=" + hostUid + ", myUid=" + myUid + ")");
                 return;
             }
+            final java.util.concurrent.atomic.AtomicBoolean firstPacketLogged =
+                    new java.util.concurrent.atomic.AtomicBoolean(false);
             LocalSocket previous = sActiveClientSocket.getAndSet(s);
             if (previous != null && previous != s) {
                 LaunchDiagnostics.closeQuietly(previous);
@@ -416,6 +418,10 @@ public final class VirtualDisplayTouchBridge {
                         break;
                     }
 
+                    if (firstPacketLogged.compareAndSet(false, true)) {
+                        LaunchDiagnostics.record("VDTouchProbe: server got first packet: region="
+                                + regionId + "; action=" + actionMasked);
+                    }
                     final int[] ids = new int[pointerCount];
                     final float[] xs = new float[pointerCount];
                     final float[] ys = new float[pointerCount];
@@ -1256,6 +1262,14 @@ public final class VirtualDisplayTouchBridge {
             int[] ids, float[] xNorms, float[] yNorms) {
         Activity act = sTargetActivity.get();
         if (act == null || act.isFinishing() || act.isDestroyed() || act.getWindow() == null) {
+            LaunchDiagnostics.recordThrottled(
+                    "vd_touch_probe_drop_target",
+                    "VDTouchProbe: dispatch dropped - target activity "
+                            + (act == null ? "null"
+                                    : act.isFinishing() ? "finishing"
+                                            : act.isDestroyed() ? "destroyed" : "window null")
+                            + " (" + (act == null ? "none" : act.getClass().getName()) + ")",
+                    5_000L);
             return;
         }
         View actDecor = act.getWindow().peekDecorView();
@@ -1263,6 +1277,10 @@ public final class VirtualDisplayTouchBridge {
             actDecor = act.getWindow().getDecorView();
         }
         if (actDecor == null) {
+            LaunchDiagnostics.recordThrottled(
+                    "vd_touch_probe_drop_decor",
+                    "VDTouchProbe: dispatch dropped - decor view null",
+                    5_000L);
             return;
         }
 
@@ -1418,6 +1436,8 @@ public final class VirtualDisplayTouchBridge {
     // ====================
 
     public static final class Client {
+        private static final java.util.concurrent.atomic.AtomicBoolean sClientFirstSendLogged =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
         private final int regionId;
         private final ExecutorService sendExecutor =
                 LaunchDiagnostics.newNamedDaemonExecutor("VDTouchClient-Send", true);
@@ -1575,7 +1595,16 @@ public final class VirtualDisplayTouchBridge {
                         out.writeFloat(yNorms[i]);
                     }
                     out.flush();
+                    if (sClientFirstSendLogged.compareAndSet(false, true)) {
+                        LaunchDiagnostics.record("VDTouchProbe: client sent first packet: region="
+                                + regionId + "; socket=" + connectedSocketName);
+                    }
                 } catch (Throwable t) {
+                    LaunchDiagnostics.recordThrottled(
+                            "vd_touch_probe_send_fail_" + regionId,
+                            "VDTouchProbe: client send failed: region=" + regionId
+                                    + "; error=" + t.getClass().getSimpleName(),
+                            5_000L);
                     closeQuietly();
                 }
             });

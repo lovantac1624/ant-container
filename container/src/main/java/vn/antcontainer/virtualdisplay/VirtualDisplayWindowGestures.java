@@ -265,6 +265,7 @@ final class VirtualDisplayWindowGestures {
             private boolean isMoved = false;
             private boolean usingDirectBridge = false;
             private boolean consumedByDown = false;
+            private int probeDowns = 0;
 
             @Override
             public boolean onTouch(View v, MotionEvent event) {
@@ -277,6 +278,17 @@ final class VirtualDisplayWindowGestures {
 
                 VirtualDisplayTouchBridge.Client bridge = host.getTouchBridgeClient();
                 int actionMasked = event.getActionMasked();
+                if (actionMasked == MotionEvent.ACTION_DOWN && probeDowns < 3) {
+                    probeDowns++;
+                    LaunchDiagnostics.record("VDTouchProbe: overlay DOWN #"
+                            + probeDowns
+                            + "; sessionValid=" + (session != null && session.isValid())
+                            + "; bridgeNull=" + (bridge == null)
+                            + "; bridgeClosed=" + (bridge != null && bridge.isClosed())
+                            + "; bridgeConnected=" + (bridge != null && bridge.isConnected())
+                            + "; adbConnected="
+                            + LocalAdbClient.getInstance().isConnected());
+                }
                 if (actionMasked == MotionEvent.ACTION_DOWN) {
                     consumedByDown = false;
                     if (host.onTextureTouchDown()) {
@@ -341,6 +353,11 @@ final class VirtualDisplayWindowGestures {
 
                         if (!isMoved && duration < 800) {
                             if (LocalAdbClient.getInstance().isConnected()) {
+                                LaunchDiagnostics.recordThrottled(
+                                        "vd_touch_probe_adb_tap",
+                                        "VDTouchProbe: fallback ADB tap display="
+                                                + session.displayId,
+                                        10_000L);
                                 LocalAdbClient.getInstance().tap(session.displayId, ixDown, iyDown);
                             }
                         } else {
