@@ -1,0 +1,416 @@
+package main
+
+// Self-serve shop orders: a buyer picks a package and a machine on
+// the public /status page, pays through PayOS, and the webhook
+// issues the key. Orders persist next to the executable in
+// ant-orders.json; the issued key lives in the normal key store,
+// so the admin page manages it like any hand-sold key.
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"log"
+	"math/big"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// A sellable package, configured with ANT_WEB_SHOP_PACKAGES:
+//
+//	"Gói ngày|50000|1|ngày;Gói tuần|300000|7|ngày;Gói giờ|5000|1|giờ"
+//
+// label | amount in VND | duration value | unit (ngày/giờ/phút or
+// days/hours/minutes). The free-text ANT_WEB_SHOP_PRICES stays as
+// the chat-to-buy price list; packages are what can be paid online.
+type shopPackage struct {
+	ID         string  `json:"id"`
+	Label      string  `json:"label"`
+	Amount     int64   `json:"amount"`
+	AmountText string  `json:"amountText"`
+	Value      float64 `json:"-"`
+	Unit       string  `json:"-"`
+}
+
+func (p shopPackage) ttl() (time.Duration, bool) {
+	switch p.Unit {
+	case "days":
+		return keyDuration(p.Value, 0, 0)
+	case "hours":
+		return keyDuration(0, p.Value, 0)
+	default:
+		return keyDuration(0, 0, p.Value)
+	}
+}
+
+func parseShopPackages() []shopPackage {
+	raw := strings.TrimSpace(os.Getenv("ANT_WEB_SHOP_PACKAGES"))
+	if raw == "" {
+		return nil
+	}
+	var packages []shopPackage
+	for i, entry := range strings.Split(raw, ";") {
+		fields := strings.Split(strings.TrimSpace(entry), "|")
+		if len(fields) != 4 {
+			log.Printf("shop package %q: want label|amount|value|unit, skipped", entry)
+			continue
+		}
+		amount, err := strconv.ParseInt(strings.TrimSpace(fields[1]), 10, 64)
+		value, ferr := strconv.ParseFloat(strings.TrimSpace(fields[2]), 64)
+		unit := ""
+		switch strings.ToLower(strings.TrimSpace(fields[3])) {
+		case "ngày", "day", "days", "d":
+			unit = "days"
+		case "giờ", "hour", "hours", "h":
+			unit = "hours"
+		case "phút", "minute", "minutes", "m":
+			unit = "minutes"
+		}
+		label := strings.TrimSpace(fields[0])
+		if err != nil || ferr != nil || amount <= 0 || value <= 0 || unit == "" || label == "" {
+			log.Printf("shop package %q: invalid, skipped", entry)
+			continue
+		}
+		pkg := shopPackage{ID: fmt.Sprintf("p%d", i), Label: label, Amount: amount,
+			AmountText: formatVND(amount), Value: value, Unit: unit}
+		if _, ok := pkg.ttl(); !ok {
+			log.Printf("shop package %q: duration out of range, skipped", entry)
+			continue
+		}
+		packages = append(packages, pkg)
+	}
+	return packages
+}
+
+func formatVND(amount int64) string {
+	digits := strconv.FormatInt(amount, 10)
+	var out []byte
+	for i, c := range digits {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			out = append(out, '.')
+		}
+		out = append(out, byte(c))
+	}
+	return string(out) + "đ"
+}
+
+const (
+	orderPending = "pending"
+	orderPaid    = "paid"
+	orderExpired = "expired"
+	// A pending order is payable for this long (the PayOS link's own
+	// expiry matches); afterwards the buyer starts a fresh order.
+	orderLifetime = 15 * time.Minute
+)
+
+type shopOrder struct {
+	ID           string    `json:"id"`
+	OrderCode    int64     `json:"orderCode"`
+	PackageLabel string    `json:"packageLabel"`
+	Amount       int64     `json:"amount"`
+	Region       int       `json:"region"`
+	RegionName   string    `json:"regionName,omitempty"`
+	Status       string    `json:"status"`
+	CheckoutURL  string    `json:"checkoutUrl,omitempty"`
+	KeyID        string    `json:"keyId,omitempty"`
+	Key          string    `json:"key,omitempty"` // formatted, set when paid
+	DurValue     float64   `json:"durValue"`
+	DurUnit      string    `json:"durUnit"`
+	ClientIP     string    `json:"clientIp,omitempty"`
+	CreatedAt    time.Time `json:"createdAt"`
+	PaidAt       time.Time `json:"paidAt,omitempty"`
+}
+
+type orderStore struct {
+	mu     sync.Mutex
+	path   string
+	byID   map[string]*shopOrder
+	byCode map[int64]*shopOrder
+}
+
+func loadOrderStore(path string) *orderStore {
+	store := &orderStore{path: path, byID: make(map[string]*shopOrder), byCode: make(map[int64]*shopOrder)}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return store
+	}
+	var doc struct {
+		Orders []shopOrder `json:"orders"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		log.Printf("order store %s unreadable (%v); starting empty", path, err)
+		return store
+	}
+	for i := range doc.Orders {
+		entry := doc.Orders[i]
+		store.byID[entry.ID] = &entry
+		store.byCode[entry.OrderCode] = &entry
+	}
+	return store
+}
+
+func (s *orderStore) saveLocked() {
+	if previous, err := os.ReadFile(s.path); err == nil && len(previous) > 0 {
+		_ = os.WriteFile(s.path+".bak", previous, 0o600)
+	}
+	orders := make([]shopOrder, 0, len(s.byID))
+	for _, entry := range s.byID {
+		orders = append(orders, *entry)
+	}
+	sort.Slice(orders, func(i, j int) bool { return orders[i].CreatedAt.Before(orders[j].CreatedAt) })
+	raw, err := json.MarshalIndent(map[string]any{"orders": orders}, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp := s.path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err == nil {
+		_ = os.Rename(tmp, s.path)
+	}
+}
+
+func defaultOrderStorePath() string {
+	if configured := os.Getenv("ANT_WEB_ORDERS_FILE"); configured != "" {
+		return configured
+	}
+	if exe, err := os.Executable(); err == nil {
+		return filepath.Join(filepath.Dir(exe), "ant-orders.json")
+	}
+	return "ant-orders.json"
+}
+
+func newOrderID() string {
+	full, err := newKeyString()
+	if err != nil || len(full) < 10 {
+		return fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+	return full[:10]
+}
+
+func (s *orderStore) newOrderCode() int64 {
+	for {
+		n, err := rand.Int(rand.Reader, big.NewInt(1000))
+		if err != nil {
+			return time.Now().UnixMilli()
+		}
+		code := time.Now().UnixMilli()*1000 + n.Int64()
+		if _, taken := s.byCode[code]; !taken {
+			return code
+		}
+	}
+}
+
+// shopEnabled reports whether online ordering can run at all.
+func (r *relay) shopEnabled() bool {
+	return r.payos != nil && len(r.packages) > 0 && r.publicURL != ""
+}
+
+func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
+	if !r.shopEnabled() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "shop online payment is not configured"})
+		return
+	}
+	var body struct {
+		PackageID string `json:"packageId"`
+		Region    int    `json:"region"`
+	}
+	if err := json.NewDecoder(q.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid request"})
+		return
+	}
+	var pkg *shopPackage
+	for i := range r.packages {
+		if r.packages[i].ID == body.PackageID {
+			pkg = &r.packages[i]
+			break
+		}
+	}
+	if pkg == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unknown package"})
+		return
+	}
+	if _, ok := r.regions.codeOf(body.Region); !ok {
+		r.hostMu.Lock()
+		_, reported := r.hostReport[body.Region]
+		r.hostMu.Unlock()
+		if !reported {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unknown machine"})
+			return
+		}
+	}
+	ip := clientIP(q)
+	r.orders.mu.Lock()
+	pendingForIP, pendingTotal := 0, 0
+	for _, entry := range r.orders.byID {
+		if entry.Status == orderPending {
+			pendingTotal++
+			if entry.ClientIP == ip {
+				pendingForIP++
+			}
+		}
+	}
+	if pendingForIP >= 5 || pendingTotal >= 300 {
+		r.orders.mu.Unlock()
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "too many pending orders"})
+		return
+	}
+	order := &shopOrder{
+		ID: r.orders.newOrderIDLocked(), OrderCode: r.orders.newOrderCode(),
+		PackageLabel: pkg.Label, Amount: pkg.Amount, Region: body.Region,
+		RegionName: r.regions.nameOf(body.Region), Status: orderPending,
+		DurValue: pkg.Value, DurUnit: pkg.Unit, ClientIP: ip, CreatedAt: time.Now(),
+	}
+	r.orders.byID[order.ID] = order
+	r.orders.byCode[order.OrderCode] = order
+	r.orders.saveLocked()
+	r.orders.mu.Unlock()
+
+	returnURL := r.publicURL + "/status?order=" + order.ID
+	link, err := r.payos.createPaymentLink(order.OrderCode, order.Amount,
+		"ANT "+order.ID, pkg.Label, returnURL, r.publicURL+"/status",
+		order.CreatedAt.Add(orderLifetime))
+	if err != nil {
+		log.Printf("shop order %s: create payment link: %v", order.ID, err)
+		r.orders.mu.Lock()
+		delete(r.orders.byID, order.ID)
+		delete(r.orders.byCode, order.OrderCode)
+		r.orders.saveLocked()
+		r.orders.mu.Unlock()
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "payment provider unavailable"})
+		return
+	}
+	r.orders.mu.Lock()
+	order.CheckoutURL = link.CheckoutURL
+	r.orders.saveLocked()
+	r.orders.mu.Unlock()
+	r.recordUsage("order_created", map[string]any{"order": order.ID,
+		"region": order.Region, "amount": order.Amount, "package": order.PackageLabel})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id": order.ID, "checkoutUrl": link.CheckoutURL, "qrCode": link.QRCode,
+		"amount": order.Amount, "amountText": formatVND(order.Amount),
+		"expiresAt": order.CreatedAt.Add(orderLifetime).Unix(),
+	})
+}
+
+// newOrderIDLocked wraps newOrderID with a uniqueness retry; the
+// caller holds the store lock.
+func (s *orderStore) newOrderIDLocked() string {
+	for {
+		id := newOrderID()
+		if _, taken := s.byID[id]; !taken {
+			return id
+		}
+	}
+}
+
+func (r *relay) shopOrderStatus(w http.ResponseWriter, q *http.Request) {
+	id := q.PathValue("id")
+	r.orders.mu.Lock()
+	order, ok := r.orders.byID[id]
+	if ok && order.Status == orderPending && time.Since(order.CreatedAt) > orderLifetime {
+		order.Status = orderExpired
+		r.orders.saveLocked()
+	}
+	r.orders.mu.Unlock()
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "unknown order"})
+		return
+	}
+	out := map[string]any{"status": order.Status, "amount": order.Amount,
+		"packageLabel": order.PackageLabel, "region": order.Region}
+	if order.Status == orderPending {
+		out["checkoutUrl"] = order.CheckoutURL
+	}
+	if order.Status == orderPaid {
+		out["key"] = order.Key
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// payosWebhook is the money path: PayOS signs every call, and only a
+// valid signature with a matching amount fulfills an order — once:
+// repeat deliveries answer 200 without issuing a second key.
+func (r *relay) payosWebhook(w http.ResponseWriter, q *http.Request) {
+	if r.payos == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "payos is not configured"})
+		return
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, q.Body, 64<<10))
+	decoder.UseNumber()
+	var envelope struct {
+		Code      string         `json:"code"`
+		Desc      string         `json:"desc"`
+		Success   bool           `json:"success"`
+		Data      map[string]any `json:"data"`
+		Signature string         `json:"signature"`
+	}
+	if err := decoder.Decode(&envelope); err != nil || envelope.Data == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid webhook"})
+		return
+	}
+	if payosSignature(r.payos.checksumKey, envelope.Data) != envelope.Signature {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid signature"})
+		return
+	}
+	// Signed but not a success notice (or PayOS's own test ping,
+	// whose order code matches nothing): acknowledge and move on.
+	if envelope.Code == "00" && envelope.Success {
+		if err := r.fulfillFromWebhook(envelope.Data); err != nil {
+			log.Printf("payos webhook fulfill: %v", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "fulfillment failed"})
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"success": true})
+}
+
+func (r *relay) fulfillFromWebhook(data map[string]any) error {
+	codeNumber, ok := data["orderCode"].(json.Number)
+	if !ok {
+		return nil
+	}
+	orderCode, err := codeNumber.Int64()
+	if err != nil {
+		return nil
+	}
+	amountNumber, _ := data["amount"].(json.Number)
+	amount, _ := amountNumber.Int64()
+
+	// The store lock is held across key creation so two webhook
+	// deliveries racing each other can never issue two keys: the
+	// second one observes the paid state. Lock order is always
+	// orders → keys; nothing takes them the other way.
+	r.orders.mu.Lock()
+	defer r.orders.mu.Unlock()
+	order, found := r.orders.byCode[orderCode]
+	if !found || order.Status == orderPaid {
+		return nil
+	}
+	if order.Status != orderPending || amount != order.Amount {
+		log.Printf("payos webhook: order %s not payable (status %s, amount %d vs %d)",
+			order.ID, order.Status, amount, order.Amount)
+		return nil
+	}
+	pkg := shopPackage{Value: order.DurValue, Unit: order.DurUnit}
+	ttl, ok := pkg.ttl()
+	if !ok {
+		return fmt.Errorf("order %s: stored duration invalid", order.ID)
+	}
+	created, err := r.keys.create([]int{order.Region}, "PayOS "+order.ID, ttl, false, 0, 0)
+	if err != nil {
+		return err
+	}
+	order.Status = orderPaid
+	order.KeyID = created.ID
+	order.Key = formatKey(created.Key)
+	order.PaidAt = time.Now()
+	r.orders.saveLocked()
+	r.recordUsage("order_paid", map[string]any{"order": order.ID,
+		"region": order.Region, "amount": order.Amount, "key": created.Key})
+	return nil
+}

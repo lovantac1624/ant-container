@@ -33,6 +33,10 @@ h2 { margin: 0 0 .7rem; font-size: 1.1rem; }
 #shop-message { width: 100%; background: #11141b; border: 1px solid var(--border); border-radius: .5rem; color: inherit; font: inherit; padding: .55rem .7rem; resize: none; }
 .buy-actions { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; }
 .buy-actions .buy-button { padding: .55rem 1.1rem; font-size: 1rem; }
+.shop-key-row { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.shop-key-row code { font-size: 1.3rem; background: #11141b; border: 1px solid var(--border); padding: .4rem .7rem; border-radius: .5rem; letter-spacing: .5px; }
+.shop-key-row button { background: #2a333f; border: 0; border-radius: .5rem; color: inherit; font: inherit; padding: .5rem .9rem; cursor: pointer; }
+#shop-key a { font-weight: 700; }
 .buy-box a { color: var(--accent); font-weight: 600; }
 .buy-head { display: flex; justify-content: space-between; align-items: center; }
 .buy-head h2 { margin: 0; }

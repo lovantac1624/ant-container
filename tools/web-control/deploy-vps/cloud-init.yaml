@@ -94,11 +94,17 @@ write_files:
       ANT_WEB_STATE_FILE=/opt/antweb/ant-rooms.json
       ANT_WEB_USAGE_FILE=/opt/antweb/ant-usage.jsonl
       ANT_WEB_LOG_DIR=/opt/antweb/ant-logs
+      ANT_WEB_ORDERS_FILE=/opt/antweb/ant-orders.json
+      ANT_WEB_PUBLIC_URL=https://$DOMAIN
       EOF
       chmod 600 /opt/antweb/antweb.env
       [ -n "${SHOP_TITLE:-}" ] && echo "ANT_WEB_SHOP_TITLE=$SHOP_TITLE" >> /opt/antweb/antweb.env
       [ -n "${SHOP_CONTACT:-}" ] && echo "ANT_WEB_SHOP_CONTACT=$SHOP_CONTACT" >> /opt/antweb/antweb.env
       [ -n "${SHOP_PRICES:-}" ] && echo "ANT_WEB_SHOP_PRICES=$SHOP_PRICES" >> /opt/antweb/antweb.env
+      [ -n "${SHOP_PACKAGES:-}" ] && echo "ANT_WEB_SHOP_PACKAGES=$SHOP_PACKAGES" >> /opt/antweb/antweb.env
+      [ -n "${PAYOS_CLIENT_ID:-}" ] && echo "ANT_WEB_PAYOS_CLIENT_ID=$PAYOS_CLIENT_ID" >> /opt/antweb/antweb.env
+      [ -n "${PAYOS_API_KEY:-}" ] && echo "ANT_WEB_PAYOS_API_KEY=$PAYOS_API_KEY" >> /opt/antweb/antweb.env
+      [ -n "${PAYOS_CHECKSUM_KEY:-}" ] && echo "ANT_WEB_PAYOS_CHECKSUM_KEY=$PAYOS_CHECKSUM_KEY" >> /opt/antweb/antweb.env
       cat > /etc/systemd/system/antweb.service <<EOF
       [Unit]
       Description=Ant Container Web Control relay

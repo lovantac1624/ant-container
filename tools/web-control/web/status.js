@@ -10,6 +10,17 @@ const shopMachines = document.getElementById("shop-machines");
 const shopMessage = document.getElementById("shop-message");
 const shopCopy = document.getElementById("shop-copy");
 const shopContact = document.getElementById("shop-contact");
+const shopPay = document.getElementById("shop-pay");
+const shopPayButton = document.getElementById("shop-pay-button");
+const shopPayHint = document.getElementById("shop-pay-hint");
+const shopOrder = document.getElementById("shop-order");
+const shopOrderStatus = document.getElementById("shop-order-status");
+const shopOrderLink = document.getElementById("shop-order-link");
+const shopOrderLinkRow = document.getElementById("shop-order-link-row");
+const shopKey = document.getElementById("shop-key");
+const shopKeyCode = document.getElementById("shop-key-code");
+const shopKeyCopy = document.getElementById("shop-key-copy");
+const shopKeyPlay = document.getElementById("shop-key-play");
 const shopEmpty = document.getElementById("shop-empty");
 const buyModal = document.getElementById("buy-modal");
 document.getElementById("buy-open").addEventListener("click", () => { buyModal.hidden = false; });
@@ -19,10 +30,13 @@ document.addEventListener("keydown", (event) => { if (event.key === "Escape") bu
 
 const STATE_LABEL = { free: "Đang trống — thuê là chơi ngay", busy: "Đang có người chơi", off: "Đang tắt — mua key vẫn mở từ xa được" };
 
-// Buy-modal choices: each price line becomes a tappable package and
-// each machine a tappable chip; the pair composes the message the
-// buyer copies into the shop chat. Selections survive refreshes.
+// Buy-modal choices: with online payment configured, step 1 is the
+// sellable packages; otherwise each free-text price line becomes a
+// tappable chip. Either way the pair of choices composes the
+// message the buyer copies into the shop chat. Selections survive
+// refreshes.
 let buyPackage = "";
+let buyPkg = null;
 let buyMachine = null;
 
 function machineLabel(region) {
@@ -31,26 +45,43 @@ function machineLabel(region) {
 
 function updateBuyMessage() {
   let message = "Tôi muốn mua key";
-  if (buyPackage) message += ` gói "${buyPackage}"`;
+  if (buyPkg) message += ` gói "${buyPkg.label} — ${buyPkg.amountText}"`;
+  else if (buyPackage) message += ` gói "${buyPackage}"`;
   if (buyMachine) message += ` cho ${machineLabel(buyMachine)}`;
   shopMessage.value = message + ".";
 }
 
 function renderBuyChoices(shop, regions) {
   shopPackages.replaceChildren();
-  for (const line of (shop.prices ?? "").split("\n").map((s) => s.trim()).filter(Boolean)) {
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "chip";
-    chip.textContent = line;
-    chip.dataset.active = line === buyPackage ? "true" : "false";
-    chip.addEventListener("click", () => {
-      buyPackage = buyPackage === line ? "" : line;
-      renderBuyChoices(shop, regions);
-    });
-    shopPackages.append(chip);
+  if (shop.packages?.length) {
+    for (const pkg of shop.packages) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip";
+      chip.textContent = `${pkg.label} — ${pkg.amountText}`;
+      chip.dataset.active = buyPkg?.id === pkg.id ? "true" : "false";
+      chip.addEventListener("click", () => {
+        buyPkg = buyPkg?.id === pkg.id ? null : pkg;
+        renderBuyChoices(shop, regions);
+      });
+      shopPackages.append(chip);
+    }
+  } else {
+    for (const line of (shop.prices ?? "").split("\n").map((s) => s.trim()).filter(Boolean)) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip";
+      chip.textContent = line;
+      chip.dataset.active = line === buyPackage ? "true" : "false";
+      chip.addEventListener("click", () => {
+        buyPackage = buyPackage === line ? "" : line;
+        renderBuyChoices(shop, regions);
+      });
+      shopPackages.append(chip);
+    }
   }
   shopPackagesLabel.hidden = !shopPackages.children.length;
+  shopPay.hidden = !shop.online;
   shopMachines.replaceChildren();
   for (const region of regions) {
     const chip = document.createElement("button");
@@ -77,6 +108,86 @@ shopCopy.addEventListener("click", async () => {
   shopCopy.textContent = "Đã chép ✓";
   setTimeout(() => { shopCopy.textContent = "Chép tin nhắn"; }, 2000);
 });
+
+// Online payment: creating an order returns the PayOS checkout
+// page; the page then polls the order until the webhook lands and
+// the server issues the key, which is shown right here.
+let currentOrder = null;
+let orderTimer = null;
+
+function showOrder(id, checkoutUrl) {
+  currentOrder = id;
+  shopOrder.hidden = false;
+  shopKey.hidden = true;
+  shopOrderLinkRow.hidden = false;
+  if (checkoutUrl) shopOrderLink.href = checkoutUrl;
+  shopOrderStatus.textContent = "Đang chờ thanh toán…";
+  clearInterval(orderTimer);
+  orderTimer = setInterval(pollOrder, 3000);
+  pollOrder();
+}
+
+async function pollOrder() {
+  if (!currentOrder) return;
+  try {
+    const response = await fetch(`/api/shop/order/${currentOrder}`);
+    if (!response.ok) return;
+    const data = await response.json();
+    if (data.status === "paid") {
+      clearInterval(orderTimer);
+      localStorage.removeItem("ant-order");
+      shopOrderStatus.textContent = "";
+      shopOrderLinkRow.hidden = true;
+      shopKey.hidden = false;
+      shopKeyCode.textContent = data.key;
+      shopKeyPlay.href = `/#k=${encodeURIComponent(data.key)}`;
+    } else if (data.status === "expired") {
+      clearInterval(orderTimer);
+      localStorage.removeItem("ant-order");
+      shopOrderStatus.textContent = "Đơn đã hết hạn — bấm Thanh toán ngay để tạo đơn mới.";
+    } else if (data.checkoutUrl) {
+      shopOrderLink.href = data.checkoutUrl;
+    }
+  } catch { /* keep polling */ }
+}
+
+shopPayButton.addEventListener("click", async () => {
+  if (!buyPkg || !buyMachine) {
+    shopPayHint.textContent = "Chọn gói và máy trước đã.";
+    return;
+  }
+  shopPayHint.textContent = "";
+  shopPayButton.disabled = true;
+  try {
+    const response = await fetch("/api/shop/order", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ packageId: buyPkg.id, region: buyMachine.region }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error ?? "order failed");
+    localStorage.setItem("ant-order", data.id);
+    showOrder(data.id, data.checkoutUrl);
+    window.open(data.checkoutUrl, "_blank");
+  } catch {
+    shopPayHint.textContent = "Không tạo được đơn, thử lại sau.";
+  }
+  shopPayButton.disabled = false;
+});
+
+shopKeyCopy.addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(shopKeyCode.textContent); } catch { /* the key stays visible to copy by hand */ }
+  shopKeyCopy.textContent = "Đã chép ✓";
+  setTimeout(() => { shopKeyCopy.textContent = "Sao chép key"; }, 2000);
+});
+
+// Coming back from the PayOS page (or reloading mid-payment)
+// resumes watching the order.
+const resumeOrder = new URLSearchParams(location.search).get("order") ?? localStorage.getItem("ant-order");
+if (resumeOrder) {
+  buyModal.hidden = false;
+  showOrder(resumeOrder);
+}
 
 async function refresh() {
   try {

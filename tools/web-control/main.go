@@ -95,6 +95,12 @@ type relay struct {
 	logDir    string
 	usagePath string
 	useHTTPS  bool
+	// Self-serve shop: orders + PayOS client + sellable packages.
+	// payos is nil unless all three PayOS credentials are set.
+	orders    *orderStore
+	payos     *payosClient
+	packages  []shopPackage
+	publicURL string
 
 	hostMu         sync.Mutex
 	hostQueue      []int
@@ -133,6 +139,23 @@ func main() {
 	r.adminKey = resolveAdminKey()
 	if r.adminKey != "" {
 		log.Printf("Admin key: /admin requires the separate admin key")
+	}
+	r.orders = loadOrderStore(defaultOrderStorePath())
+	r.payos = payosFromEnv()
+	r.packages = parseShopPackages()
+	r.publicURL = strings.TrimSuffix(os.Getenv("ANT_WEB_PUBLIC_URL"), "/")
+	if r.payos != nil {
+		log.Printf("PayOS shop: online payments enabled, %d package(s) configured", len(r.packages))
+		if r.publicURL != "" {
+			go func() {
+				webhook := r.publicURL + "/api/payos/webhook"
+				if err := r.payos.confirmWebhook(webhook); err != nil {
+					log.Printf("PayOS webhook auto-confirm failed (%v); set %s in the PayOS dashboard", err, webhook)
+				} else {
+					log.Printf("PayOS webhook confirmed: %s", webhook)
+				}
+			}()
+		}
 	}
 	if raw := os.Getenv("ANT_WEB_ICE_SERVERS"); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &r.ice); err != nil || !validICE(r.ice) {
@@ -224,6 +247,9 @@ func (r *relay) handler() http.Handler {
 	mux.HandleFunc("POST /api/admin/keys/{id}/extend", r.adminExtendKey)
 	mux.HandleFunc("POST /api/diagnostics", r.receiveDiagnostics)
 	mux.HandleFunc("GET /api/status", r.publicStatus)
+	mux.HandleFunc("POST /api/shop/order", r.createShopOrder)
+	mux.HandleFunc("GET /api/shop/order/{id}", r.shopOrderStatus)
+	mux.HandleFunc("POST /api/payos/webhook", r.payosWebhook)
 	mux.HandleFunc("GET /manifest.webmanifest", func(w http.ResponseWriter, q *http.Request) {
 		page, err := fs.ReadFile(assets, "web/manifest.webmanifest")
 		if err != nil {

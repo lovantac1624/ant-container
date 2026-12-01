@@ -71,7 +71,9 @@ func (r *relay) publicStatus(w http.ResponseWriter, q *http.Request) {
 			"contact": os.Getenv("ANT_WEB_SHOP_CONTACT"),
 			// Environment files are single-line, so a price list
 			// separates its lines with a literal \n.
-			"prices": strings.ReplaceAll(os.Getenv("ANT_WEB_SHOP_PRICES"), `\n`, "\n"),
+			"prices":   strings.ReplaceAll(os.Getenv("ANT_WEB_SHOP_PRICES"), `\n`, "\n"),
+			"packages": r.packages,
+			"online":   r.shopEnabled(),
 		},
 	})
 }
