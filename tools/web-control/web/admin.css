@@ -12,6 +12,15 @@ h2 { font-size: 16px; margin-top: 0; }
   padding: 16px; margin: 14px 0;
 }
 form { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+/* Keep the create-key form a compact block instead of sprawling
+   across the full-width card: fixed field widths let every field
+   share one row on a wide screen, with the metered note beneath. */
+#create-form { max-width: 74rem; column-gap: 14px; }
+#create-regions { width: 10rem; }
+#create-days { width: 5.5rem; }
+#create-note { width: 13rem; }
+#create-form input[type="time"] { width: 7.5rem; }
+#create-form .check { max-width: 46rem; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #9fb0c1; }
 input, select {
   background: #0d1116; color: #e8edf2; border: 1px solid #2a333f;
