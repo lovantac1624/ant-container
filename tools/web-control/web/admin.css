@@ -58,15 +58,15 @@ ul { margin: 0; padding-left: 18px; }
 .check { flex-direction: row; align-items: flex-start; gap: 8px; flex-basis: 100%; }
 .check input { width: 16px; height: 16px; margin-top: 2px; flex: none; }
 .check strong { color: #e8edf2; font-size: 13px; }
-.regions-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.regions-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 8px; }
 .region-tile { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid #2a333f; border-radius: 8px; background: #0d1116; }
 .region-tile-name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .region-tile-state { font-size: 11px; letter-spacing: .4px; color: #9fb0c1; }
 .region-tile[data-state="live"] .region-tile-state { color: #4ade80; }
 .region-tile[data-state="open"] .region-tile-state { color: #fbbf24; }
 .region-tile button { padding: 5px 12px; font-size: 13px; white-space: nowrap; align-self: flex-start; margin-top: 2px; }
-.region-tile-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.region-tile-actions button { margin-top: 0; }
+.region-tile-actions { display: flex; flex-wrap: nowrap; gap: 6px; }
+.region-tile-actions button { margin-top: 0; padding: 5px 9px; }
 /* The region viewer is a modal box over the page, not a block in it. */
 #region-viewer { position: fixed; inset: 0; z-index: 50; background: rgba(4, 6, 10, .72); display: flex; align-items: center; justify-content: center; padding: 16px; }
 #region-viewer[hidden] { display: none; }
