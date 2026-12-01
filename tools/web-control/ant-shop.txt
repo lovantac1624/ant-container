@@ -9,14 +9,20 @@ ANT_WEB_SHOP_CONTACT=https://zalo.me/0900000000
 # Bang gia dang chu (cho khach mua qua chat) — cac dong cach nhau bang \n
 ANT_WEB_SHOP_PRICES=Theo gio: 5.000d/gio\nTheo ngay: 50.000d/ngay\nTheo tuan: 300.000d/tuan\nTheo thang: 900.000d/thang
 
-# Goi ban thanh toan online (PayOS) — moi goi: Ten|Gia VND|Thoi luong|Don vi|So may (so may co the bo)
-# Don vi: ngay / gio / phut. Vi du goi 2 may o dong cuoi.
-ANT_WEB_SHOP_PACKAGES=Goi gio|5000|1|gio;Goi ngay|50000|1|ngay;Goi tuan|300000|7|ngay;Goi thang|900000|30|ngay;Goi 2 may ngay|90000|1|ngay|2
+# Goi ban thanh toan online — moi goi: Ten|Gia VND|Thoi luong|Don vi|So may|Gia USD cho PayPal (2 truong cuoi co the bo)
+# Don vi: ngay / gio / phut. Goi khong co gia USD thi khach nuoc ngoai khong mua duoc goi do bang PayPal.
+ANT_WEB_SHOP_PACKAGES=Goi gio|5000|1|gio|1|0.5;Goi ngay|50000|1|ngay|1|2;Goi tuan|300000|7|ngay|1|12;Goi thang|900000|30|ngay|1|35;Goi 2 may ngay|90000|1|ngay|2|3.5
 
 # Ma PayOS (lay o payos.vn sau khi dang ky + lien ket ngan hang) — dien 3 dong duoi roi bo dau # o dau dong
 #ANT_WEB_PAYOS_CLIENT_ID=
 #ANT_WEB_PAYOS_API_KEY=
 #ANT_WEB_PAYOS_CHECKSUM_KEY=
+
+# PayPal cho khach nuoc ngoai (dang ky tai khoan Business o paypal.com, lay Client ID + Secret o developer.paypal.com > Apps & Credentials)
+# Dien 2 dong duoi roi bo dau #. Dong SANDBOX=1 chi de thu bang tai khoan gia lap — khi ban that thi xoa dong do.
+#ANT_WEB_PAYPAL_CLIENT_ID=
+#ANT_WEB_PAYPAL_SECRET=
+#ANT_WEB_PAYPAL_SANDBOX=1
 
 # Dia chi web cong khai — de trong: bang trang thai (Start-Ant-All) tu gui dia chi duong dan len.
 # Chi dien tay khi chay exe rieng le khong qua Start-Ant-All, vi du: https://ten-cua-ban.trycloudflare.com

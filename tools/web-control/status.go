@@ -74,6 +74,7 @@ func (r *relay) publicStatus(w http.ResponseWriter, q *http.Request) {
 			"prices":   strings.ReplaceAll(os.Getenv("ANT_WEB_SHOP_PRICES"), `\n`, "\n"),
 			"packages": r.packages,
 			"online":   r.shopEnabled(),
+			"paypalOnline": r.paypalEnabled(),
 		},
 	})
 }

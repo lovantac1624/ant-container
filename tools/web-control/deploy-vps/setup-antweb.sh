@@ -64,6 +64,11 @@ chmod 600 /opt/antweb/antweb.env
 [ -n "${PAYOS_CLIENT_ID:-}" ] && echo "ANT_WEB_PAYOS_CLIENT_ID=$PAYOS_CLIENT_ID" >> /opt/antweb/antweb.env
 [ -n "${PAYOS_API_KEY:-}" ] && echo "ANT_WEB_PAYOS_API_KEY=$PAYOS_API_KEY" >> /opt/antweb/antweb.env
 [ -n "${PAYOS_CHECKSUM_KEY:-}" ] && echo "ANT_WEB_PAYOS_CHECKSUM_KEY=$PAYOS_CHECKSUM_KEY" >> /opt/antweb/antweb.env
+# Optional international checkout: PayPal credentials.
+[ -n "${PAYPAL_CLIENT_ID:-}" ] && echo "ANT_WEB_PAYPAL_CLIENT_ID=$PAYPAL_CLIENT_ID" >> /opt/antweb/antweb.env
+[ -n "${PAYPAL_SECRET:-}" ] && echo "ANT_WEB_PAYPAL_SECRET=$PAYPAL_SECRET" >> /opt/antweb/antweb.env
+[ -n "${PAYPAL_SANDBOX:-}" ] && echo "ANT_WEB_PAYPAL_SANDBOX=$PAYPAL_SANDBOX" >> /opt/antweb/antweb.env
+[ -n "${PAYPAL_WEBHOOK_ID:-}" ] && echo "ANT_WEB_PAYPAL_WEBHOOK_ID=$PAYPAL_WEBHOOK_ID" >> /opt/antweb/antweb.env
 cat > /etc/systemd/system/antweb.service <<EOF
 [Unit]
 Description=Ant Container Web Control relay

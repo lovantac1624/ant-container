@@ -102,6 +102,9 @@ type relay struct {
 	// payos is nil unless all three PayOS credentials are set.
 	orders      *orderStore
 	payos       *payosClient
+	paypal      *paypalClient
+	paypalMu    sync.Mutex
+	paypalChecked map[string]time.Time
 	packages    []shopPackage
 	publicURL   string
 	publicURLMu sync.RWMutex
@@ -148,9 +151,13 @@ func main() {
 	loadShopFile()
 	r.orders = loadOrderStore(defaultOrderStorePath())
 	r.payos = payosFromEnv()
+	r.paypal = paypalFromEnv()
 	r.packages = parseShopPackages()
 	if r.payos != nil {
 		log.Printf("PayOS shop: online payments enabled, %d package(s) configured", len(r.packages))
+	}
+	if r.paypal != nil {
+		log.Printf("PayPal shop: international payments enabled (%s)", r.paypal.base)
 	}
 	if initial := strings.TrimSuffix(os.Getenv("ANT_WEB_PUBLIC_URL"), "/"); initial != "" {
 		r.setPublicURL(initial)
@@ -252,6 +259,7 @@ func (r *relay) handler() http.Handler {
 	mux.HandleFunc("POST /api/shop/order", r.createShopOrder)
 	mux.HandleFunc("GET /api/shop/order/{id}", r.shopOrderStatus)
 	mux.HandleFunc("POST /api/payos/webhook", r.payosWebhook)
+	mux.HandleFunc("POST /api/paypal/webhook", r.paypalWebhook)
 	mux.HandleFunc("GET /manifest.webmanifest", func(w http.ResponseWriter, q *http.Request) {
 		page, err := fs.ReadFile(assets, "web/manifest.webmanifest")
 		if err != nil {

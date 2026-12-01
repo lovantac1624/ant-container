@@ -27,18 +27,21 @@ import (
 //	"Gói ngày|50000|1|ngày;Gói tuần|300000|7|ngày;2 máy ngày|90000|1|ngày|2"
 //
 // label | amount in VND | duration value | unit (ngày/giờ/phút or
-// days/hours/minutes) | machines (optional, default 1). Packages
-// sell floating keys: the buyer rents that many machines, assigned
-// from whichever are free when they play. The free-text
+// days/hours/minutes) | machines (optional, default 1) | USD price
+// for PayPal (optional, dollars — international buyers only).
+// Packages sell floating keys: the buyer rents that many machines,
+// assigned from whichever are free when they play. The free-text
 // ANT_WEB_SHOP_PRICES stays as the chat-to-buy price list.
 type shopPackage struct {
 	ID         string  `json:"id"`
 	Label      string  `json:"label"`
 	Amount     int64   `json:"amount"`
 	AmountText string  `json:"amountText"`
+	USDText    string  `json:"usdText,omitempty"`
 	Value      float64 `json:"-"`
 	Unit       string  `json:"-"`
 	Machines   int     `json:"-"`
+	USD        int64   `json:"-"` // cents; 0 = not sold through PayPal
 }
 
 func (p shopPackage) ttl() (time.Duration, bool) {
@@ -60,19 +63,28 @@ func parseShopPackages() []shopPackage {
 	var packages []shopPackage
 	for i, entry := range strings.Split(raw, ";") {
 		fields := strings.Split(strings.TrimSpace(entry), "|")
-		if len(fields) != 4 && len(fields) != 5 {
-			log.Printf("shop package %q: want label|amount|value|unit[|machines], skipped", entry)
+		if len(fields) < 4 || len(fields) > 6 {
+			log.Printf("shop package %q: want label|amount|value|unit[|machines[|usd]], skipped", entry)
 			continue
 		}
 		amount, err := strconv.ParseInt(strings.TrimSpace(fields[1]), 10, 64)
 		value, ferr := strconv.ParseFloat(strings.TrimSpace(fields[2]), 64)
 		machines := 1
-		if len(fields) == 5 {
+		if len(fields) >= 5 && strings.TrimSpace(fields[4]) != "" {
 			if parsed, merr := strconv.Atoi(strings.TrimSpace(fields[4])); merr == nil {
 				machines = parsed
 			} else {
 				machines = 0
 			}
+		}
+		var usdCents int64
+		if len(fields) == 6 && strings.TrimSpace(fields[5]) != "" {
+			dollars, derr := strconv.ParseFloat(strings.TrimSpace(fields[5]), 64)
+			if derr != nil || dollars < 0.5 {
+				log.Printf("shop package %q: bad USD price, skipped", entry)
+				continue
+			}
+			usdCents = int64(dollars*100 + 0.5)
 		}
 		unit := ""
 		switch strings.ToLower(strings.TrimSpace(fields[3])) {
@@ -89,7 +101,11 @@ func parseShopPackages() []shopPackage {
 			continue
 		}
 		pkg := shopPackage{ID: fmt.Sprintf("p%d", i), Label: label, Amount: amount,
-			AmountText: formatVND(amount), Value: value, Unit: unit, Machines: machines}
+			AmountText: formatVND(amount), Value: value, Unit: unit, Machines: machines,
+			USD: usdCents}
+		if usdCents > 0 {
+			pkg.USDText = formatUSD(usdCents)
+		}
 		if _, ok := pkg.ttl(); !ok {
 			log.Printf("shop package %q: duration out of range, skipped", entry)
 			continue
@@ -124,6 +140,11 @@ type shopOrder struct {
 	ID           string    `json:"id"`
 	OrderCode    int64     `json:"orderCode"`
 	PackageLabel string    `json:"packageLabel"`
+	// Gateway is "payos" (Amount in VND) or "paypal" (Amount in
+	// USD cents, PayPalID set). Orders written before PayPal
+	// existed have it empty and count as PayOS.
+	Gateway      string    `json:"gateway,omitempty"`
+	PayPalID     string    `json:"paypalId,omitempty"`
 	Amount       int64     `json:"amount"`
 	Machines     int       `json:"machines"`
 	Status       string    `json:"status"`
@@ -221,15 +242,24 @@ func (r *relay) shopEnabled() bool {
 }
 
 func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
-	if !r.shopEnabled() {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "shop online payment is not configured"})
-		return
-	}
 	var body struct {
 		PackageID string `json:"packageId"`
+		Gateway   string `json:"gateway"`
 	}
 	if err := json.NewDecoder(q.Body).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid request"})
+		return
+	}
+	gateway := body.Gateway
+	if gateway == "" {
+		gateway = "payos"
+	}
+	if gateway != "payos" && gateway != "paypal" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unknown gateway"})
+		return
+	}
+	if (gateway == "payos" && !r.shopEnabled()) || (gateway == "paypal" && !r.paypalEnabled()) {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "shop online payment is not configured"})
 		return
 	}
 	var pkg *shopPackage
@@ -241,6 +271,10 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 	}
 	if pkg == nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unknown package"})
+		return
+	}
+	if gateway == "paypal" && pkg.USD <= 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "package has no USD price"})
 		return
 	}
 	ip := clientIP(q)
@@ -262,8 +296,11 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 	order := &shopOrder{
 		ID: r.orders.newOrderIDLocked(), OrderCode: r.orders.newOrderCode(),
 		PackageLabel: pkg.Label, Amount: pkg.Amount, Machines: pkg.Machines,
-		Status: orderPending,
+		Status: orderPending, Gateway: gateway,
 		DurValue: pkg.Value, DurUnit: pkg.Unit, ClientIP: ip, CreatedAt: time.Now(),
+	}
+	if gateway == "paypal" {
+		order.Amount = pkg.USD // USD cents from here on
 	}
 	r.orders.byID[order.ID] = order
 	r.orders.byCode[order.OrderCode] = order
@@ -272,11 +309,29 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 
 	publicURL := r.publicURLGet()
 	returnURL := publicURL + "/status?order=" + order.ID
-	link, err := r.payos.createPaymentLink(order.OrderCode, order.Amount,
-		"ANT "+order.ID, pkg.Label, returnURL, publicURL+"/status",
-		order.CreatedAt.Add(orderLifetime))
-	if err != nil {
-		log.Printf("shop order %s: create payment link: %v", order.ID, err)
+	var checkoutURL, qrCode string
+	var linkErr error
+	if gateway == "paypal" {
+		var paypalID string
+		paypalID, checkoutURL, linkErr = r.paypal.createOrder(order.ID, order.Amount,
+			pkg.Label, returnURL, publicURL+"/status")
+		if linkErr == nil {
+			r.orders.mu.Lock()
+			order.PayPalID = paypalID
+			r.orders.saveLocked()
+			r.orders.mu.Unlock()
+		}
+	} else {
+		var link *payosPaymentLink
+		link, linkErr = r.payos.createPaymentLink(order.OrderCode, order.Amount,
+			"ANT "+order.ID, pkg.Label, returnURL, publicURL+"/status",
+			order.CreatedAt.Add(orderLifetime))
+		if linkErr == nil {
+			checkoutURL, qrCode = link.CheckoutURL, link.QRCode
+		}
+	}
+	if linkErr != nil {
+		log.Printf("shop order %s: create payment link: %v", order.ID, linkErr)
 		r.orders.mu.Lock()
 		delete(r.orders.byID, order.ID)
 		delete(r.orders.byCode, order.OrderCode)
@@ -286,14 +341,18 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	r.orders.mu.Lock()
-	order.CheckoutURL = link.CheckoutURL
+	order.CheckoutURL = checkoutURL
 	r.orders.saveLocked()
 	r.orders.mu.Unlock()
-	r.recordUsage("order_created", map[string]any{"order": order.ID,
+	r.recordUsage("order_created", map[string]any{"order": order.ID, "gateway": gateway,
 		"machines": order.Machines, "amount": order.Amount, "package": order.PackageLabel})
+	amountText := formatVND(order.Amount)
+	if gateway == "paypal" {
+		amountText = formatUSD(order.Amount)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"id": order.ID, "checkoutUrl": link.CheckoutURL, "qrCode": link.QRCode,
-		"amount": order.Amount, "amountText": formatVND(order.Amount),
+		"id": order.ID, "checkoutUrl": checkoutURL, "qrCode": qrCode,
+		"amount": order.Amount, "amountText": amountText, "gateway": gateway,
 		"expiresAt": order.CreatedAt.Add(orderLifetime).Unix(),
 	})
 }
@@ -311,6 +370,9 @@ func (s *orderStore) newOrderIDLocked() string {
 
 func (r *relay) shopOrderStatus(w http.ResponseWriter, q *http.Request) {
 	id := q.PathValue("id")
+	// A pending PayPal order advances here: this poll is what
+	// captures the payment once the buyer comes back from PayPal.
+	r.advancePayPalOrder(id)
 	r.orders.mu.Lock()
 	order, ok := r.orders.byID[id]
 	if ok && order.Status == orderPending && time.Since(order.CreatedAt) > orderLifetime {
@@ -322,8 +384,12 @@ func (r *relay) shopOrderStatus(w http.ResponseWriter, q *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "unknown order"})
 		return
 	}
-	out := map[string]any{"status": order.Status, "amount": order.Amount,
-		"packageLabel": order.PackageLabel, "machines": order.Machines}
+	amountText := formatVND(order.Amount)
+	if order.Gateway == "paypal" {
+		amountText = formatUSD(order.Amount)
+	}
+	out := map[string]any{"status": order.Status, "amount": order.Amount, "amountText": amountText,
+		"gateway": order.Gateway, "packageLabel": order.PackageLabel, "machines": order.Machines}
 	if order.Status == orderPending {
 		out["checkoutUrl"] = order.CheckoutURL
 	}
@@ -397,12 +463,24 @@ func (r *relay) fulfillFromWebhook(data map[string]any) error {
 			order.ID, order.Status, amount, order.Amount)
 		return nil
 	}
+	return r.fulfillOrderLocked(order, "PayOS "+order.ID)
+}
+
+// fulfillOrderLocked issues the floating key for a paid order and
+// marks it paid. The caller holds the orders lock and has already
+// verified the money; the pending check makes fulfillment
+// exactly-once across webhook retries, polling and captures
+// racing each other.
+func (r *relay) fulfillOrderLocked(order *shopOrder, note string) error {
+	if order.Status != orderPending {
+		return nil
+	}
 	pkg := shopPackage{Value: order.DurValue, Unit: order.DurUnit}
 	ttl, ok := pkg.ttl()
 	if !ok {
 		return fmt.Errorf("order %s: stored duration invalid", order.ID)
 	}
-	created, err := r.keys.createFloating(order.Machines, "PayOS "+order.ID, ttl, false, 0, 0)
+	created, err := r.keys.createFloating(order.Machines, note, ttl, false, 0, 0)
 	if err != nil {
 		return err
 	}
@@ -411,7 +489,7 @@ func (r *relay) fulfillFromWebhook(data map[string]any) error {
 	order.Key = formatKey(created.Key)
 	order.PaidAt = time.Now()
 	r.orders.saveLocked()
-	r.recordUsage("order_paid", map[string]any{"order": order.ID,
+	r.recordUsage("order_paid", map[string]any{"order": order.ID, "gateway": order.Gateway,
 		"machines": order.Machines, "amount": order.Amount, "key": created.Key})
 	return nil
 }

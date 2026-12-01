@@ -11,6 +11,7 @@ const shopCopy = document.getElementById("shop-copy");
 const shopContact = document.getElementById("shop-contact");
 const shopPay = document.getElementById("shop-pay");
 const shopPayButton = document.getElementById("shop-pay-button");
+const shopPaypalButton = document.getElementById("shop-paypal-button");
 const shopPayHint = document.getElementById("shop-pay-hint");
 const shopOrder = document.getElementById("shop-order");
 const shopOrderStatus = document.getElementById("shop-order-status");
@@ -75,7 +76,10 @@ function renderBuyChoices(shop) {
     }
   }
   shopPackagesLabel.hidden = !shopPackages.children.length;
-  shopPay.hidden = !shop.online;
+  shopPay.hidden = !(shop.online || shop.paypalOnline);
+  shopPayButton.hidden = !shop.online;
+  shopPaypalButton.hidden = !shop.paypalOnline || !buyPkg || !buyPkg.usdText;
+  if (buyPkg?.usdText) shopPaypalButton.textContent = `Pay with PayPal — ${buyPkg.usdText}`;
   updateBuyMessage();
 }
 
@@ -125,25 +129,26 @@ async function pollOrder() {
     } else if (data.status === "expired") {
       clearInterval(orderTimer);
       localStorage.removeItem("ant-order");
-      shopOrderStatus.textContent = "Đơn đã hết hạn — bấm Thanh toán ngay để tạo đơn mới.";
+      shopOrderStatus.textContent = "Đơn đã hết hạn — chọn gói rồi bấm nút thanh toán để tạo đơn mới.";
     } else if (data.checkoutUrl) {
       shopOrderLink.href = data.checkoutUrl;
     }
   } catch { /* keep polling */ }
 }
 
-shopPayButton.addEventListener("click", async () => {
+async function payWith(gateway) {
   if (!buyPkg) {
     shopPayHint.textContent = "Chọn gói trước đã.";
     return;
   }
   shopPayHint.textContent = "";
   shopPayButton.disabled = true;
+  shopPaypalButton.disabled = true;
   try {
     const response = await fetch("/api/shop/order", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ packageId: buyPkg.id }),
+      body: JSON.stringify({ packageId: buyPkg.id, gateway }),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error ?? "order failed");
@@ -154,7 +159,11 @@ shopPayButton.addEventListener("click", async () => {
     shopPayHint.textContent = "Không tạo được đơn, thử lại sau.";
   }
   shopPayButton.disabled = false;
-});
+  shopPaypalButton.disabled = false;
+}
+
+shopPayButton.addEventListener("click", () => payWith("payos"));
+shopPaypalButton.addEventListener("click", () => payWith("paypal"));
 
 shopKeyCopy.addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(shopKeyCode.textContent); } catch { /* the key stays visible to copy by hand */ }
