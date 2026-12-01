@@ -46,7 +46,7 @@ async function refresh() {
       const text = document.createElement("span");
       const name = document.createElement("span");
       name.className = "machine-name";
-      name.textContent = `${region.name ? `${region.name} · ` : ""}Vùng ${region.region}`;
+      name.textContent = `${region.name ? `${region.name} · ` : ""}Máy ${region.region}`;
       const state = document.createElement("span");
       state.className = "machine-state";
       state.textContent = STATE_LABEL[region.state] ?? region.state;
@@ -152,7 +152,7 @@ keyForm.addEventListener("submit", async (event) => {
       const text = document.createElement("span");
       const name = document.createElement("span");
       name.className = "machine-name";
-      name.textContent = `${region.name ? `${region.name} · ` : ""}Vùng ${region.region}`;
+      name.textContent = `${region.name ? `${region.name} · ` : ""}Máy ${region.region}`;
       const state = document.createElement("span");
       state.className = "machine-state";
       state.textContent = !region.live

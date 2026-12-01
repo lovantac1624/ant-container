@@ -50,7 +50,7 @@ document.addEventListener("keydown", (event) => {
 // code, exactly like a buyer hub tile. The viewer lives outside the
 // tile grid, so board refreshes never unload it.
 function openRegionViewer(region, hostOnline) {
-  regionViewerTitle.textContent = `Vùng ${region.region}${region.name ? ` — ${region.name}` : ""}`;
+  regionViewerTitle.textContent = `Máy ${region.region}${region.name ? ` — ${region.name}` : ""}`;
   regionViewer.hidden = false;
   // An off region gets the same remote-open command as Mở máy; the
   // embedded page waits for the region to come up on its own.
@@ -123,11 +123,11 @@ function durationPayload(unit, amount) {
 
 function describeUsage(entry) {
   switch (entry.event) {
-    case "claim": return `Key ${entry.key} vào vùng ${entry.region}`;
-    case "open": return `Key ${entry.key} bấm mở vùng ${entry.region} từ web`;
-    case "admin_open": return `Quản trị mở vùng ${entry.region} từ trang /admin`;
-    case "admin_close": return `Quản trị đóng vùng ${entry.region} từ trang /admin`;
-    case "key_created": return `Tạo key ${entry.key} — vùng ${(entry.regions ?? []).join(", ")}`;
+    case "claim": return `Key ${entry.key} vào máy ${entry.region}`;
+    case "open": return `Key ${entry.key} bấm mở máy ${entry.region} từ web`;
+    case "admin_open": return `Quản trị mở máy ${entry.region} từ trang /admin`;
+    case "admin_close": return `Quản trị đóng máy ${entry.region} từ trang /admin`;
+    case "key_created": return `Tạo key ${entry.key} — máy ${(entry.regions ?? []).join(", ")}`;
     case "key_revoked": return `Thu hồi key ${entry.key}`;
     case "key_extended": return `Gia hạn key ${entry.key} đến ${fmtTime(entry.expiresAt)}`;
     default: return entry.event;
@@ -184,7 +184,7 @@ async function refreshRegions() {
     .catch(() => ({ hostOnline: false, regions: [] }));
   regionsList.replaceChildren();
   document.getElementById("regions-host").textContent = regionsData.hostOnline
-    ? "Điện thoại đang kết nối — mở/đóng vùng ngay trên trang này."
+    ? "Điện thoại đang kết nối — mở/đóng máy ngay trên trang này."
     : "Điện thoại đang mất kết nối — không gửi được lệnh mở/đóng.";
   for (const region of regionsData.regions ?? []) {
     const item = document.createElement("div");
@@ -192,7 +192,7 @@ async function refreshRegions() {
     item.dataset.state = region.state;
     const label = document.createElement("span");
     label.className = "region-tile-name";
-    label.textContent = `Vùng ${region.region}${region.name ? ` — ${region.name}` : ""}`;
+    label.textContent = `Máy ${region.region}${region.name ? ` — ${region.name}` : ""}`;
     const state = document.createElement("span");
     state.className = "region-tile-state";
     state.textContent = region.state === "live" ? "ĐANG TRỰC TUYẾN"
@@ -222,7 +222,7 @@ async function refreshRegions() {
   if (!regionsList.children.length) {
     const item = document.createElement("p");
     item.className = "muted";
-    item.textContent = "Chưa có vùng nào — app chưa báo cáo, hoặc chưa vùng nào được mở.";
+    item.textContent = "Chưa có máy nào — app chưa báo cáo, hoặc chưa máy nào được mở.";
     regionsList.append(item);
   }
 }
@@ -296,7 +296,7 @@ async function refresh() {
     revokeButton.disabled = entry.status === "revoked";
     const entryRegions = entry.regions ?? [entry.region];
     revokeButton.addEventListener("click", async () => {
-      if (!confirm(`Thu hồi key ${entry.key} của vùng ${entryRegions.join(", ")}? Khách sẽ bị ngắt và không vào lại được.`)) return;
+      if (!confirm(`Thu hồi key ${entry.key} của máy ${entryRegions.join(", ")}? Khách sẽ bị ngắt và không vào lại được.`)) return;
       revokeButton.disabled = true;
       try {
         await api(`/api/admin/keys/${encodeURIComponent(entry.id)}/revoke`, { method: "POST", body: "{}" });
@@ -366,7 +366,7 @@ createForm.addEventListener("submit", async event => {
   createError.textContent = "";
   const regions = [...new Set(createRegions.value.split(/[,\s]+/).filter(Boolean).map(Number))];
   if (!regions.length || regions.some(region => !Number.isInteger(region) || region < 1 || region > 64)) {
-    createError.textContent = "Nhập các vùng cách nhau dấu phẩy, mỗi vùng từ 1 đến 64. Ví dụ: 20, 21, 22";
+    createError.textContent = "Nhập các máy cách nhau dấu phẩy, mỗi máy từ 1 đến 64. Ví dụ: 20, 21, 22";
     return;
   }
   const windowStart = timeToMinutes(createWindowStart.value);
@@ -385,8 +385,8 @@ createForm.addEventListener("submit", async event => {
     });
     createdKey.textContent = entry.key;
     createdInfo.textContent = (entry.metered
-      ? `Vùng ${(entry.regions ?? [entry.region]).join(", ")} — ${fmtDuration(entry.budgetMs)} giờ chơi thực tế`
-      : `Vùng ${(entry.regions ?? [entry.region]).join(", ")} — hết hạn ${fmtTime(entry.expiresAt)}`)
+      ? `Máy ${(entry.regions ?? [entry.region]).join(", ")} — ${fmtDuration(entry.budgetMs)} giờ chơi thực tế`
+      : `Máy ${(entry.regions ?? [entry.region]).join(", ")} — hết hạn ${fmtTime(entry.expiresAt)}`)
       + (entry.windowStartMin != null ? ` — chỉ dùng ${fmtClock(entry.windowStartMin)}–${fmtClock(entry.windowEndMin)} mỗi ngày` : "")
       + ` — Link vào thẳng: ${location.origin}/#k=${entry.key}`;
     createdBox.hidden = false;

@@ -145,7 +145,7 @@ function end(message) {
       if (Date.now() >= reconnectDeadline) {
         markEstablished();
         setStatus("waiting", "Nhập mã truy cập để kết nối");
-        notice.textContent = "Không tự kết nối lại được. Kiểm tra vùng còn đang chia sẻ rồi nhập lại mã ở ô phía trên.";
+        notice.textContent = "Không tự kết nối lại được. Kiểm tra máy còn đang chia sẻ rồi nhập lại mã ở ô phía trên.";
         join.hidden = false;
         try { joinCode.value = customerKey ?? localStorage.getItem("ant-room-code") ?? ""; } catch { /* storage unavailable */ }
         joinCode.focus();
@@ -155,7 +155,7 @@ function end(message) {
     const delay = Math.min(30_000, 2_500 * 2 ** reconnectAttempts);
     reconnectAttempts++;
     setStatus("waiting", "Đang nối lại…");
-    notice.textContent = customerKey ? "Mất kết nối. Đang tự kết nối lại bằng key…" : "Mất kết nối. Đang tự kết nối lại bằng mã vùng…";
+    notice.textContent = customerKey ? "Mất kết nối. Đang tự kết nối lại bằng key…" : "Mất kết nối. Đang tự kết nối lại bằng mã máy…";
     disconnect.disabled = false;
     reconnectTimer = setTimeout(() => {
       if (userEnded || !ended) return;
@@ -479,8 +479,8 @@ async function connect() {
           break;
         } catch (error) {
           if (!error.offline || Date.now() >= waitDeadline) throw error;
-          setStatus("waiting", "Đang chờ vùng trực tuyến…");
-          notice.textContent = "Vùng chưa trực tuyến. Trang sẽ tự kết nối khi vùng sẵn sàng…";
+          setStatus("waiting", "Đang chờ máy trực tuyến…");
+          notice.textContent = "Máy chưa trực tuyến. Trang sẽ tự kết nối khi máy sẵn sàng…";
           notice.hidden = false;
           await new Promise(resolve => setTimeout(resolve, 3_000));
         }
@@ -498,7 +498,7 @@ async function connect() {
 
 function showJoinForm() {
   setStatus("waiting", "Nhập mã truy cập để kết nối");
-  notice.textContent = "Khi vùng đã bật chế độ thường trực trong Ant Container, nhập mã của vùng để xem và điều khiển.";
+  notice.textContent = "Khi máy đã bật chế độ thường trực trong Ant Container, nhập mã của máy để xem và điều khiển.";
   notice.hidden = false;
   openPrompt.hidden = true;
   join.hidden = false;
@@ -514,12 +514,12 @@ async function claimByCode(code) {
     body: JSON.stringify({ controller }), signal: aborter.signal,
   });
   if (response.status === 404) {
-    const offline = new Error("Mã không đúng, hoặc vùng chưa bật chế độ thường trực hay đang ngoại tuyến.");
+    const offline = new Error("Mã không đúng, hoặc máy chưa bật chế độ thường trực hay đang ngoại tuyến.");
     offline.offline = true;
     throw offline;
   }
   if (response.status === 429) throw new Error("Bạn đã nhập sai quá nhiều lần. Đợi ít phút rồi thử lại.");
-  if (response.status === 409) throw new Error("Vùng này đang có người khác điều khiển.");
+  if (response.status === 409) throw new Error("Máy này đang có người khác điều khiển.");
   if (!response.ok) throw new Error("Không kết nối được tới máy chủ.");
   const session = await response.json();
   id = session.id;
@@ -568,7 +568,7 @@ async function claimByKey(keyValue, regionId = 0) {
     body: JSON.stringify(payload), signal: aborter.signal,
   });
   if (response.status === 404) {
-    const offline = new Error("Vùng của key này đang ngoại tuyến. Đợi vùng mở chia sẻ rồi thử lại.");
+    const offline = new Error("Máy của key này đang ngoại tuyến. Đợi máy mở chia sẻ rồi thử lại.");
     offline.offline = true;
     throw offline;
   }
@@ -579,7 +579,7 @@ async function claimByKey(keyValue, regionId = 0) {
   }
   if (response.status === 429) throw new Error("Bạn đã thử quá nhiều lần. Đợi ít phút rồi thử lại.");
   if (response.status === 409) {
-    const conflict = new Error("Vùng này đang có người khác điều khiển.");
+    const conflict = new Error("Máy này đang có người khác điều khiển.");
     conflict.conflict = true;
     throw conflict;
   }
@@ -732,7 +732,7 @@ async function enterWithKey(keyValue) {
         return;
       }
       if (!error.offline || Date.now() >= waitDeadline) throw error;
-      setStatus("waiting", "Đang chờ vùng trực tuyến…");
+      setStatus("waiting", "Đang chờ máy trực tuyến…");
       await new Promise(resolve => setTimeout(resolve, 3_000));
     }
   }
@@ -792,7 +792,7 @@ function stopSingleWatch(message) {
 // regionLabel is how a machine is named for buyers: its in-app name when
 // the phone reported one, with the region number kept for reference.
 function regionLabel(entry) {
-  return entry.name ? `${entry.name} · Vùng ${entry.region}` : `Vùng ${entry.region}`;
+  return entry.name ? `${entry.name} · Máy ${entry.region}` : `Máy ${entry.region}`;
 }
 
 // requestOpen asks the phone (through the relay) to open a region of this
@@ -834,7 +834,7 @@ function showOpenPrompt(keyValue, entry) {
   pendingWatch = null;
   try { localStorage.setItem("ant-customer-key", keyValue); } catch { /* storage unavailable */ }
   join.hidden = true;
-  openText.textContent = `${regionLabel(entry)} của key này đang tắt. Bấm "Mở máy" để mở vùng ngay trên điện thoại — máy chia sẻ xong trang sẽ tự kết nối.`;
+  openText.textContent = `${regionLabel(entry)} của key này đang tắt. Bấm "Mở máy" để mở máy ngay trên điện thoại — máy chia sẻ xong trang sẽ tự kết nối.`;
   openError.textContent = "";
   openButton.disabled = false;
   openButton.textContent = "Mở máy";
@@ -974,14 +974,14 @@ joinForm.addEventListener("submit", async event => {
   const keyCandidate = raw.toUpperCase().replace(/-/g, "");
   const isKey = /^[A-HJ-KM-NP-Z2-9]{12}$/.test(keyCandidate);
   if (!isKey && !/^[\w-]{16,64}$/.test(raw)) {
-    joinError.textContent = "Key gồm 12 ký tự (dạng XXXX-XXXX-XXXX); mã vùng gồm 16–64 ký tự chữ, số, dấu - hoặc _.";
+    joinError.textContent = "Key gồm 12 ký tự (dạng XXXX-XXXX-XXXX); mã máy gồm 16–64 ký tự chữ, số, dấu - hoặc _.";
     return;
   }
   const claim = isKey ? () => enterWithKey(keyCandidate) : () => claimByCode(raw);
   joinError.textContent = "";
   joinSubmit.disabled = true;
   markEstablished();
-  setStatus("waiting", "Đang tìm vùng…");
+  setStatus("waiting", "Đang tìm máy…");
   try {
     // A standing region cycles through short offline gaps between attempts;
     // wait through them instead of bouncing the viewer off a single miss.
@@ -992,7 +992,7 @@ joinForm.addEventListener("submit", async event => {
         break;
       } catch (error) {
         if (!error.offline || ended || Date.now() >= waitDeadline) throw error;
-        setStatus("waiting", "Đang chờ vùng trực tuyến…");
+        setStatus("waiting", "Đang chờ máy trực tuyến…");
         await new Promise(resolve => setTimeout(resolve, 3_000));
         if (ended) return;
       }
@@ -1390,7 +1390,7 @@ function hubTile(entry) {
       try {
         const openStatus = await requestOpen(hub.key, entry.region);
         if (openStatus === 503) {
-          label.textContent = `Vùng ${entry.region}: điện thoại vừa mất kết nối tới máy chủ.`;
+          label.textContent = `Máy ${entry.region}: điện thoại vừa mất kết nối tới máy chủ.`;
           button.textContent = "Mở máy";
           button.disabled = false;
           return;
