@@ -76,11 +76,11 @@ func parseShopPackages() []shopPackage {
 		}
 		unit := ""
 		switch strings.ToLower(strings.TrimSpace(fields[3])) {
-		case "ngày", "day", "days", "d":
+		case "ngày", "ngay", "day", "days", "d":
 			unit = "days"
-		case "giờ", "hour", "hours", "h":
+		case "giờ", "gio", "hour", "hours", "h":
 			unit = "hours"
-		case "phút", "minute", "minutes", "m":
+		case "phút", "phut", "minute", "minutes", "m":
 			unit = "minutes"
 		}
 		label := strings.TrimSpace(fields[0])
@@ -217,7 +217,7 @@ func (s *orderStore) newOrderCode() int64 {
 
 // shopEnabled reports whether online ordering can run at all.
 func (r *relay) shopEnabled() bool {
-	return r.payos != nil && len(r.packages) > 0 && r.publicURL != ""
+	return r.payos != nil && len(r.packages) > 0 && r.publicURLGet() != ""
 }
 
 func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
@@ -270,9 +270,10 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 	r.orders.saveLocked()
 	r.orders.mu.Unlock()
 
-	returnURL := r.publicURL + "/status?order=" + order.ID
+	publicURL := r.publicURLGet()
+	returnURL := publicURL + "/status?order=" + order.ID
 	link, err := r.payos.createPaymentLink(order.OrderCode, order.Amount,
-		"ANT "+order.ID, pkg.Label, returnURL, r.publicURL+"/status",
+		"ANT "+order.ID, pkg.Label, returnURL, publicURL+"/status",
 		order.CreatedAt.Add(orderLifetime))
 	if err != nil {
 		log.Printf("shop order %s: create payment link: %v", order.ID, err)

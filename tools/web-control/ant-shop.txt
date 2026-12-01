@@ -1,0 +1,23 @@
+# Cau hinh shop cho ban Windows — dat file nay CANH ant-web-control.exe.
+# Dong nao khong dung thi cu xoa hoac de trong. Sua xong khoi dong lai exe.
+# (Tren VPS khong can file nay — cau hinh nam trong antweb-config.sh.)
+
+# Ten shop + lien he hien tren trang /status
+ANT_WEB_SHOP_TITLE=Thue may choi game theo gio
+ANT_WEB_SHOP_CONTACT=https://zalo.me/0900000000
+
+# Bang gia dang chu (cho khach mua qua chat) — cac dong cach nhau bang \n
+ANT_WEB_SHOP_PRICES=Theo gio: 5.000d/gio\nTheo ngay: 50.000d/ngay\nTheo tuan: 300.000d/tuan\nTheo thang: 900.000d/thang
+
+# Goi ban thanh toan online (PayOS) — moi goi: Ten|Gia VND|Thoi luong|Don vi|So may (so may co the bo)
+# Don vi: ngay / gio / phut. Vi du goi 2 may o dong cuoi.
+ANT_WEB_SHOP_PACKAGES=Goi gio|5000|1|gio;Goi ngay|50000|1|ngay;Goi tuan|300000|7|ngay;Goi thang|900000|30|ngay;Goi 2 may ngay|90000|1|ngay|2
+
+# Ma PayOS (lay o payos.vn sau khi dang ky + lien ket ngan hang) — dien 3 dong duoi roi bo dau # o dau dong
+#ANT_WEB_PAYOS_CLIENT_ID=
+#ANT_WEB_PAYOS_API_KEY=
+#ANT_WEB_PAYOS_CHECKSUM_KEY=
+
+# Dia chi web cong khai — de trong: bang trang thai (Start-Ant-All) tu gui dia chi duong dan len.
+# Chi dien tay khi chay exe rieng le khong qua Start-Ant-All, vi du: https://ten-cua-ban.trycloudflare.com
+#ANT_WEB_PUBLIC_URL=

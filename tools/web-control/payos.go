@@ -159,7 +159,11 @@ func (c *payosClient) post(path string, body, out any) error {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-client-id", c.clientID)
 	req.Header.Set("x-api-key", c.apiKey)
-	resp, err := c.http.Do(req)
+	client := c.http
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}

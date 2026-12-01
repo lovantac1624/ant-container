@@ -26,6 +26,7 @@ foreach ($region in 1..64) {
     } catch {}
 }
 
+$lastPostedUrl = $null
 while ($true) {
     $address = $null
     # Named tunnel: the address is fixed, no log to parse.
@@ -38,6 +39,25 @@ while ($true) {
         $hit = Select-String -Path $TunnelLog -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' |
             Select-Object -Last 1
         if ($hit) { $address = $hit.Matches[0].Value }
+    }
+    # Tell the relay its public address (once per change): online
+    # payment needs it for return URLs and the PayOS webhook, and
+    # the tunnel address only exists after the relay has started.
+    # The admin key (when the server has one) is what this endpoint
+    # wants; the publisher key is the fallback.
+    if ($address -and $address -ne $lastPostedUrl) {
+        $postHeaders = $headers
+        $adminFileEarly = Join-Path $PSScriptRoot 'ant-admin.txt'
+        if (Test-Path -LiteralPath $adminFileEarly) {
+            $adminKeyEarly = (Get-Content -LiteralPath $adminFileEarly -Raw).Trim()
+            if ($adminKeyEarly) { $postHeaders = @{ Authorization = "Bearer $adminKeyEarly" } }
+        }
+        try {
+            Invoke-RestMethod -Method Post -Uri "$base/api/admin/public-url" -Headers $postHeaders `
+                -ContentType 'application/json' -TimeoutSec 3 `
+                -Body (@{ url = $address } | ConvertTo-Json -Compress) | Out-Null
+            $lastPostedUrl = $address
+        } catch {}
     }
     $regions = @()
     try {
