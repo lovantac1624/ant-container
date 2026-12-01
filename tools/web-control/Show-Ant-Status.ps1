@@ -76,6 +76,11 @@ while ($true) {
         $adminKey = (Get-Content -LiteralPath $adminFile -Raw).Trim()
         if ($adminKey) { Write-Host "Khoa quan tri (dang nhap trang /admin): $adminKey" }
     }
+    $monitorFile = Join-Path $PSScriptRoot 'ant-monitor.txt'
+    if (Test-Path -LiteralPath $monitorFile) {
+        $monitorKey = (Get-Content -LiteralPath $monitorFile -Raw).Trim()
+        if ($monitorKey) { Write-Host "Ma theo doi log (chi doc, cho Muse kiem tra): $monitorKey" }
+    }
     Write-Host ''
     foreach ($entry in $regions) {
         # Skip untouched pre-created slots: a region counts once it is live

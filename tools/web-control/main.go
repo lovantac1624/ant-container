@@ -88,6 +88,9 @@ type relay struct {
 	// adminKey gates the shop-admin endpoints when set; empty keeps the
 	// legacy single-key behavior (publisher key opens admin).
 	adminKey  string
+
+	// Read-only credential for the log monitor endpoints.
+	monitorToken string
 	ice       []iceServer
 	turn      turnProvider
 	regions   *regionRegistry
@@ -141,6 +144,7 @@ func main() {
 	if r.adminKey != "" {
 		log.Printf("Admin key: /admin requires the separate admin key")
 	}
+	r.monitorToken = resolveMonitorToken()
 	loadShopFile()
 	r.orders = loadOrderStore(defaultOrderStorePath())
 	r.payos = payosFromEnv()
@@ -240,6 +244,9 @@ func (r *relay) handler() http.Handler {
 	mux.HandleFunc("POST /api/admin/keys/{id}/revoke", r.adminRevokeKey)
 	mux.HandleFunc("POST /api/admin/keys/{id}/extend", r.adminExtendKey)
 	mux.HandleFunc("POST /api/diagnostics", r.receiveDiagnostics)
+	mux.HandleFunc("GET /api/monitor/status", r.monitorStatus)
+	mux.HandleFunc("GET /api/monitor/logs", r.monitorListLogs)
+	mux.HandleFunc("GET /api/monitor/logs/{name}", r.monitorReadLog)
 	mux.HandleFunc("GET /api/status", r.publicStatus)
 	mux.HandleFunc("POST /api/admin/public-url", r.adminSetPublicURL)
 	mux.HandleFunc("POST /api/shop/order", r.createShopOrder)

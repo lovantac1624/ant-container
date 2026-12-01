@@ -52,6 +52,7 @@ func (r *relay) receiveDiagnostics(w http.ResponseWriter, q *http.Request) {
 		http.Error(w, "cannot store log", http.StatusInternalServerError)
 		return
 	}
+	pruneOldLogs(dir)
 	fmt.Printf("Diagnostics received from phone: %s (%d bytes)\n", filepath.Join(dir, saved), len(body))
 	writeJSON(w, http.StatusCreated, map[string]any{"saved": saved, "bytes": len(body)})
 }
