@@ -1,7 +1,7 @@
 :root { color-scheme: dark; }
 * { box-sizing: border-box; }
 body {
-  margin: 0 auto; max-width: 1080px; padding: 16px;
+  margin: 0 auto; max-width: 1920px; padding: 16px;
   font-family: system-ui, sans-serif; background: #101418; color: #e8edf2;
 }
 header { display: flex; justify-content: space-between; align-items: center; }
