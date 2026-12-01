@@ -36,9 +36,15 @@ h1 { margin: 0; font-size: clamp(1.55rem, 4vw, 2.35rem); letter-spacing: -.035em
 .display:fullscreen, .display:-webkit-full-screen { width: 100%; height: 100%; }
 .stage:fullscreen, .stage:-webkit-full-screen { width: 100%; height: 100%; overflow-y: auto; }
 .stage[data-mode="list"]:fullscreen iframe, .stage[data-mode="list"]:fullscreen .open-tile, .stage[data-mode="list"]:fullscreen .watch-tile { height: 100%; }
-/* iPhone fallback when no fullscreen API exists at all. */
-.display.pseudo-fullscreen, .stage.pseudo-fullscreen { position: fixed; inset: 0; z-index: 60; width: 100%; height: 100dvh; }
-.stage.pseudo-fullscreen { overflow-y: auto; }
+/* The single-machine fullscreen target is the whole workspace, so
+   the control buttons stay reachable in fullscreen too; the display
+   flexes to fill whatever the buttons leave. */
+.workspace:fullscreen, .workspace:-webkit-full-screen { display: flex; flex-direction: column; width: 100%; height: 100%; background: #181c25; }
+.workspace:fullscreen .display { flex: 1; height: auto; min-height: 0; }
+/* iPhone fallback when no fullscreen API exists at all: a fixed
+   fill that keeps the touch surface and the buttons on screen. */
+.workspace.pseudo-fullscreen { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; width: 100%; height: 100dvh; background: #181c25; }
+.workspace.pseudo-fullscreen .display { flex: 1; height: auto; min-height: 0; }
 .notice { position: absolute; max-width: 28rem; margin: 1rem; padding: .75rem 1rem; border-radius: .5rem; background: #191f2b; color: var(--muted); line-height: 1.4; text-align: center; pointer-events: none; }
 .controls { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .75rem; padding: .7rem; border-top: 1px solid var(--border); }
 .xep-gach { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .75rem; }

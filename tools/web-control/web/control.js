@@ -1506,12 +1506,16 @@ function exitHub(message) {
 modeListButton.addEventListener("click", () => setHubMode("list"));
 modeGridButton.addEventListener("click", () => setHubMode("grid"));
 hubDisconnect.addEventListener("click", () => exitHub("Đã ngắt kết nối. Nhập key để kết nối lại."));
-// Fullscreen on phones needs three paths: the standard API (Android
-// Chrome), the webkit-prefixed one (older Safari), and — on iPhone,
-// where page elements cannot go fullscreen at all — the video's own
-// native fullscreen, with a fixed-position fill as the last resort
-// (the HTTPS transport shows an <img>, which has no fullscreen API).
-function toggleFullscreen(element) {
+// Fullscreen must keep the page's own touch layer: the video's
+// native fullscreen (iPhone) plays the stream like a PiP clip with
+// no way to control the game, so it is never used here. Paths: the
+// standard API (Android Chrome), the webkit-prefixed one (older
+// Safari), and — where elements cannot go fullscreen at all — a
+// fixed-position fill of the workspace, which keeps both the touch
+// surface and the control buttons usable. The hub stage gets no
+// pseudo fill: its button lives outside the stage and would be
+// covered by the overlay, leaving no way back.
+function toggleFullscreen(element, allowPseudo) {
   if (document.fullscreenElement || document.webkitFullscreenElement) {
     const exit = document.exitFullscreen || document.webkitExitFullscreen;
     if (exit) Promise.resolve(exit.call(document)).catch(() => {});
@@ -1527,16 +1531,11 @@ function toggleFullscreen(element) {
     Promise.resolve(request.call(element)).catch(() => {});
     return;
   }
-  const video = element.querySelector("video");
-  if (video && video.webkitEnterFullscreen) {
-    video.webkitEnterFullscreen();
-    return;
-  }
-  element.classList.add("pseudo-fullscreen");
+  if (allowPseudo) element.classList.add("pseudo-fullscreen");
 }
 
-hubFullscreen.addEventListener("click", () => toggleFullscreen(stage));
-fullscreenButton.addEventListener("click", () => toggleFullscreen(display));
+hubFullscreen.addEventListener("click", () => toggleFullscreen(stage, false));
+fullscreenButton.addEventListener("click", () => toggleFullscreen(workspaceEl, true));
 
 back.addEventListener("click", () => { cancelPointer(); send("back"); });
 disconnect.addEventListener("click", () => {
