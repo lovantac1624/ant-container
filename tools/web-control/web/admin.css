@@ -65,6 +65,8 @@ ul { margin: 0; padding-left: 18px; }
 .region-tile[data-state="live"] .region-tile-state { color: #4ade80; }
 .region-tile[data-state="open"] .region-tile-state { color: #fbbf24; }
 .region-tile button { padding: 5px 12px; font-size: 13px; white-space: nowrap; align-self: flex-start; margin-top: 2px; }
+.region-tile-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.region-tile-actions button { margin-top: 0; }
 /* The region viewer is a modal box over the page, not a block in it. */
 #region-viewer { position: fixed; inset: 0; z-index: 50; background: rgba(4, 6, 10, .72); display: flex; align-items: center; justify-content: center; padding: 16px; }
 #region-viewer[hidden] { display: none; }

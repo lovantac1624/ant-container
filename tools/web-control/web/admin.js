@@ -213,7 +213,10 @@ async function refreshRegions() {
     play.textContent = "▶ Xem";
     play.disabled = !region.code;
     play.addEventListener("click", () => openRegionViewer(region, regionsData.hostOnline));
-    item.append(label, state, button, play);
+    const actions = document.createElement("div");
+    actions.className = "region-tile-actions";
+    actions.append(button, play);
+    item.append(label, state, actions);
     regionsList.append(item);
   }
   if (!regionsList.children.length) {
