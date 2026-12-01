@@ -29,21 +29,26 @@ if ($Domain -notmatch '^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$') {
 }
 $hostname = "$Sub.$Domain"
 $cfDir = Join-Path $env:USERPROFILE '.cloudflared'
-$cert = Join-Path $cfDir 'cert.pem'
 
-# 1) Cloudflare account login (browser opens; pick the domain). Skipped when
-# the certificate already exists.
-if (-not (Test-Path -LiteralPath $cert)) {
+# 1) Cloudflare account login (browser opens; pick the domain). Skipped
+# when a usable certificate already exists. cloudflared keeps the
+# certificate in its own config dir, which is NOT always
+# %USERPROFILE%\.cloudflared (a custom HOME environment variable puts
+# it elsewhere, and `tunnel login` then refuses to overwrite it), so
+# ask cloudflared instead of guessing the path: listing tunnels only
+# works with a valid certificate.
+$list = (& $cf tunnel list 2>$null) -join "`n"
+if ($LASTEXITCODE -ne 0) {
     Write-Host 'Trinh duyet se mo trang Cloudflare: dang nhap va chon ten mien cua ban.'
     & $cf tunnel login
-    if (-not (Test-Path -LiteralPath $cert)) {
+    $list = (& $cf tunnel list 2>$null) -join "`n"
+    if ($LASTEXITCODE -ne 0) {
         Write-Host 'Chua dang nhap xong. Chay lai file nay sau khi chon ten mien tren trinh duyet.'
         exit 1
     }
 }
 
 # 2) Create the tunnel if it does not exist yet.
-$list = (& $cf tunnel list 2>$null) -join "`n"
 if ($list -notmatch [regex]::Escape($TunnelName)) {
     Write-Host "Dang tao tunnel $TunnelName..."
     & $cf tunnel create $TunnelName | Out-Host
@@ -54,7 +59,17 @@ if ($list -notmatch "(?m)^([0-9a-fA-F-]{36})\s+$([regex]::Escape($TunnelName))\b
     exit 1
 }
 $tunnelId = $Matches[1]
-$credFile = Join-Path $cfDir "$tunnelId.json"
+# The credentials file lands in cloudflared's config dir, which (like
+# the certificate above) follows HOME when one is set. Look in the
+# candidate dirs instead of assuming %USERPROFILE%.
+$credFile = $null
+$credDirs = @($cfDir, (Join-Path (Get-Location) '.cloudflared'))
+if ($env:HOME) { $credDirs = @((Join-Path $env:HOME '.cloudflared')) + $credDirs }
+foreach ($dir in $credDirs) {
+    $candidate = Join-Path $dir "$tunnelId.json"
+    if (Test-Path -LiteralPath $candidate) { $credFile = $candidate; break }
+}
+if (-not $credFile) { $credFile = Join-Path $cfDir "$tunnelId.json" }
 
 # 3) Point the hostname at the tunnel (idempotent: an existing record for
 # this tunnel is fine).
