@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strings"
 )
 
 // Public shop status: what a prospective buyer may see without any key —
@@ -68,7 +69,9 @@ func (r *relay) publicStatus(w http.ResponseWriter, q *http.Request) {
 		"shop": map[string]any{
 			"title":   os.Getenv("ANT_WEB_SHOP_TITLE"),
 			"contact": os.Getenv("ANT_WEB_SHOP_CONTACT"),
-			"prices":  os.Getenv("ANT_WEB_SHOP_PRICES"),
+			// Environment files are single-line, so a price list
+			// separates its lines with a literal \n.
+			"prices": strings.ReplaceAll(os.Getenv("ANT_WEB_SHOP_PRICES"), `\n`, "\n"),
 		},
 	})
 }
