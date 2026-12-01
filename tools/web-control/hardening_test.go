@@ -60,7 +60,7 @@ func TestHostStaleGate(t *testing.T) {
 
 	r := keyRelay(t)
 	h := r.handler()
-	liveRoom(t, r, h, 15)
+	sessionID, _ := liveRoom(t, r, h, 15)
 	controller, err := newToken(32)
 	if err != nil {
 		t.Fatal(err)
@@ -73,15 +73,29 @@ func TestHostStaleGate(t *testing.T) {
 	roomRequest(t, h, "POST", "/api/keys/"+formatted+"/claim", "", "",
 		map[string]any{"controller": controller}, http.StatusOK)
 
-	// The host polls once, then vanishes for longer than the window.
+	// The host polls once, then its link goes silent past the stale
+	// window — but the session itself was just created on the
+	// signaling path, so the link's silence alone must not gate the
+	// region: the two connections fail independently.
 	roomRequest(t, h, "POST", "/api/host/poll", r.publisherKey, "", nil, http.StatusNoContent)
 	r.hostMu.Lock()
 	r.hostSeen = time.Now().Add(-hostStaleWindow - time.Minute)
 	r.hostMu.Unlock()
 	w = roomRequest(t, h, "POST", "/api/keys/"+formatted+"/info", "", "", nil, http.StatusOK)
 	regions := decodeBody(t, w)["regions"].([]any)
+	if regions[0].(map[string]any)["live"] != true {
+		t.Fatalf("info regions = %v, want the region live while its session is freshly renewed", regions)
+	}
+
+	// Once the session's own host activity is also long gone, the
+	// host has truly vanished and the region reads offline.
+	r.mu.Lock()
+	r.sessions[sessionID].hostActiveAt = time.Now().Add(-hostDeadWindow - time.Minute)
+	r.mu.Unlock()
+	w = roomRequest(t, h, "POST", "/api/keys/"+formatted+"/info", "", "", nil, http.StatusOK)
+	regions = decodeBody(t, w)["regions"].([]any)
 	if regions[0].(map[string]any)["live"] != false {
-		t.Fatalf("info regions = %v, want the stale host's region offline", regions)
+		t.Fatalf("info regions = %v, want the vanished host's region offline", regions)
 	}
 
 	// The host returns: the region is claimable again.

@@ -60,6 +60,12 @@ type session struct {
 	// preview is the host's latest snapshot JPEG for watchers.
 	preview   []byte
 	previewAt time.Time
+	// hostActiveAt is the last time the host app itself touched this
+	// session on the signaling path (creation or renewal). claimable
+	// uses it alongside the host link's silence: a session whose host
+	// keeps renewing is alive even when the separate host-link poll
+	// is stuck, so the stale-link veto only lands when both are old.
+	hostActiveAt time.Time
 	// drainingSince marks when the viewer left a standing room. The host
 	// needs a few seconds to notice the dead peer and rotate to a fresh
 	// session; claims in that window would land on the dying session and
@@ -306,7 +312,8 @@ func (r *relay) create(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	s := &session{host: host, viewer: viewer, code: code, expires: time.Now().Add(sessionTTL),
-		offerReady: make(chan struct{}), answerReady: make(chan struct{}), ended: make(chan struct{})}
+		hostActiveAt: time.Now(),
+		offerReady:   make(chan struct{}), answerReady: make(chan struct{}), ended: make(chan struct{})}
 	if q.Header.Get("X-Ant-Xep-Gach") == "1" {
 		s.xepGach = &xepGachSession{}
 	}
@@ -395,9 +402,12 @@ func (r *relay) claimable(s *session) bool {
 	}
 	// A standing session whose host app has vanished is a corpse: its
 	// room would stay "live" until the 15-minute TTL while pairing
-	// buyers with a dead peer. The host link's silence exposes it in
-	// minutes instead.
-	if s.code != "" && r.hostStale() {
+	// buyers with a dead peer. The veto needs both signals old — the
+	// host link silent past its window AND the session itself not
+	// created or renewed within hostDeadWindow — because the link is
+	// a separate connection that can stall (or lag a tunnel restart)
+	// while the app keeps renewing its sessions just fine.
+	if s.code != "" && r.hostStale() && time.Since(s.hostActiveAt) > hostDeadWindow {
 		return false
 	}
 	// Only a session whose WebRTC peer actually existed can be draining:
@@ -435,7 +445,12 @@ func validRoomCode(code string) bool {
 
 const (
 	codeFailWindow = 5 * time.Minute
-	codeFailLimit  = 5
+	// Only unknown keys/codes count toward this limit, and the key
+	// space (32^12) makes even 10 tries per window useless for
+	// guessing; the higher limit exists so buyers sharing one public
+	// address (carrier NAT, family Wi-Fi) do not lock each other out
+	// over a few typos.
+	codeFailLimit = 10
 )
 
 func clientIP(q *http.Request) string {
@@ -607,6 +622,7 @@ func (r *relay) renew(w http.ResponseWriter, q *http.Request) {
 	// budget is reported on this very renewal.
 	r.settleMeterLocked(s)
 	s.expires = time.Now().Add(sessionTTL)
+	s.hostActiveAt = time.Now()
 	expires := s.expires
 	keyID := s.keyID
 	r.mu.Unlock()

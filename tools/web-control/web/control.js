@@ -46,6 +46,21 @@ let hub = null;
 let aborter = new AbortController();
 let userEnded = false;
 let reconnectAttempts = 0;
+// reconnectDeadline bounds a drop's whole re-claim sequence: the
+// phone's standing retry backs off up to a minute between attempts,
+// so a viewer dropped mid-rotation needs minutes, not the handful of
+// quick retries that used to strand buyers on the join form. A valid
+// key/code never counts toward the server's guess lockout, so
+// waiting is safe; the deadline only stops a room that never comes
+// back from retrying forever.
+let reconnectDeadline = 0;
+const RECONNECT_BUDGET_MS = 180_000;
+
+function markEstablished() {
+  reconnectAttempts = 0;
+  reconnectDeadline = 0;
+}
+
 let reconnectTimer;
 let peer, control, moves, pointer, latestMove, moveFrame, expiryTimer, disconnectTimer;
 let usingHTTPS = false, usingStream = false, frameURL, frameWidth = 0, frameHeight = 0;
@@ -119,21 +134,21 @@ function end(message) {
     // Standing room: the phone keeps the room alive and rotates to a fresh
     // session whenever an attempt dies, so re-claim by code and carry on
     // instead of leaving the viewer stranded on a dead session id.
-    // Embedded tiles skip the give-up branch entirely: a valid key's offline
-    // claims never count toward the server lockout, so a tile may keep
-    // retrying (at the capped backoff) until its machine comes back.
-    if (reconnectAttempts >= 3 && !embedded) {
-      // Stop hammering: every 404 claim counts toward the server's
-      // 5-failures-per-5-minutes room-code lockout, and all viewers arrive
-      // through the same tunnel address, so the lockout is effectively
-      // shared. Hand control back to the user instead of locking the code.
-      reconnectAttempts = 0;
-      setStatus("waiting", "Nhập mã truy cập để kết nối");
-      notice.textContent = "Không tự kết nối lại được. Kiểm tra vùng còn đang chia sẻ rồi nhập lại mã ở ô phía trên.";
-      join.hidden = false;
-      try { joinCode.value = customerKey ?? localStorage.getItem("ant-room-code") ?? ""; } catch { /* storage unavailable */ }
-      joinCode.focus();
-      return;
+    // Embedded tiles skip the give-up branch entirely; the standalone
+    // page retries until its reconnect budget runs out (see
+    // RECONNECT_BUDGET_MS), because the phone may need a minute or
+    // more to rotate a fresh session after a drop.
+    if (!embedded) {
+      if (!reconnectDeadline) reconnectDeadline = Date.now() + RECONNECT_BUDGET_MS;
+      if (Date.now() >= reconnectDeadline) {
+        markEstablished();
+        setStatus("waiting", "Nhập mã truy cập để kết nối");
+        notice.textContent = "Không tự kết nối lại được. Kiểm tra vùng còn đang chia sẻ rồi nhập lại mã ở ô phía trên.";
+        join.hidden = false;
+        try { joinCode.value = customerKey ?? localStorage.getItem("ant-room-code") ?? ""; } catch { /* storage unavailable */ }
+        joinCode.focus();
+        return;
+      }
     }
     const delay = Math.min(30_000, 2_500 * 2 ** reconnectAttempts);
     reconnectAttempts++;
@@ -305,7 +320,7 @@ async function useHttpsRelay(controller) {
     if (ended) return;
     await drawHttpsFrame(blob);
     if (ended) return;
-    reconnectAttempts = 0; // Established: frames are flowing.
+    markEstablished(); // Established: frames are flowing.
     control.readyState = "open";
     refreshControls();
   }
@@ -451,9 +466,23 @@ async function connect() {
   }
   if (code) {
     // Direct region link (the Windows launcher prints one per region): enter
-    // straight away; fall back to the code form when the room is not live.
+    // straight away, waiting through the room's offline gaps (rotation,
+    // drain) like the join form does; fall back to the code form only
+    // when the room stays down.
     try {
-      await claimByCode(code);
+      const waitDeadline = Date.now() + 90_000;
+      for (;;) {
+        try {
+          await claimByCode(code);
+          break;
+        } catch (error) {
+          if (!error.offline || Date.now() >= waitDeadline) throw error;
+          setStatus("waiting", "Đang chờ vùng trực tuyến…");
+          notice.textContent = "Vùng chưa trực tuyến. Trang sẽ tự kết nối khi vùng sẵn sàng…";
+          notice.hidden = false;
+          await new Promise(resolve => setTimeout(resolve, 3_000));
+        }
+      }
       history.replaceState(null, "", location.pathname);
       return;
     } catch (error) {
@@ -684,16 +713,26 @@ async function enterWithKey(keyValue) {
     showOpenPrompt(keyValue, only);
     return;
   }
-  try {
-    await claimByKey(keyValue, only?.region ?? 0);
-  } catch (error) {
-    // Someone else is playing this machine: offer the view-only peek
-    // instead of a dead end.
-    if (error.conflict && only) {
-      showWatchPrompt(keyValue, only);
+  // A standing region cycles through short offline gaps (session
+  // rotation, the post-viewer drain, the phone's retry backoff); a
+  // buyer who just opened the link waits through them like the join
+  // form does instead of bouncing off a single miss.
+  const waitDeadline = Date.now() + 90_000;
+  for (;;) {
+    try {
+      await claimByKey(keyValue, only?.region ?? 0);
       return;
+    } catch (error) {
+      // Someone else is playing this machine: offer the view-only peek
+      // instead of a dead end.
+      if (error.conflict && only) {
+        showWatchPrompt(keyValue, only);
+        return;
+      }
+      if (!error.offline || Date.now() >= waitDeadline) throw error;
+      setStatus("waiting", "Đang chờ vùng trực tuyến…");
+      await new Promise(resolve => setTimeout(resolve, 3_000));
     }
-    throw error;
   }
 }
 
@@ -939,7 +978,7 @@ joinForm.addEventListener("submit", async event => {
   const claim = isKey ? () => enterWithKey(keyCandidate) : () => claimByCode(raw);
   joinError.textContent = "";
   joinSubmit.disabled = true;
-  reconnectAttempts = 0;
+  markEstablished();
   setStatus("waiting", "Đang tìm vùng…");
   try {
     // A standing region cycles through short offline gaps between attempts;
@@ -981,7 +1020,7 @@ async function enterSession(session, controller, standing) {
   }
   if (session.transport === "https") {
     if (session.webSocket && await startHttpsSocket(controller)) {
-      reconnectAttempts = 0; // Established: the socket is streaming.
+      markEstablished(); // Established: the socket is streaming.
       return;
     }
     if (!ended) await useHttpsRelay(controller);
@@ -1026,11 +1065,11 @@ async function enterSession(session, controller, standing) {
   await peer.setLocalDescription(await peer.createAnswer());
   await waitForGathering(peer);
   await signal("answer", controller, peer.localDescription.toJSON());
-  // Established: the handshake completed. Resetting the give-up counter
+  // Established: the handshake completed. Resetting the give-up state
   // HERE (not at claim time) is what lets end() actually give up when
   // claim succeeds but session setup keeps failing (e.g. the offer
   // 404s because the phone rotated the session in between).
-  reconnectAttempts = 0;
+  markEstablished();
 }
 
 const commands = { down: 0, move: 1, up: 2, cancel: 3, back: 4, quality: 5 };

@@ -47,6 +47,17 @@ func (r *relay) hostOnline() bool {
 // phone off) and its rooms would pair a buyer with a dead peer.
 const hostStaleWindow = 3 * time.Minute
 
+// hostDeadWindow is how long a standing session's own host activity
+// (creation or renewal, on the signaling path) may be silent before
+// the session counts as a corpse. It is deliberately much longer
+// than hostStaleWindow: the host link and the signaling path are
+// separate connections, and a stuck long-poll (or a poll still
+// pointing at a restarted tunnel's old address) must not block
+// buyers while the app demonstrably keeps its sessions renewed.
+// The app renews every ~4 minutes, so 10 minutes means at least
+// two missed renewals — the app is really gone.
+const hostDeadWindow = 10 * time.Minute
+
 // hostStale reports whether a previously seen host has vanished. A host
 // that has never polled (older app version, or the link is not up yet)
 // does not gate anything: only a host that was there and disappeared
