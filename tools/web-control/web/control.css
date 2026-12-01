@@ -30,6 +30,15 @@ h1 { margin: 0; font-size: clamp(1.55rem, 4vw, 2.35rem); letter-spacing: -.035em
 .display { position: relative; display: grid; place-items: center; height: min(72dvh, 54rem); min-height: 15rem; background: #090b10; touch-action: none; }
 .display video, .display img { width: 100%; height: 100%; min-height: 0; object-fit: contain; user-select: none; }
 .display[data-controlling="true"] { cursor: default; }
+/* In fullscreen the display must fill the screen: the author height
+   (72dvh) would otherwise override the UA's fullscreen sizing and
+   leave the picture boxed in the middle of a black screen. */
+.display:fullscreen, .display:-webkit-full-screen { width: 100%; height: 100%; }
+.stage:fullscreen, .stage:-webkit-full-screen { width: 100%; height: 100%; overflow-y: auto; }
+.stage[data-mode="list"]:fullscreen iframe, .stage[data-mode="list"]:fullscreen .open-tile, .stage[data-mode="list"]:fullscreen .watch-tile { height: 100%; }
+/* iPhone fallback when no fullscreen API exists at all. */
+.display.pseudo-fullscreen, .stage.pseudo-fullscreen { position: fixed; inset: 0; z-index: 60; width: 100%; height: 100dvh; }
+.stage.pseudo-fullscreen { overflow-y: auto; }
 .notice { position: absolute; max-width: 28rem; margin: 1rem; padding: .75rem 1rem; border-radius: .5rem; background: #191f2b; color: var(--muted); line-height: 1.4; text-align: center; pointer-events: none; }
 .controls { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .75rem; padding: .7rem; border-top: 1px solid var(--border); }
 .xep-gach { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .75rem; }

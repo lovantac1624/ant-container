@@ -1506,14 +1506,37 @@ function exitHub(message) {
 modeListButton.addEventListener("click", () => setHubMode("list"));
 modeGridButton.addEventListener("click", () => setHubMode("grid"));
 hubDisconnect.addEventListener("click", () => exitHub("Đã ngắt kết nối. Nhập key để kết nối lại."));
-hubFullscreen.addEventListener("click", () => {
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  else stage.requestFullscreen?.().catch(() => {});
-});
-fullscreenButton.addEventListener("click", () => {
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  else display.requestFullscreen?.().catch(() => {});
-});
+// Fullscreen on phones needs three paths: the standard API (Android
+// Chrome), the webkit-prefixed one (older Safari), and — on iPhone,
+// where page elements cannot go fullscreen at all — the video's own
+// native fullscreen, with a fixed-position fill as the last resort
+// (the HTTPS transport shows an <img>, which has no fullscreen API).
+function toggleFullscreen(element) {
+  if (document.fullscreenElement || document.webkitFullscreenElement) {
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if (exit) Promise.resolve(exit.call(document)).catch(() => {});
+    element.classList.remove("pseudo-fullscreen");
+    return;
+  }
+  if (element.classList.contains("pseudo-fullscreen")) {
+    element.classList.remove("pseudo-fullscreen");
+    return;
+  }
+  const request = element.requestFullscreen || element.webkitRequestFullscreen;
+  if (request) {
+    Promise.resolve(request.call(element)).catch(() => {});
+    return;
+  }
+  const video = element.querySelector("video");
+  if (video && video.webkitEnterFullscreen) {
+    video.webkitEnterFullscreen();
+    return;
+  }
+  element.classList.add("pseudo-fullscreen");
+}
+
+hubFullscreen.addEventListener("click", () => toggleFullscreen(stage));
+fullscreenButton.addEventListener("click", () => toggleFullscreen(display));
 
 back.addEventListener("click", () => { cancelPointer(); send("back"); });
 disconnect.addEventListener("click", () => {
