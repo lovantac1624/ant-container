@@ -69,12 +69,34 @@ foreach ($dir in $credDirs) {
     $candidate = Join-Path $dir "$tunnelId.json"
     if (Test-Path -LiteralPath $candidate) { $credFile = $candidate; break }
 }
+if (-not $credFile) {
+    # Last resort: walk up from this script's folder (a repo checkout
+    # keeps .cloudflared near the drive's dev root on some machines).
+    $ancestor = $here
+    for ($i = 0; $i -lt 5 -and -not $credFile; $i++) {
+        $candidate = Join-Path $ancestor ".cloudflared\$tunnelId.json"
+        if (Test-Path -LiteralPath $candidate) { $credFile = $candidate; break }
+        $parent = Split-Path $ancestor -Parent
+        if (-not $parent -or $parent -eq $ancestor) { break }
+        $ancestor = $parent
+    }
+}
 if (-not $credFile) { $credFile = Join-Path $cfDir "$tunnelId.json" }
 
 # 3) Point the hostname at the tunnel (idempotent: an existing record for
-# this tunnel is fine).
+# this tunnel is fine). cloudflared logs to stderr, and with
+# ErrorActionPreference=Stop PowerShell turns redirected native stderr
+# into a terminating NativeCommandError even when the command succeeds —
+# relax it for this call and judge by the exit code instead.
 Write-Host "Dang tro $hostname ve tunnel..."
+$prevEAP = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 & $cf tunnel route dns $TunnelName $hostname 2>&1 | Out-Host
+$routeExit = $LASTEXITCODE
+$ErrorActionPreference = $prevEAP
+if ($routeExit -ne 0) {
+    Write-Host "Canh bao: route dns tra ma $routeExit - neu ban ghi da ton tai tu lan chay truoc thi khong sao."
+}
 
 # 4) Save the run config + hostname next to the launchers; Start-Ant-All.cmd
 # picks the named tunnel up from these files.
