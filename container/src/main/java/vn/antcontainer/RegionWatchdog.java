@@ -2,6 +2,7 @@ package vn.antcontainer;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.SystemClock;
 
 import java.util.ArrayDeque;
 import java.util.HashSet;
@@ -158,6 +159,19 @@ final class RegionWatchdog {
             } catch (Throwable error) {
                 continue;
             }
+            if (!alive) {
+                // Independent second signal: the optimizer records game
+                // activity events (create/resume) per region. A game
+                // that produced one recently is alive even if the task
+                // scan above misjudges its task structure - the
+                // affinity-based scan did exactly that for this game
+                // and the watchdog restarted healthy regions.
+                long lastActivity = RegionMemoryOptimizer.lastGameActivityMs(regionId);
+                if (lastActivity > 0L && SystemClock.uptimeMillis() - lastActivity
+                        < DEAD_SUSTAIN_MS + OPEN_GRACE_MS) {
+                    alive = true;
+                }
+            }
             if (!alive && RegionMemoryOptimizer.isGoogleUiActive(regionId)) {
                 alive = true; // A sign-in flow owns the region right now.
             }
@@ -174,7 +188,9 @@ final class RegionWatchdog {
             if (state.deadSinceMs == 0L) {
                 state.deadSinceMs = now;
                 LaunchDiagnostics.record("Watchdog: region=" + regionId
-                        + " game not running; watching before restart");
+                        + " game not running; watching before restart"
+                        + " (lastGameActivityMs="
+                        + RegionMemoryOptimizer.lastGameActivityMs(regionId) + ")");
                 continue;
             }
             if (now - state.deadSinceMs < DEAD_SUSTAIN_MS) {

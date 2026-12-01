@@ -1083,8 +1083,28 @@ public class BlackBoxCore extends ClientConfiguration {
                     top.niunaijun.blackbox.utils.Reflector.with(stack).field("mTasks").get();
             if (tasks == null) return false;
             for (top.niunaijun.blackbox.core.system.am.TaskRecord task : tasks.values()) {
-                if (task.userId == userId && task.taskAffinity != null && task.taskAffinity.contains(packageName)) {
-
+                if (task.userId != userId) {
+                    continue;
+                }
+                // Judge by the activities themselves: the previous check
+                // required the task's affinity string to CONTAIN the
+                // package name, which is false for games whose SDK
+                // launcher activity declares its own affinity (e.g.
+                // com.games37.sdk) - such a game was reported "not
+                // running" while alive and rendering.
+                for (top.niunaijun.blackbox.core.system.am.ActivityRecord activity : task.activities) {
+                    if (activity.finished) {
+                        continue;
+                    }
+                    String activityPackage = activity.info != null
+                            ? activity.info.packageName
+                            : activity.component != null
+                                    ? activity.component.getPackageName() : null;
+                    if (packageName.equals(activityPackage)) {
+                        return true;
+                    }
+                }
+                if (task.taskAffinity != null && task.taskAffinity.contains(packageName)) {
                     for (top.niunaijun.blackbox.core.system.am.ActivityRecord activity : task.activities) {
                         if (!activity.finished) {
                             return true;

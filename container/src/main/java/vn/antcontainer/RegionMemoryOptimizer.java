@@ -488,6 +488,12 @@ public final class RegionMemoryOptimizer {
                 && (SystemClock.uptimeMillis() - last) < GOOGLE_UI_STALE_MS;
     }
 
+    /** Uptime-ms of the region's last recorded game-activity event, or 0. */
+    static long lastGameActivityMs(int regionId) {
+        RegionState st = sStates.get(regionId);
+        return st != null ? st.lastGameActiveMs : 0L;
+    }
+
     /** True while a Google sign-in/account UI is up inside the region. */
     static boolean isGoogleUiActive(int regionId) {
         return googleUiActiveNow(sStates.get(regionId));
