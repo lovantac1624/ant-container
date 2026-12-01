@@ -1010,6 +1010,27 @@ joinForm.addEventListener("submit", async event => {
   }
 });
 
+// Prefer H.264 in the answer: phones decode it in hardware, which
+// keeps the picture smooth without cooking the viewer's CPU. The
+// full codec list is kept (only reordered), so a host that cannot
+// encode H.264 still negotiates its usual VP8/VP9.
+function preferHardwareVideoCodecs(pc) {
+  try {
+    const caps = RTCRtpReceiver.getCapabilities?.("video");
+    if (!caps?.codecs?.length) return;
+    const rank = (codec) => {
+      const mime = codec.mimeType.toLowerCase();
+      return mime === "video/h264" ? 0 : mime === "video/vp8" ? 1 : 2;
+    };
+    const sorted = [...caps.codecs].sort((a, b) => rank(a) - rank(b));
+    for (const transceiver of pc.getTransceivers()) {
+      if (transceiver.receiver?.track?.kind === "video" && transceiver.setCodecPreferences) {
+        transceiver.setCodecPreferences(sorted);
+      }
+    }
+  } catch { /* codec preferences are an optimisation, never a blocker */ }
+}
+
 async function enterSession(session, controller, standing) {
   activeController = controller;
   notice.textContent = "Đang chờ hình ảnh từ Ant Container…";
@@ -1034,8 +1055,15 @@ async function enterSession(session, controller, standing) {
   if (ended) return;
 
   peer = new RTCPeerConnection({ iceServers: session.iceServers });
-  peer.addEventListener("track", ({ track, streams }) => {
+  peer.addEventListener("track", ({ track, streams, receiver }) => {
     if (!ended && track.kind === "video") {
+      // A small fixed jitter target keeps frames arriving evenly on
+      // variable phone networks instead of bunching up after every
+      // stall — smoother motion for ~150 ms of extra latency.
+      try {
+        if ("jitterBufferTarget" in receiver) receiver.jitterBufferTarget = 150;
+        if ("playoutDelayHint" in receiver) receiver.playoutDelayHint = 0.15;
+      } catch { /* older browsers: default buffering */ }
       video.srcObject = streams[0] ?? new MediaStream([track]);
       video.play().catch(() => setStatus("waiting", "Chạm vào video để bắt đầu xem"));
     }
@@ -1064,6 +1092,7 @@ async function enterSession(session, controller, standing) {
     }
   });
   await peer.setRemoteDescription(offer);
+  preferHardwareVideoCodecs(peer);
   await peer.setLocalDescription(await peer.createAnswer());
   await waitForGathering(peer);
   await signal("answer", controller, peer.localDescription.toJSON());
