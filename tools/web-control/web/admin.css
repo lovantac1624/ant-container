@@ -65,4 +65,7 @@ ul { margin: 0; padding-left: 18px; }
 .region-tile[data-state="live"] .region-tile-state { color: #4ade80; }
 .region-tile[data-state="open"] .region-tile-state { color: #fbbf24; }
 .region-tile button { padding: 5px 12px; font-size: 13px; white-space: nowrap; align-self: flex-start; margin-top: 2px; }
+#region-viewer { margin-top: 16px; }
+.viewer-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+#region-viewer-frame { width: 100%; aspect-ratio: 16 / 9; max-height: 82vh; border: 1px solid #2a333f; border-radius: 8px; background: #000; }
 #created code { font-size: 20px; background: #0d1116; padding: 6px 10px; border-radius: 6px; }

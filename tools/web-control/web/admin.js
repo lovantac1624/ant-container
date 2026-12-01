@@ -34,6 +34,29 @@ const copyKey = document.getElementById("copy-key");
 const keysBody = document.getElementById("keys-body");
 const keysEmpty = document.getElementById("keys-empty");
 const regionsList = document.getElementById("regions-list");
+const regionViewer = document.getElementById("region-viewer");
+const regionViewerTitle = document.getElementById("region-viewer-title");
+const regionViewerFrame = document.getElementById("region-viewer-frame");
+document.getElementById("region-viewer-close").addEventListener("click", closeRegionViewer);
+
+// openRegionViewer shows one region's live virtual display right in
+// the board: the control page embedded with the region's own room
+// code, exactly like a buyer hub tile. The viewer lives outside the
+// tile grid, so board refreshes never unload it.
+function openRegionViewer(region, hostOnline) {
+  regionViewerTitle.textContent = `Vùng ${region.region}${region.name ? ` — ${region.name}` : ""}`;
+  regionViewer.hidden = false;
+  // An off region gets the same remote-open command as Mở máy; the
+  // embedded page waits for the region to come up on its own.
+  if (region.state === "off" && hostOnline) regionCommand(region.region, "open");
+  regionViewerFrame.src = `/#code=${encodeURIComponent(region.code)}&embed=1`;
+  regionViewer.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function closeRegionViewer() {
+  regionViewerFrame.src = "about:blank";
+  regionViewer.hidden = true;
+}
 const overviewEl = document.getElementById("overview");
 const usageList = document.getElementById("usage-list");
 const usageEmpty = document.getElementById("usage-empty");
@@ -180,7 +203,12 @@ async function refreshRegions() {
       button.textContent = "Đóng máy";
       button.addEventListener("click", () => regionCommand(region.region, "close"));
     }
-    item.append(label, state, button);
+    const play = document.createElement("button");
+    play.type = "button";
+    play.textContent = "▶ Xem";
+    play.disabled = !region.code;
+    play.addEventListener("click", () => openRegionViewer(region, regionsData.hostOnline));
+    item.append(label, state, button, play);
     regionsList.append(item);
   }
   if (!regionsList.children.length) {
