@@ -83,6 +83,12 @@ public class VirtualDisplayOverlayWindow {
     private VirtualDisplayXepGachController xepGachController;
     private VirtualDisplayInlineInputBar inlineInputBar;
     private boolean inlineKeyboardActive = false;
+    // True while this windowed window holds key focus on loan: windowed
+    // windows are created FLAG_NOT_FOCUSABLE (so they never steal keys
+    // from other apps), which also made the phone's Back key
+    // unreachable for the game. A texture touch grants key focus;
+    // losing window focus returns the flag.
+    private boolean keyFocusGranted = false;
     private boolean inlineSyncedViaBridge = false;
     private long inlineKeyboardOpenedAtMs = 0L;
     private boolean isReordering = false;
@@ -111,6 +117,7 @@ public class VirtualDisplayOverlayWindow {
                 closeInlineKeyboard();
                 return true;
             }
+            grantKeyFocus();
             return false;
         }
         @Override public int[] getRealScreenSize() { return windowState.getRealScreenSize(); }
@@ -410,6 +417,11 @@ public class VirtualDisplayOverlayWindow {
     private void createAndAttach(boolean startFullscreen) {
         WindowManager.LayoutParams lp = windowState.createInitialLayoutParams(startFullscreen);
         rootLayout = buildLayout();
+        rootLayout.getViewTreeObserver().addOnWindowFocusChangeListener(hasFocus -> {
+            if (!hasFocus) {
+                releaseKeyFocus();
+            }
+        });
         if (startFullscreen) {
             windowState.applyModeChrome(true, rootLayout, rootBg, headerView, btnMaximize, resizeHandle);
         }
@@ -681,6 +693,10 @@ public class VirtualDisplayOverlayWindow {
             if (keyCode == KeyEvent.KEYCODE_BACK) {
                 if (event.getAction() == KeyEvent.ACTION_UP) {
                     VirtualDisplayTouchBridge.Client bridge = sessionController.getTouchBridge();
+                    LaunchDiagnostics.recordThrottled("vd_back_key_" + regionId,
+                            "VD back key received: region=" + regionId
+                                    + "; bridgeConnected=" + (bridge != null && bridge.isConnected()),
+                            5_000L);
                     if (bridge != null && bridge.isConnected()) {
                         bridge.sendKeyEvent(KeyEvent.KEYCODE_BACK);
                     } else {
@@ -814,6 +830,57 @@ public class VirtualDisplayOverlayWindow {
         inlineInputBar.show(containerW);
         if (rootLayout != null) {
             rootLayout.requestApplyInsets();
+        }
+    }
+
+    // Grants this windowed window key focus so the phone's hardware
+    // Back (and other keys) reach the root key listener and are
+    // forwarded into the game. Windowed windows start
+    // FLAG_NOT_FOCUSABLE on purpose; the grant lasts only while the
+    // window keeps window focus (releaseKeyFocus on focus loss), so
+    // an untouched floating window never eats keys meant for other
+    // apps. Fullscreen windows are focusable already.
+    private void grantKeyFocus() {
+        if (rootLayout == null || windowState.isMaximized) {
+            return;
+        }
+        WindowManager.LayoutParams lp = windowState.windowParams;
+        if (lp == null || !rootLayout.isAttachedToWindow()) {
+            return;
+        }
+        if ((lp.flags & WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) == 0) {
+            rootLayout.requestFocus();
+            return;
+        }
+        lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        try {
+            windowManager.updateViewLayout(rootLayout, lp);
+            keyFocusGranted = true;
+            rootLayout.requestFocus();
+            LaunchDiagnostics.recordThrottled("vd_key_focus_" + regionId,
+                    "VD key focus granted: region=" + regionId, 10_000L);
+        } catch (Throwable t) {
+            LaunchDiagnostics.recordThrottled("vd_key_focus_fail_" + regionId,
+                    "VD key focus grant failed: region=" + regionId
+                            + " (" + t.getClass().getSimpleName() + ")", 10_000L);
+        }
+    }
+
+    private void releaseKeyFocus() {
+        if (!keyFocusGranted || windowState.isMaximized || inlineKeyboardActive) {
+            return;
+        }
+        keyFocusGranted = false;
+        WindowManager.LayoutParams lp = windowState.windowParams;
+        if (lp == null || rootLayout == null || !rootLayout.isAttachedToWindow()) {
+            return;
+        }
+        lp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        try {
+            windowManager.updateViewLayout(rootLayout, lp);
+            LaunchDiagnostics.recordThrottled("vd_key_focus_rel_" + regionId,
+                    "VD key focus released: region=" + regionId, 10_000L);
+        } catch (Throwable ignored) {
         }
     }
 

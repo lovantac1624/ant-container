@@ -370,6 +370,8 @@ public final class VirtualDisplayTouchBridge {
             }
             final java.util.concurrent.atomic.AtomicBoolean firstPacketLogged =
                     new java.util.concurrent.atomic.AtomicBoolean(false);
+            final java.util.concurrent.atomic.AtomicBoolean firstKeyLogged =
+                    new java.util.concurrent.atomic.AtomicBoolean(false);
             LocalSocket previous = sActiveClientSocket.getAndSet(s);
             if (previous != null && previous != s) {
                 LaunchDiagnostics.closeQuietly(previous);
@@ -388,6 +390,10 @@ public final class VirtualDisplayTouchBridge {
                     if (actionMasked == ACTION_INJECT_KEY) {
                         final int keyCode = actionIndex;
                         final int keyAction = pointerCount;
+                        if (firstKeyLogged.compareAndSet(false, true)) {
+                            LaunchDiagnostics.record("VDTouchProbe: server got first key packet: region="
+                                    + regionId + "; keyCode=" + keyCode + "; keyAction=" + keyAction);
+                        }
                         sMainHandler.post(() -> dispatchKeyToActivity(keyCode, keyAction));
                         continue;
                     }
@@ -697,6 +703,11 @@ public final class VirtualDisplayTouchBridge {
     private static void dispatchKeyToActivity(int keyCode, int keyAction) {
         Activity act = sTargetActivity.get();
         if (act == null || act.isFinishing() || act.isDestroyed()) {
+            LaunchDiagnostics.recordThrottled("vd_key_drop",
+                    "VDTouchProbe: key dispatch dropped - target "
+                            + (act == null ? "null" : act.isFinishing() ? "finishing" : "destroyed")
+                            + "; keyCode=" + keyCode,
+                    10_000L);
             return;
         }
         long now = SystemClock.uptimeMillis();

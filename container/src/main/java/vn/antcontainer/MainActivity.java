@@ -841,7 +841,12 @@ public final class MainActivity extends Activity {
     public void onBackPressed() {
         vn.antcontainer.virtualdisplay.VirtualDisplayOverlayWindow top =
                 vn.antcontainer.virtualdisplay.VirtualDisplayOverlayWindow.getTopActiveWindow();
-        if (top != null && top.isMaximized()) {
+        // Any non-minimized region window on screen owns the Back key,
+        // not just a maximized one: with a windowed region open, Back
+        // previously fell through to the activity default and never
+        // reached the game. (getTopActiveWindow already skips
+        // minimized windows.)
+        if (top != null) {
             vn.antcontainer.virtualdisplay.VirtualDisplayTouchBridge.Client bridge = top.getTouchBridge();
             if (bridge != null && !bridge.isClosed()) {
                 bridge.sendKeyEvent(KeyEvent.KEYCODE_BACK);
