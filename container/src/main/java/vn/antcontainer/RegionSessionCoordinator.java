@@ -401,6 +401,46 @@ final class RegionSessionCoordinator {
         }
     }
 
+    // The guest game can exit by killing its own process (the SDK's exit
+    // dialog confirm does exactly that), which loses the activity-destroy
+    // broadcast unregisterWindow's guest-exit teardown depends on - and
+    // the push service then restarts the slot's main process WITHOUT any
+    // activity, so the VD window keeps showing the frozen last frame and
+    // taps dispatch into a process whose target activity is null. The
+    // touch bridge reports the replacement (its target socket name
+    // carries the guest pid); if the new process raises no game activity
+    // shortly after, close the window the same way the guest-exit
+    // teardown does. A process that relaunches its activity (crash
+    // recovery) refreshes lastGameActivityMs within seconds and is left
+    // alone.
+    private static final long GUEST_REPLACEMENT_CLOSE_DELAY_MS = 20_000L;
+
+    static void onGuestProcessReplaced(int region) {
+        if (region <= 0) return;
+        if (!vn.antcontainer.virtualdisplay.RegionFullscreenActivity.isRunning(region)
+                && !vn.antcontainer.virtualdisplay.VirtualDisplayOverlayWindow.isRunning(region)) {
+            return;
+        }
+        final long replacedAt = android.os.SystemClock.uptimeMillis();
+        LaunchDiagnostics.record("Guest process replaced under open VD window: region=" + region
+                + "; verifying the new process raises a game activity");
+        sHandler.postDelayed(() -> {
+            if (RegionMemoryOptimizer.lastGameActivityMs(region) >= replacedAt) {
+                return;
+            }
+            if (vn.antcontainer.virtualdisplay.RegionFullscreenActivity.isRunning(region)) {
+                vn.antcontainer.virtualdisplay.RegionFullscreenActivity.close(region);
+                LaunchDiagnostics.record(
+                        "Region fullscreen closed after guest process died: region=" + region);
+            } else if (vn.antcontainer.virtualdisplay.VirtualDisplayOverlayWindow
+                    .isRunning(region)) {
+                vn.antcontainer.virtualdisplay.VirtualDisplayOverlayWindow.close(region);
+                LaunchDiagnostics.record(
+                        "Region window closed after guest process died: region=" + region);
+            }
+        }, GUEST_REPLACEMENT_CLOSE_DELAY_MS);
+    }
+
     static int resolveActiveRegion(Map<Integer, FloatingBubbleManager.WindowEntry> runningWindows,
                                    int activeRegion, List<Integer> createdRegions) {
         if (createdRegions != null && !createdRegions.isEmpty()) {

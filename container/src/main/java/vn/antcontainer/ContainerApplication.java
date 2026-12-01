@@ -326,8 +326,16 @@ public final class ContainerApplication extends Application {
                                         vn.antcontainer.virtualdisplay.VirtualDisplayTouchBridge.EXTRA_REGION, -1);
                                 String socketName = intent.getStringExtra(
                                         vn.antcontainer.virtualdisplay.VirtualDisplayTouchBridge.EXTRA_SOCKET_NAME);
-                                vn.antcontainer.virtualdisplay.VirtualDisplayTouchBridge
-                                        .onTouchTargetChanged(region, socketName);
+                                String previousSocket =
+                                        vn.antcontainer.virtualdisplay.VirtualDisplayTouchBridge
+                                                .onTouchTargetChanged(region, socketName);
+                                int prevPid = vn.antcontainer.virtualdisplay.VirtualDisplayTouchBridge
+                                        .pidFromTargetSocketName(previousSocket);
+                                int newPid = vn.antcontainer.virtualdisplay.VirtualDisplayTouchBridge
+                                        .pidFromTargetSocketName(socketName);
+                                if (region > 0 && prevPid > 0 && newPid > 0 && prevPid != newPid) {
+                                    RegionSessionCoordinator.onGuestProcessReplaced(region);
+                                }
                                 return;
                             }
                             if (ACTION_DUMP_GOOGLE_STALL.equals(intent.getAction())) {

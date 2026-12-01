@@ -328,11 +328,12 @@ public final class VirtualDisplayTouchBridge {
         });
     }
 
-    public static void onTouchTargetChanged(int regionId, String targetSocketName) {
+    /** Returns the previously active target socket name for the region. */
+    public static String onTouchTargetChanged(int regionId, String targetSocketName) {
         if (!isValidRegionSocketName(regionId, targetSocketName)) {
-            return;
+            return null;
         }
-        sActiveTargetSocketByRegion.put(regionId, targetSocketName);
+        String previous = sActiveTargetSocketByRegion.put(regionId, targetSocketName);
         CopyOnWriteArrayList<Client> clients = sClientsByRegion.get(regionId);
         if (clients != null) {
             for (Client client : clients) {
@@ -340,6 +341,23 @@ public final class VirtualDisplayTouchBridge {
                     client.switchTargetSocket(targetSocketName);
                 }
             }
+        }
+        return previous;
+    }
+
+    /** Pid encoded in a per-process target socket name ("..._p<pid>"), or -1. */
+    public static int pidFromTargetSocketName(String name) {
+        if (name == null) {
+            return -1;
+        }
+        int idx = name.lastIndexOf("_p");
+        if (idx < 0 || idx + 2 >= name.length()) {
+            return -1;
+        }
+        try {
+            return Integer.parseInt(name.substring(idx + 2));
+        } catch (NumberFormatException e) {
+            return -1;
         }
     }
 
