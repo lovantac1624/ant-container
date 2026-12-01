@@ -16,6 +16,23 @@ $publisherKey = [Text.Encoding]::ASCII.GetString($keyBytes)
 $headers = @{ Authorization = "Bearer $publisherKey" }
 $base = 'http://127.0.0.1:8080'
 
+# The server writes ant-admin.txt next to the EXECUTABLE, which in
+# the repo layout is not this script's folder (the launcher falls
+# back to ..\..\build\web-control). Admin-authenticated calls from
+# this board (the public-URL post below) need that key, so look in
+# both places.
+function Get-AdminKey {
+    foreach ($candidate in @(
+        (Join-Path $PSScriptRoot 'ant-admin.txt'),
+        (Join-Path $PSScriptRoot '..\..\build\web-control\ant-admin.txt'))) {
+        if (Test-Path -LiteralPath $candidate) {
+            $value = (Get-Content -LiteralPath $candidate -Raw).Trim()
+            if ($value) { return $value }
+        }
+    }
+    return $null
+}
+
 # Pre-create codes for all regions so they print immediately; the app
 # receives the same code from the server when its standing share starts.
 foreach ($region in 1..64) {
@@ -47,11 +64,8 @@ while ($true) {
     # wants; the publisher key is the fallback.
     if ($address -and $address -ne $lastPostedUrl) {
         $postHeaders = $headers
-        $adminFileEarly = Join-Path $PSScriptRoot 'ant-admin.txt'
-        if (Test-Path -LiteralPath $adminFileEarly) {
-            $adminKeyEarly = (Get-Content -LiteralPath $adminFileEarly -Raw).Trim()
-            if ($adminKeyEarly) { $postHeaders = @{ Authorization = "Bearer $adminKeyEarly" } }
-        }
+        $adminKeyEarly = Get-AdminKey
+        if ($adminKeyEarly) { $postHeaders = @{ Authorization = "Bearer $adminKeyEarly" } }
         try {
             Invoke-RestMethod -Method Post -Uri "$base/api/admin/public-url" -Headers $postHeaders `
                 -ContentType 'application/json' -TimeoutSec 3 `
@@ -71,11 +85,8 @@ while ($true) {
     } else {
         Write-Host 'Dia chi web: dang tao duong dan Cloudflare...'
     }
-    $adminFile = Join-Path $PSScriptRoot 'ant-admin.txt'
-    if (Test-Path -LiteralPath $adminFile) {
-        $adminKey = (Get-Content -LiteralPath $adminFile -Raw).Trim()
-        if ($adminKey) { Write-Host "Khoa quan tri (dang nhap trang /admin): $adminKey" }
-    }
+    $adminKey = Get-AdminKey
+    if ($adminKey) { Write-Host "Khoa quan tri (dang nhap trang /admin): $adminKey" }
     $monitorFile = Join-Path $PSScriptRoot 'ant-monitor.txt'
     if (Test-Path -LiteralPath $monitorFile) {
         $monitorKey = (Get-Content -LiteralPath $monitorFile -Raw).Trim()
