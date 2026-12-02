@@ -828,7 +828,13 @@ func (r *relay) adminOrders(w http.ResponseWriter, q *http.Request) {
 			unfulfilled = append(unfulfilled, entry)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"orders": views, "unfulfilled": unfulfilled})
+	waitlist := []waitlistEntry{}
+	if r.waitlist != nil {
+		r.waitlist.mu.Lock()
+		waitlist = append(waitlist, r.waitlist.Entries...)
+		r.waitlist.mu.Unlock()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"orders": views, "unfulfilled": unfulfilled, "waitlist": waitlist})
 }
 
 // adminOrderRefund marks (or unmarks) an order as refunded by

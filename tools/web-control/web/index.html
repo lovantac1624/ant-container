@@ -21,6 +21,7 @@
       <h1>Điều khiển máy</h1>
       <p id="status" class="status" role="status" data-state="waiting">Đang kiểm tra phiên</p>
       <p id="keytime" class="keytime" hidden></p>
+      <p id="keyrenew" class="keyrenew" hidden><a id="keyrenew-link" href="/status" target="_blank" rel="noopener">Key sắp hết hạn — gia hạn ngay để không bị ngắt giữa chừng</a></p>
     </header>
 
     <section class="join" id="join" hidden>
@@ -67,6 +68,7 @@
           <span id="xep-gach-status" role="status">Đang đọc trạng thái…</span>
         </div>
         <button id="disconnect" type="button" disabled>Ngắt kết nối</button>
+        <button id="report" type="button">Báo lỗi cho shop</button>
       </div>
       <p class="kb-hint">Gõ bàn phím là chữ vào thẳng game · Trên điện thoại: giữ màn hình nửa giây để bật bàn phím</p>
       <input id="kb-catcher" type="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-hidden="true" tabindex="-1">

@@ -16,6 +16,9 @@ const joinCode = document.getElementById("join-code");
 const joinError = document.getElementById("join-error");
 const joinSubmit = document.getElementById("join-submit");
 const keyTime = document.getElementById("keytime");
+const keyRenew = document.getElementById("keyrenew");
+const keyRenewLink = document.getElementById("keyrenew-link");
+const reportButton = document.getElementById("report");
 const workspaceEl = document.getElementById("workspace");
 const machinesEl = document.getElementById("machines");
 const machineTabs = document.getElementById("machine-tabs");
@@ -984,6 +987,7 @@ function startKeyCountdown() {
   clearTimeout(keyEndTimer);
   if (!keyExpiresAt) {
     keyTime.hidden = true;
+    keyRenew.hidden = true;
     return;
   }
   const deadline = keyExpiresAt;
@@ -993,6 +997,14 @@ function startKeyCountdown() {
     keyTime.hidden = false;
     keyTime.dataset.warn = String(left < 10 * 60_000);
     keyTime.textContent = `Key còn hiệu lực: ${formatRemaining(left)}`;
+    // A day ahead is early enough to top up calmly; the old
+    // 10-minute warning fired while the player was mid-game.
+    if (customerKey && left < 24 * 3600_000) {
+      keyRenewLink.href = `/status#renew=${encodeURIComponent(customerKey)}`;
+      keyRenew.hidden = false;
+    } else {
+      keyRenew.hidden = true;
+    }
   };
   update();
   keyTimer = setInterval(update, 15_000);
@@ -1880,6 +1892,26 @@ hubFullscreen.addEventListener("click", () => toggleFullscreen(stage, false));
 fullscreenButton.addEventListener("click", () => toggleFullscreen(workspaceEl, true));
 
 back.addEventListener("click", () => { cancelPointer(); send("back"); });
+// Buyer problem report: files the description into the shop's
+// usage journal together with the key and machine, so the owner
+// sees the context instead of a bare "nó lỗi" over Zalo.
+reportButton?.addEventListener("click", async () => {
+  const text = prompt("Máy gặp vấn đề gì? Mô tả ngắn để shop hỗ trợ bạn:");
+  if (!text?.trim()) return;
+  reportButton.disabled = true;
+  try {
+    const response = await fetch("/api/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: customerKey ?? "", region: keyRegion, text: text.trim() }),
+    });
+    alert(response.ok ? "Đã gửi báo lỗi — shop sẽ kiểm tra sớm nhất." : "Không gửi được báo lỗi, thử lại sau hoặc nhắn Zalo cho shop.");
+  } catch {
+    alert("Không gửi được báo lỗi, thử lại sau hoặc nhắn Zalo cho shop.");
+  }
+  reportButton.disabled = false;
+});
+
 disconnect.addEventListener("click", () => {
   if (singleWatch) {
     stopSingleWatch("");

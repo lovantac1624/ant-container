@@ -195,6 +195,7 @@ function renderBuyChoices(shop) {
     : machinesLeft > 0
       ? `Còn ${machinesLeft} máy chưa có người thuê`
       : "Đã hết máy chưa có người thuê — quay lại sau hoặc liên hệ shop nhé.";
+  document.getElementById("shop-waitlist").hidden = renewMode || machinesLeft !== 0;
   shopPackagesLabel.hidden = !shopPackages.children.length;
   shopPay.hidden = !(shop.online || shop.paypalOnline);
   // Sold out of unrented machines: payment stays visible (the
@@ -501,3 +502,119 @@ keyForm.addEventListener("submit", async (event) => {
     if (!keyResult.contains(note)) keyResult.append(note);
   }
 });
+
+// --- Free trial: one 30-minute key per visitor per day while a
+// spare machine exists. The server enforces every limit; this
+// only renders the outcome.
+const trialButton = document.getElementById("trial-open");
+const trialResult = document.getElementById("trial-result");
+trialButton.addEventListener("click", async () => {
+  trialButton.disabled = true;
+  trialResult.hidden = false;
+  trialResult.replaceChildren();
+  const note = document.createElement("p");
+  note.textContent = "Đang tạo key dùng thử…";
+  trialResult.append(note);
+  try {
+    const response = await fetch("/api/shop/trial", { method: "POST" });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      note.textContent = response.status === 409
+        ? "Hiện không còn máy trống để chơi thử — quay lại sau hoặc mua key để được ưu tiên nhé."
+        : response.status === 429
+          ? (data.error?.includes("already") ? "Bạn đã dùng thử hôm nay rồi — quay lại ngày mai hoặc mua key chơi tiếp nhé." : "Đang có nhiều người chơi thử — thử lại sau ít phút.")
+          : "Chưa tạo được key dùng thử lúc này — thử lại sau.";
+      trialButton.disabled = false;
+      return;
+    }
+    note.textContent = `Key dùng thử 30 phút của bạn: `;
+    const code = document.createElement("code");
+    code.textContent = data.key;
+    const play = document.createElement("a");
+    play.href = `/#k=${encodeURIComponent(data.key.replace(/-/g, ""))}`;
+    play.textContent = "Vào chơi ngay";
+    trialResult.append(code, document.createElement("br"), play);
+  } catch {
+    note.textContent = "Không tạo được key dùng thử — kiểm tra mạng rồi thử lại.";
+    trialButton.disabled = false;
+  }
+});
+
+// --- Key recovery by order id (the code in the bank transfer
+// note or the PayPal receipt).
+const findKeyForm = document.getElementById("find-key-form");
+const findKeyInput = document.getElementById("find-key-input");
+const findKeyResult = document.getElementById("find-key-result");
+findKeyForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const code = findKeyInput.value.trim();
+  if (!code) return;
+  findKeyResult.hidden = false;
+  findKeyResult.replaceChildren();
+  const note = document.createElement("p");
+  note.textContent = "Đang tìm…";
+  findKeyResult.append(note);
+  try {
+    const response = await fetch("/api/shop/find-key", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      note.textContent = response.status === 429
+        ? "Thử sai quá nhiều lần — chờ ít phút rồi thử lại."
+        : "Không tìm thấy đơn này — kiểm tra lại mã trong nội dung chuyển khoản.";
+      return;
+    }
+    if (data.status === "paid" && data.key) {
+      note.textContent = data.renewal ? "Đơn gia hạn đã xong — key của bạn vẫn là: " : "Key của bạn: ";
+      const codeEl = document.createElement("code");
+      codeEl.textContent = data.key;
+      const play = document.createElement("a");
+      play.href = `/#k=${encodeURIComponent(data.key.replace(/-/g, ""))}`;
+      play.textContent = "Vào chơi ngay";
+      findKeyResult.append(codeEl, document.createElement("br"), play);
+    } else if (data.status === "pending") {
+      note.textContent = "Đơn này chưa thanh toán xong — trả xong quay lại đây tìm tiếp nhé.";
+    } else {
+      note.textContent = "Đơn này đã hết hạn mà chưa thanh toán — tạo đơn mới để mua nhé.";
+    }
+  } catch {
+    note.textContent = "Không tìm được lúc này — thử lại sau.";
+  }
+});
+
+// --- Waitlist for sold-out moments.
+const waitlistJoin = document.getElementById("waitlist-join");
+const waitlistContact = document.getElementById("waitlist-contact");
+const waitlistHint = document.getElementById("waitlist-hint");
+waitlistJoin.addEventListener("click", async () => {
+  const contact = waitlistContact.value.trim();
+  if (contact.length < 3) {
+    waitlistHint.textContent = "Nhập số điện thoại hoặc Zalo trước đã.";
+    return;
+  }
+  waitlistJoin.disabled = true;
+  try {
+    const response = await fetch("/api/shop/waitlist", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ contact }),
+    });
+    waitlistHint.textContent = response.ok
+      ? "Đã ghi vào danh sách chờ — có máy trống shop sẽ nhắn bạn ngay."
+      : "Không đăng ký được, thử lại sau.";
+  } catch {
+    waitlistHint.textContent = "Không đăng ký được, thử lại sau.";
+  }
+  waitlistJoin.disabled = false;
+});
+
+// A "gia hạn" link from the control page lands here with the key
+// in the hash: open the renewal flow with it filled and checked.
+if (location.hash.startsWith("#renew=")) {
+  const prefill = decodeURIComponent(location.hash.slice("#renew=".length));
+  history.replaceState(null, "", location.pathname);
+  if (prefill) openRenew(prefill);
+}

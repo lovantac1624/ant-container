@@ -104,3 +104,5 @@ body.embed .display { flex: 1; height: auto; min-height: 0; }
    long press on the picture) types straight into the game. */
 .kb-hint { margin: .35rem 0 0; font-size: .8rem; color: var(--muted, #aeb7c8); }
 #kb-catcher { position: fixed; left: 4px; bottom: 4px; width: 8px; height: 8px; opacity: 0; border: 0; padding: 0; pointer-events: none; }
+.keyrenew { flex-shrink: 0; margin: 0; font-size: .85rem; }
+.keyrenew a { color: #f5b09d; font-weight: 700; }

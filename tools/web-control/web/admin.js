@@ -141,6 +141,14 @@ function describeUsage(entry) {
     case "key_revoked": return `Thu hồi key ${entry.key}`;
     case "key_deleted": return `Xóa key ${entry.key}`;
     case "key_extended": return `Gia hạn key ${entry.key} đến ${fmtTime(entry.expiresAt)}`;
+    case "order_created": return `Tạo đơn ${entry.order} (${entry.gateway ?? "payos"})`;
+    case "order_paid": return `Đơn ${entry.order} đã trả — cấp key ${entry.key}`;
+    case "order_paid_late": return `Đơn ${entry.orderId} trả trễ nhưng còn trong hạn ân — vẫn cấp key`;
+    case "paid_unfulfilled": return `Đơn ${entry.orderId} có tiền vào nhưng KHÔNG cấp key (${entry.reason === "amount_mismatch" ? `sai số tiền: nhận ${entry.amount}, đúng ${entry.expected}` : "quá trễ"}) — cần hoàn tiền`;
+    case "order_refund_marked": return `Đơn ${entry.orderId} ${entry.refunded ? "đã đánh dấu ĐÃ hoàn tiền" : "bỏ đánh dấu hoàn tiền"}`;
+    case "trial_granted": return `Cấp key dùng thử ${entry.key}`;
+    case "waitlist_joined": return `Khách đăng ký chờ máy: ${entry.contact}`;
+    case "buyer_report": return `Khách báo lỗi${entry.key ? ` (key ${entry.key}` : ""}${entry.region ? `, máy ${entry.region}` : ""}${entry.key || entry.region ? ")" : ""}: ${entry.text}`;
     default: return entry.event;
   }
 }
@@ -256,6 +264,15 @@ async function refreshOrders() {
       : "chuyển quá trễ so với hạn đơn";
     item.textContent = `${fmtTime(entry.at)} — đơn ${entry.orderId ?? "?"}: ${reason}`;
     unfulfilledList.append(item);
+  }
+  const waitlist = data.waitlist ?? [];
+  const waitlistListEl = document.getElementById("waitlist-list");
+  waitlistListEl.replaceChildren();
+  document.getElementById("waitlist-empty").hidden = waitlist.length > 0;
+  for (const entry of [...waitlist].reverse()) {
+    const item = document.createElement("li");
+    item.textContent = `${fmtTime(entry.at)} — ${entry.contact}`;
+    waitlistListEl.append(item);
   }
 }
 
