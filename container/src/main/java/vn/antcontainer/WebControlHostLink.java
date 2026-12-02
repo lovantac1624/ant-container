@@ -14,6 +14,11 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
+import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.core.env.BEnvironment;
+import top.niunaijun.blackbox.entity.am.RunningAppProcessInfo;
+import top.niunaijun.blackbox.fake.frameworks.BUserManager;
+
 import vn.antcontainer.virtualdisplay.VirtualDisplayManager;
 
 /**
@@ -37,6 +42,17 @@ final class WebControlHostLink {
     // spending cycles on preview snapshots.
     private static final java.util.Set<Integer> watchRegions = new java.util.HashSet<>();
 
+    // Handover wipes: when a machine passes to a different customer
+    // key, the relay orders a wipe of the region's game data so the
+    // next buyer gets a fresh machine. Both sets persist across app
+    // restarts — a wipe must never be lost, and a completed wipe must
+    // keep being acknowledged until a poll confirms the relay got it.
+    private static final String WIPE_PREFS = "webcontrol_wipe";
+    private static final String KEY_PENDING_WIPES = "pending";
+    private static final String KEY_WIPED_ACK = "wiped_ack";
+    private static final Object wipeLock = new Object();
+    private static boolean wipeWorkerRunning;
+
     private WebControlHostLink() {}
 
     static boolean isWatchWanted(int regionId) {
@@ -58,6 +74,7 @@ final class WebControlHostLink {
         while (true) {
             AutoBackupManager.maybeRun(appContext);
             AutoLogUpload.maybeRun(appContext);
+            maybeRunWipes(appContext);
             SharedPreferences prefs = appContext.getSharedPreferences(
                     WebControlDialog.PREFS, Context.MODE_PRIVATE);
             String address = prefs.getString(WebControlDialog.LAST_SERVER, "");
@@ -128,10 +145,19 @@ final class WebControlHostLink {
             connection.setRequestProperty("Authorization", "Bearer " + publisherKey);
             connection.setRequestProperty("Content-Type", "application/json");
             connection.setDoOutput(true);
+            java.util.List<Integer> sentAcks;
+            synchronized (wipeLock) {
+                sentAcks = new java.util.ArrayList<>(loadWipeRegions(appContext, KEY_WIPED_ACK));
+            }
             try (OutputStream out = connection.getOutputStream()) {
-                out.write(stateReport(appContext).getBytes(StandardCharsets.UTF_8));
+                out.write(stateReport(appContext, sentAcks).getBytes(StandardCharsets.UTF_8));
             }
             int status = connection.getResponseCode();
+            // Any answered poll proves the relay received this report,
+            // so the wipe acknowledgements it carried can retire. (On
+            // an error status the relay may never have read the body;
+            // the acks stay and ride the next poll.)
+            if (status == 200 || status == 204) clearWipedAcks(appContext, sentAcks);
             if (status != 200) return status;
             String body;
             try (InputStream in = connection.getInputStream()) {
@@ -166,6 +192,27 @@ final class WebControlHostLink {
                     }
                 }
             }
+            JSONArray wiping = payload.optJSONArray("wipeRegions");
+            if (wiping != null) {
+                boolean added = false;
+                synchronized (wipeLock) {
+                    java.util.Set<Integer> pending = loadWipeRegions(appContext, KEY_PENDING_WIPES);
+                    java.util.Set<Integer> acked = loadWipeRegions(appContext, KEY_WIPED_ACK);
+                    for (int i = 0; i < wiping.length(); i++) {
+                        int regionId = wiping.optInt(i);
+                        // A region already wiped and awaiting ack is
+                        // done, not a new wipe: the relay re-sends the
+                        // command when its ack was lost, and wiping
+                        // again could erase the new buyer's fresh
+                        // start if they already got in.
+                        if (regionId > 0 && !acked.contains(regionId) && pending.add(regionId)) {
+                            added = true;
+                        }
+                    }
+                    if (added) saveWipeRegions(appContext, KEY_PENDING_WIPES, pending);
+                }
+                if (added) maybeRunWipes(appContext);
+            }
             return status;
         } finally {
             connection.disconnect();
@@ -173,8 +220,9 @@ final class WebControlHostLink {
     }
 
     /** The region-state report sent with every poll: all regions this
-     * phone has, each with its name and whether its display is open. */
-    private static String stateReport(Context appContext) {
+     * phone has, each with its name and whether its display is open,
+     * plus the handover wipes completed since the relay last heard. */
+    private static String stateReport(Context appContext, java.util.List<Integer> wipedAcks) {
         try {
             java.util.Set<Integer> open = new java.util.HashSet<>(
                     VirtualDisplayManager.getActiveRegionIds());
@@ -189,6 +237,11 @@ final class WebControlHostLink {
             }
             JSONObject body = new JSONObject();
             body.put("regions", regions);
+            if (wipedAcks != null && !wipedAcks.isEmpty()) {
+                JSONArray wiped = new JSONArray();
+                for (int regionId : wipedAcks) wiped.put(regionId);
+                body.put("wipedRegions", wiped);
+            }
             return body.toString();
         } catch (Exception error) {
             return "{}"; // A failed report must not break the poll itself.
@@ -252,5 +305,170 @@ final class WebControlHostLink {
             LaunchDiagnostics.record("WebControl: remote open failed region=" + regionId
                     + ": " + error.getMessage());
         }
+    }
+
+    private static java.util.Set<Integer> loadWipeRegions(Context appContext, String key) {
+        SharedPreferences prefs = appContext.getSharedPreferences(WIPE_PREFS, Context.MODE_PRIVATE);
+        java.util.Set<String> raw = prefs.getStringSet(key, java.util.Collections.emptySet());
+        java.util.Set<Integer> out = new java.util.HashSet<>();
+        if (raw != null) {
+            for (String value : raw) {
+                try {
+                    out.add(Integer.parseInt(value));
+                } catch (NumberFormatException ignored) {
+                    // A corrupt entry must not wedge the wipe queue.
+                }
+            }
+        }
+        return out;
+    }
+
+    private static void saveWipeRegions(Context appContext, String key,
+                                         java.util.Set<Integer> regions) {
+        java.util.Set<String> raw = new java.util.HashSet<>();
+        for (int regionId : regions) raw.add(String.valueOf(regionId));
+        appContext.getSharedPreferences(WIPE_PREFS, Context.MODE_PRIVATE)
+                .edit().putStringSet(key, raw).apply();
+    }
+
+    private static void clearWipedAcks(Context appContext, java.util.List<Integer> sent) {
+        if (sent == null || sent.isEmpty()) return;
+        synchronized (wipeLock) {
+            java.util.Set<Integer> acked = loadWipeRegions(appContext, KEY_WIPED_ACK);
+            if (acked.removeAll(sent)) {
+                saveWipeRegions(appContext, KEY_WIPED_ACK, acked);
+            }
+        }
+    }
+
+    /** Starts the wipe worker when wipe commands are waiting. Called
+     * from the poll loop (so persisted wipes resume after a restart)
+     * and whenever a new command lands. */
+    static void maybeRunWipes(Context appContext) {
+        synchronized (wipeLock) {
+            if (wipeWorkerRunning) return;
+            if (loadWipeRegions(appContext, KEY_PENDING_WIPES).isEmpty()) return;
+            wipeWorkerRunning = true;
+        }
+        Thread thread = new Thread(() -> {
+            try {
+                drainWipes(appContext);
+            } finally {
+                synchronized (wipeLock) {
+                    wipeWorkerRunning = false;
+                }
+            }
+        }, "WebControlWipe");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private static void drainWipes(Context appContext) {
+        while (true) {
+            java.util.Set<Integer> pending;
+            synchronized (wipeLock) {
+                pending = loadWipeRegions(appContext, KEY_PENDING_WIPES);
+            }
+            if (pending.isEmpty()) return;
+            if (DataBackupManager.areRegionsSuspended()) {
+                // A backup owns the regions right now; the wipe waits
+                // rather than racing it (the relay keeps the claim
+                // gated meanwhile).
+                if (!sleepSeconds(15)) return;
+                continue;
+            }
+            int regionId = pending.iterator().next();
+            if (wipeRegion(appContext, regionId)) {
+                synchronized (wipeLock) {
+                    java.util.Set<Integer> left = loadWipeRegions(appContext, KEY_PENDING_WIPES);
+                    left.remove(regionId);
+                    saveWipeRegions(appContext, KEY_PENDING_WIPES, left);
+                    java.util.Set<Integer> acked = loadWipeRegions(appContext, KEY_WIPED_ACK);
+                    acked.add(regionId);
+                    saveWipeRegions(appContext, KEY_WIPED_ACK, acked);
+                }
+                LaunchDiagnostics.record("WebControl: handover wipe done region=" + regionId);
+            } else {
+                // Leave it pending and back off; the next drain (or a
+                // re-sent command) retries.
+                if (!sleepSeconds(20)) return;
+            }
+        }
+    }
+
+    /** Resets one region to a fresh machine: close it, stop its game,
+     * delete the BlackBox user (all of the region's app data with it)
+     * and recreate the empty user, mirroring the region-delete flow
+     * minus removing the region itself. */
+    private static boolean wipeRegion(Context appContext, int regionId) {
+        try {
+            if (VirtualDisplayManager.hasSession(regionId)) {
+                closeRegion(appContext, regionId);
+            }
+            long deadline = System.currentTimeMillis() + 120_000L;
+            while (VirtualDisplayManager.hasSession(regionId)) {
+                if (System.currentTimeMillis() > deadline) {
+                    LaunchDiagnostics.record(
+                            "WebControl: wipe waits, region still open region=" + regionId);
+                    return false;
+                }
+                if (!sleepSeconds(2)) return false;
+            }
+            SharedPreferences regionPrefs = appContext.getSharedPreferences(
+                    "regions_v1", Context.MODE_PRIVATE);
+            String packageName = RegionGame.get(regionPrefs, regionId);
+            if (packageName != null && !packageName.isEmpty()) {
+                BlackBoxCore.get().stopPackage(packageName, regionId);
+                long processDeadline = System.currentTimeMillis() + 30_000L;
+                while (isGameRunning(packageName, regionId)
+                        && System.currentTimeMillis() < processDeadline) {
+                    if (!sleepSeconds(1)) return false;
+                }
+                if (!isGameRunningAnywhere(appContext, packageName)) {
+                    // Preserve the shared game bundles before the
+                    // region's data goes, exactly like region deletion.
+                    BEnvironment.migrateRegionAssets(packageName, regionId);
+                }
+            }
+            BUserManager.get().deleteUserChecked(regionId);
+            if (BlackBoxCore.get().createUser(regionId) == null) {
+                LaunchDiagnostics.record(
+                        "WebControl: wipe could not recreate region=" + regionId);
+                return false;
+            }
+            try {
+                RegionGoogleServices.prepare(regionId);
+            } catch (Throwable error) {
+                // Mirrors region creation: a Google-services hiccup
+                // must not fail the reset itself.
+                LaunchDiagnostics.record("WebControl: wipe Google prepare region="
+                        + regionId + ": " + error.getMessage());
+            }
+            return true;
+        } catch (Throwable error) {
+            LaunchDiagnostics.record("WebControl: handover wipe failed region="
+                    + regionId + ": " + error);
+            return false;
+        }
+    }
+
+    private static boolean isGameRunning(String packageName, int regionId) {
+        try {
+            RunningAppProcessInfo processes =
+                    BlackBoxCore.getBActivityManager().getRunningAppProcesses(packageName, regionId);
+            // A failed query reads as "still running": never wipe
+            // under a guest that might be alive.
+            return processes == null || processes.mAppProcessInfoList == null
+                    || !processes.mAppProcessInfoList.isEmpty();
+        } catch (Throwable error) {
+            return true;
+        }
+    }
+
+    private static boolean isGameRunningAnywhere(Context appContext, String packageName) {
+        for (int regionId : FloatingBubbleManager.getAllCreatedRegions(appContext)) {
+            if (isGameRunning(packageName, regionId)) return true;
+        }
+        return false;
     }
 }

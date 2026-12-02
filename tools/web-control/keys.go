@@ -53,9 +53,10 @@ type customerKey struct {
 	WindowEnd   int  `json:"windowEnd,omitempty"`
 	// Floating keys are not bound to machines when sold: the key rents
 	// Slots machines and the relay assigns whichever machine is free
-	// when the buyer claims. Assigned holds the current reservations:
-	// a fresh one bridges the remote-open gap, afterwards the region's
-	// live session (stamped with this key's ID) is what backs it.
+	// when the buyer claims. Assigned holds the key's machines; the
+	// hold is sticky for the key's whole lifetime (see holdsMachines),
+	// so the buyer always returns to the same machine and their game
+	// exactly as they left it.
 	Floating bool            `json:"floating,omitempty"`
 	Slots    int             `json:"slots,omitempty"`
 	Assigned []keyAssignment `json:"assigned,omitempty"`
@@ -148,6 +149,21 @@ func (k customerKey) status(now time.Time) string {
 		return "expired"
 	}
 	return "active"
+}
+
+// holdsMachines reports whether the key's machine assignments still
+// stand: until the key is revoked or (for non-metered keys) expires.
+// A metered key never expires by the clock, and running out of play
+// budget does not free its machines either — the buyer may top up and
+// return to their own game, untouched.
+func (k customerKey) holdsMachines(now time.Time) bool {
+	if k.Revoked {
+		return false
+	}
+	if k.Metered {
+		return true
+	}
+	return now.Before(k.ExpiresAt)
 }
 
 type keyStore struct {
@@ -366,37 +382,6 @@ func (s *keyStore) createFloating(slots int, note string, ttl time.Duration, met
 	return s.finishLocked(entry, ttl, metered, windowStart, windowEnd), nil
 }
 
-// setAssigned replaces a floating key's reservations and persists.
-func (s *keyStore) setAssigned(id string, assigned []keyAssignment) (customerKey, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	entry, ok := s.byID[id]
-	if !ok {
-		return customerKey{}, false
-	}
-	entry.Assigned = append([]keyAssignment(nil), assigned...)
-	s.saveLocked()
-	return *entry, true
-}
-
-// touchAssigned refreshes the timestamp of an existing reservation,
-// so a floating key's reconnect keeps the machine it already holds
-// instead of watching the reservation lapse mid-visit.
-func (s *keyStore) touchAssigned(id string, region int, now time.Time) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	entry, ok := s.byID[id]
-	if !ok {
-		return
-	}
-	for i := range entry.Assigned {
-		if entry.Assigned[i].Region == region {
-			entry.Assigned[i].At = now.UnixMilli()
-		}
-	}
-	s.saveLocked()
-}
-
 // addAssigned appends one reservation to a floating key.
 func (s *keyStore) addAssigned(id string, region int, now time.Time) (customerKey, bool) {
 	s.mu.Lock()
@@ -604,15 +589,44 @@ func writeKeyLookupError(w http.ResponseWriter, q *http.Request, entry customerK
 	}
 }
 
+// wipeGateLocked decides whether a claim must wait for a handover
+// wipe: the region's stored game data belongs to a different key (or
+// the operator), so this buyer must find a fresh machine, never the
+// previous buyer's logged-in game. The first gated claim queues the
+// wipe for the host app; every claim stays gated until the host
+// acknowledges it. A wipe is never started under a buyer who is
+// playing right now — their controller conflict stands, and a later
+// claim after they leave starts the wipe instead. Caller holds r.mu.
+func (r *relay) wipeGateLocked(region int, keyID string) bool {
+	if r.regions == nil {
+		return false
+	}
+	if _, pending := r.pendingWipe[region]; pending {
+		return true
+	}
+	owner := r.regions.ownerOf(region)
+	if owner == "" || owner == keyID {
+		return false
+	}
+	if s := r.regionSessionLocked(region); s != nil && s.controller != "" {
+		return false
+	}
+	if r.pendingWipe == nil {
+		r.pendingWipe = make(map[int]wipeRequest)
+	}
+	r.pendingWipe[region] = wipeRequest{keyID: keyID, since: time.Now()}
+	r.queueWipeRegion(region)
+	r.recordUsage("wipe_queued", map[string]any{
+		"region": region, "forKeyId": keyID, "fromOwner": owner,
+	})
+	return true
+}
+
 // claimByKey is the buyer entry point: the key resolves to one of its
 // regions' live standing sessions. A multi-region key must name the region
 // (the buyer page's hub claims each rented machine separately); a
 // single-region key may omit it. Unknown keys count toward the same guess
 // lockout as room codes; a valid key whose region is offline does not.
-// assignmentGrace is how long a floating key's reservation stands
-// on its own: long enough for the buyer to remote-open the machine
-// and claim it; afterwards only a live claim backs the reservation.
-const assignmentGrace = 3 * time.Minute
 
 // regionSessionLocked resolves a region's current session through
 // its room code, or nil. Caller holds r.mu.
@@ -631,31 +645,17 @@ func (r *relay) regionSessionLocked(region int) *session {
 	return r.find(id)
 }
 
-// floatingHeldLocked lists the machines a floating key actively
-// holds: fresh reservations plus reservations backed by a live
-// session this key controls. Stale ones are pruned and the pruning
-// persisted. Caller holds r.mu.
+// floatingHeldLocked lists the machines a floating key holds. The
+// hold is sticky for the key's whole lifetime (holdsMachines): a
+// buyer who leaves and returns always lands on the same machine,
+// with their game exactly as they left it. Caller holds r.mu.
 func (r *relay) floatingHeldLocked(entry customerKey, now time.Time) []int {
-	if !entry.Floating || r.keys == nil {
+	if !entry.Floating || !entry.holdsMachines(now) {
 		return nil
 	}
-	held := []int{}
-	kept := make([]keyAssignment, 0, len(entry.Assigned))
-	changed := false
+	held := make([]int, 0, len(entry.Assigned))
 	for _, a := range entry.Assigned {
-		backed := false
-		if s := r.regionSessionLocked(a.Region); s != nil && s.keyID == entry.ID && s.controller != "" {
-			backed = true
-		}
-		if backed || now.Sub(time.UnixMilli(a.At)) < assignmentGrace {
-			kept = append(kept, a)
-			held = append(held, a.Region)
-		} else {
-			changed = true
-		}
-	}
-	if changed {
-		r.keys.setAssigned(entry.ID, kept)
+		held = append(held, a.Region)
 	}
 	return held
 }
@@ -745,18 +745,12 @@ func (r *relay) resolveFloatingTargetLocked(entry customerKey, target int, assig
 	if target != 0 {
 		for _, region := range held {
 			if region == target {
-				// The buyer is actively claiming the machine they
-				// hold: keep the reservation fresh, so a drop after
-				// the original assignment aged out can still
-				// reconnect to the same machine.
-				r.keys.touchAssigned(entry.ID, target, now)
 				return target, 0, ""
 			}
 		}
 		return 0, http.StatusBadRequest, "region not covered by this key"
 	}
 	if !assignNew && len(held) == 1 {
-		r.keys.touchAssigned(entry.ID, held[0], now)
 		return held[0], 0, ""
 	}
 	if len(held) >= entry.slotCount() {
@@ -825,6 +819,23 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 		http.Error(w, "key outside window", http.StatusForbidden)
 		return
 	}
+	if r.wipeGateLocked(target, entry.ID) {
+		// The machine still holds a previous buyer's game data. The
+		// claim answers like an offline machine while the host wipes
+		// it: the buyer page waits, and its open request is remembered
+		// and queued the moment the wipe lands.
+		r.recordUsage("claim_wait_wipe", map[string]any{
+			"key": formatKey(entry.Key), "keyId": entry.ID, "region": target,
+			"floating": entry.Floating,
+		})
+		r.mu.Unlock()
+		if entry.Floating {
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "offline", "assignedRegion": target})
+			return
+		}
+		http.NotFound(w, q)
+		return
+	}
 	var s *session
 	var id string
 	if r.regions != nil {
@@ -871,6 +882,9 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 	s.claimedAt = time.Now()
 	s.keyID = entry.ID
 	s.keySince = time.Now()
+	if r.regions != nil {
+		r.regions.setOwner(target, entry.ID)
+	}
 	if s.https != nil {
 		s.https.lastViewer = time.Now()
 	}

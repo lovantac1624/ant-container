@@ -26,6 +26,11 @@ type regionCode struct {
 	Region int    `json:"region"`
 	Name   string `json:"name,omitempty"`
 	Code   string `json:"code"`
+	// Owner is the customer key ID whose buyer last claimed this
+	// region ("" when nobody has, "operator" after a room-code
+	// claim). It drives the handover wipe: a different key claiming
+	// the region must find the previous buyer's game data gone.
+	Owner string `json:"owner,omitempty"`
 }
 
 func loadRegionRegistry(path string) *regionRegistry {
@@ -90,6 +95,43 @@ func (g *regionRegistry) codeFor(region int, name string) (string, error) {
 	g.byRegion[region] = &regionCode{Region: region, Name: name, Code: code}
 	g.saveLocked()
 	return code, nil
+}
+
+// ownerOf returns the key ID recorded as the region's data owner
+// ("" when the region has no entry or no recorded owner).
+func (g *regionRegistry) ownerOf(region int) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if entry, ok := g.byRegion[region]; ok {
+		return entry.Owner
+	}
+	return ""
+}
+
+// setOwner records the region's data owner, persisting on change.
+// Regions without a registry entry are skipped: ownership only
+// matters once a region has a code, and codes precede any claim.
+func (g *regionRegistry) setOwner(region int, owner string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	entry, ok := g.byRegion[region]
+	if !ok || entry.Owner == owner {
+		return
+	}
+	entry.Owner = owner
+	g.saveLocked()
+}
+
+// regionOfCode resolves a standing-room code back to its region.
+func (g *regionRegistry) regionOfCode(code string) (int, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, entry := range g.byRegion {
+		if subtle.ConstantTimeCompare([]byte(entry.Code), []byte(code)) == 1 {
+			return entry.Region, true
+		}
+	}
+	return 0, false
 }
 
 // codeOf returns the region's code without creating one.

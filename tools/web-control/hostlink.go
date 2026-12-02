@@ -27,6 +27,19 @@ type hostRegionState struct {
 	Open bool
 }
 
+// wipeRequest is one pending handover wipe: the region's game data
+// belongs to a previous key, and the host app must reset the region
+// before KeyID's buyer may claim it.
+type wipeRequest struct {
+	keyID string
+	since time.Time
+}
+
+// wipeRequeueAfter is how long the relay waits for a wipe
+// acknowledgement before handing the command to the host again (the
+// first delivery may have raced an app restart or a dropped poll).
+const wipeRequeueAfter = 3 * time.Minute
+
 // hostPollWait is how long a host poll is held while no command is pending.
 // It stays well under tunnel/proxy idle timeouts; tests shrink it.
 var hostPollWait = 25 * time.Second
@@ -100,6 +113,25 @@ func (r *relay) queueCloseRegion(region int) {
 	r.hostMu.Unlock()
 }
 
+// queueWipeRegion records a handover-wipe command for the host,
+// deduplicated like the open/close queues. A queued open for the
+// same region is dropped: opening before the wipe would show the
+// previous buyer's game, and any open request that matters is
+// remembered in openAfterWipe and re-queued when the wipe lands.
+func (r *relay) queueWipeRegion(region int) {
+	r.hostMu.Lock()
+	r.hostQueue = removeRegion(r.hostQueue, region)
+	for _, queued := range r.hostWipeQueue {
+		if queued == region {
+			r.hostMu.Unlock()
+			return
+		}
+	}
+	r.hostWipeQueue = append(r.hostWipeQueue, region)
+	r.pokeHostLocked()
+	r.hostMu.Unlock()
+}
+
 func removeRegion(queue []int, region int) []int {
 	kept := queue[:0]
 	for _, queued := range queue {
@@ -138,6 +170,9 @@ func (r *relay) hostPoll(w http.ResponseWriter, q *http.Request) {
 			Name string `json:"name"`
 			Open bool   `json:"open"`
 		} `json:"regions"`
+		// Wiped lists regions whose handover wipe this host has
+		// completed since its last poll.
+		Wiped []int `json:"wipedRegions"`
 	}
 	if q.Body != nil {
 		_ = json.NewDecoder(io.LimitReader(q.Body, 64<<10)).Decode(&report)
@@ -153,11 +188,46 @@ func (r *relay) hostPoll(w http.ResponseWriter, q *http.Request) {
 		r.hostReport = states
 		r.hostMu.Unlock()
 	}
+	if len(report.Wiped) > 0 {
+		var reopen []int
+		r.mu.Lock()
+		for _, region := range report.Wiped {
+			pw, ok := r.pendingWipe[region]
+			if !ok {
+				continue
+			}
+			delete(r.pendingWipe, region)
+			if r.regions != nil {
+				r.regions.setOwner(region, "")
+			}
+			if r.openAfterWipe[region] {
+				delete(r.openAfterWipe, region)
+				reopen = append(reopen, region)
+			}
+			r.recordUsage("wipe_done", map[string]any{"region": region, "forKeyId": pw.keyID})
+		}
+		r.mu.Unlock()
+		for _, region := range reopen {
+			r.queueOpenRegion(region)
+		}
+	}
 	deadline := time.Now().Add(hostPollWait)
 	for {
 		r.mu.Lock()
 		watch := r.watchRegionsLocked()
+		// Re-queue wipes whose acknowledgement never arrived; the
+		// host may have missed the first delivery (app restart, a
+		// dropped poll) and the claim gate stays shut until it acks.
+		var staleWipes []int
+		for region, pw := range r.pendingWipe {
+			if time.Since(pw.since) > wipeRequeueAfter {
+				staleWipes = append(staleWipes, region)
+			}
+		}
 		r.mu.Unlock()
+		for _, region := range staleWipes {
+			r.queueWipeRegion(region)
+		}
 		// The empty set's signature is the zero value, so a fresh relay
 		// starts out in sync with "nobody is watching".
 		watchSig := ""
@@ -166,11 +236,13 @@ func (r *relay) hostPoll(w http.ResponseWriter, q *http.Request) {
 		}
 		r.hostMu.Lock()
 		r.hostSeen = time.Now()
-		if len(r.hostQueue) > 0 || len(r.hostCloseQueue) > 0 {
+		if len(r.hostQueue) > 0 || len(r.hostCloseQueue) > 0 || len(r.hostWipeQueue) > 0 {
 			opens := r.hostQueue
 			closes := r.hostCloseQueue
+			wipes := r.hostWipeQueue
 			r.hostQueue = nil
 			r.hostCloseQueue = nil
+			r.hostWipeQueue = nil
 			r.watchSent = watchSig
 			r.hostMu.Unlock()
 			if opens == nil {
@@ -179,8 +251,12 @@ func (r *relay) hostPoll(w http.ResponseWriter, q *http.Request) {
 			if closes == nil {
 				closes = []int{}
 			}
+			if wipes == nil {
+				wipes = []int{}
+			}
 			writeJSON(w, http.StatusOK, map[string]any{
 				"openRegions": opens, "closeRegions": closes, "watchRegions": watch,
+				"wipeRegions": wipes,
 			})
 			return
 		}
@@ -189,6 +265,7 @@ func (r *relay) hostPoll(w http.ResponseWriter, q *http.Request) {
 			r.hostMu.Unlock()
 			writeJSON(w, http.StatusOK, map[string]any{
 				"openRegions": []int{}, "closeRegions": []int{}, "watchRegions": watch,
+				"wipeRegions": []int{},
 			})
 			return
 		}
@@ -255,6 +332,17 @@ func (r *relay) openByKey(w http.ResponseWriter, q *http.Request) {
 	if entry.HasWindow && !entry.windowActive(time.Now()) {
 		r.mu.Unlock()
 		http.Error(w, "key outside window", http.StatusForbidden)
+		return
+	}
+	if _, pending := r.pendingWipe[region]; pending {
+		// The machine is being reset for this buyer; remember the
+		// open and queue it the moment the wipe is acknowledged.
+		if r.openAfterWipe == nil {
+			r.openAfterWipe = make(map[int]bool)
+		}
+		r.openAfterWipe[region] = true
+		r.mu.Unlock()
+		writeJSON(w, http.StatusAccepted, map[string]any{"state": "preparing", "region": region})
 		return
 	}
 	live := false
@@ -384,7 +472,21 @@ func (r *relay) adminRegionCommand(w http.ResponseWriter, q *http.Request, open 
 			}
 		}
 	}
+	wipePending := false
+	if open {
+		if _, pending := r.pendingWipe[region]; pending {
+			wipePending = true
+			if r.openAfterWipe == nil {
+				r.openAfterWipe = make(map[int]bool)
+			}
+			r.openAfterWipe[region] = true
+		}
+	}
 	r.mu.Unlock()
+	if wipePending {
+		writeJSON(w, http.StatusAccepted, map[string]any{"state": "preparing", "region": region})
+		return
+	}
 	r.hostMu.Lock()
 	reported, hasReport := r.hostReport[region]
 	r.hostMu.Unlock()

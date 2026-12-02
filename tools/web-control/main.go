@@ -112,6 +112,7 @@ type relay struct {
 	hostMu         sync.Mutex
 	hostQueue      []int
 	hostCloseQueue []int
+	hostWipeQueue  []int
 	hostSignal     chan struct{}
 	hostSeen       time.Time
 	// hostReport is the region set the host app last sent with a poll:
@@ -120,6 +121,16 @@ type relay struct {
 	// watchSent is the signature of the watch-region set last reported to
 	// the host, so polls only answer early when it actually changes.
 	watchSent string
+
+	// pendingWipe tracks regions whose stored game data belongs to a
+	// previous key and must be wiped by the host app before the next
+	// key may claim them: region -> the pending wipe request. Guarded
+	// by mu.
+	pendingWipe map[int]wipeRequest
+	// openAfterWipe remembers open requests that arrived while a wipe
+	// was pending for the region; the open is queued when the host
+	// acknowledges the wipe. Guarded by mu.
+	openAfterWipe map[int]bool
 }
 
 func main() {
@@ -661,6 +672,14 @@ func (r *relay) claimByCode(w http.ResponseWriter, q *http.Request) {
 	}
 	delete(r.codeFails, ip)
 	id := r.byCode[code]
+	// A room-code claim is the operator playing their own machine:
+	// stamp the region's data ownership so the next customer key to
+	// claim it gets a wiped machine, never the operator's game.
+	if r.regions != nil {
+		if region, ok := r.regions.regionOfCode(code); ok {
+			r.regions.setOwner(region, "operator")
+		}
+	}
 	r.mu.Unlock()
 	info := r.sessionInfo(s)
 	info["id"] = id
