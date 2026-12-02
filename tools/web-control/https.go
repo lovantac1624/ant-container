@@ -144,17 +144,41 @@ func (r *relay) receiveFrame(w http.ResponseWriter, q *http.Request) {
 	}
 }
 
+// validInput walks a viewer input stream: fixed 9-byte packets
+// (touch, back, quality hint, special keys) plus variable-length
+// text packets — action 6 carries a 9-byte header (flags, delete
+// count, text length) followed by the UTF-8 text itself. The caps
+// mirror what the app accepts, so a stream that passes here parses
+// exactly the same way on the phone.
 func validInput(packet []byte) bool {
-	if len(packet) == 0 || len(packet)%inputSize != 0 {
+	if len(packet) == 0 {
 		return false
 	}
 	for len(packet) > 0 {
-		x := math.Float32frombits(binary.BigEndian.Uint32(packet[1:5]))
-		y := math.Float32frombits(binary.BigEndian.Uint32(packet[5:9]))
-		if packet[0] > 4 || !(0 <= x && x <= 1 && 0 <= y && y <= 1) {
+		if len(packet) < inputSize {
 			return false
 		}
-		packet = packet[inputSize:]
+		switch packet[0] {
+		case 6: // Text delta for the focused field.
+			deleteBefore := binary.BigEndian.Uint16(packet[2:4])
+			length := int(binary.BigEndian.Uint16(packet[4:6]))
+			if deleteBefore > 4096 || length > 512 || len(packet) < inputSize+length {
+				return false
+			}
+			packet = packet[inputSize+length:]
+		case 7: // A single Android key code (Enter, arrows, ...).
+			if code := int32(binary.BigEndian.Uint32(packet[1:5])); code < 0 || code > 300 {
+				return false
+			}
+			packet = packet[inputSize:]
+		default:
+			x := math.Float32frombits(binary.BigEndian.Uint32(packet[1:5]))
+			y := math.Float32frombits(binary.BigEndian.Uint32(packet[5:9]))
+			if packet[0] > 5 || !(0 <= x && x <= 1 && 0 <= y && y <= 1) {
+				return false
+			}
+			packet = packet[inputSize:]
+		}
 	}
 	return true
 }

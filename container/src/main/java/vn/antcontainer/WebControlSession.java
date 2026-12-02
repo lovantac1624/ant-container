@@ -44,6 +44,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -820,8 +821,36 @@ final class WebControlSession {
         }
     }
 
+    // The viewer input stream mixes fixed 9-byte packets (touch,
+    // back, quality hint, special keys) with variable-length text
+    // packets: action 6 carries a 9-byte header (flags, a delete
+    // count and a text length) followed by the UTF-8 text itself.
+    // The page composes text locally — IME output included — so
+    // what arrives here is finished text for the focused field.
     private void receiveInput(ByteBuffer input) {
-        while (input.remaining() >= INPUT_BYTES) enqueueInput(input);
+        while (input.remaining() > 0) {
+            int pos = input.position();
+            int action = input.get(pos) & 0xff;
+            if (action == 6) {
+                if (input.remaining() < INPUT_BYTES) return;
+                int flags = input.get(pos + 1) & 0xff;
+                int deleteBefore = input.getShort(pos + 2) & 0xffff;
+                int length = input.getShort(pos + 4) & 0xffff;
+                if (input.remaining() < INPUT_BYTES + length) return;
+                byte[] bytes = new byte[length];
+                input.position(pos + INPUT_BYTES);
+                input.get(bytes);
+                enqueueTextInput(flags, deleteBefore, new String(bytes, StandardCharsets.UTF_8));
+            } else if (action == 7) {
+                if (input.remaining() < INPUT_BYTES) return;
+                int keyCode = input.getInt(pos + 1);
+                input.position(pos + INPUT_BYTES);
+                enqueueKeyInput(keyCode);
+            } else {
+                if (input.remaining() < INPUT_BYTES) return;
+                enqueueInput(input);
+            }
+        }
     }
 
     private void requireDisplay() throws IOException {
@@ -1013,11 +1042,11 @@ final class WebControlSession {
                 if (channelState != DataChannel.State.OPEN) setInputEnabled(false);
             }
             @Override public void onMessage(DataChannel.Buffer buffer) {
-                if (!buffer.binary || buffer.data.remaining() != INPUT_BYTES) return;
+                if (!buffer.binary || buffer.data.remaining() == 0) return;
                 ByteBuffer data = buffer.data.duplicate().order(ByteOrder.BIG_ENDIAN);
                 // The unreliable side channel carries pointer moves only (action 1).
                 if (!primary && (data.get(0) & 0xff) != 1) return;
-                enqueueInput(data);
+                receiveInput(data);
             }
         });
     }
@@ -1035,6 +1064,14 @@ final class WebControlSession {
             }
             return;
         }
+        enqueueControl(() -> applyInput(action, x, y));
+    }
+
+    // Shared gate for every viewer input kind: the per-second and
+    // pending caps that stop a runaway page, then onto the main
+    // thread, where the apply step re-checks the session state.
+    private void enqueueControl(Runnable apply) {
+        if (!inputEnabled || stopped.get()) return;
         long now = SystemClock.elapsedRealtime();
         if (now - inputWindow >= 1_000) {
             inputWindow = now;
@@ -1050,8 +1087,43 @@ final class WebControlSession {
             return;
         }
         if (!main.post(() -> {
-            try { applyInput(action, x, y); } finally { pendingInput.decrementAndGet(); }
+            try { apply.run(); } finally { pendingInput.decrementAndGet(); }
         })) pendingInput.decrementAndGet();
+    }
+
+    private void enqueueTextInput(int flags, int deleteBefore, String text) {
+        if (deleteBefore > 4096 || text.length() > 1024) return;
+        boolean enter = (flags & 1) != 0;
+        if (deleteBefore == 0 && text.isEmpty() && !enter) return;
+        enqueueControl(() -> applyTextInput(enter, deleteBefore, text));
+    }
+
+    private void enqueueKeyInput(int keyCode) {
+        if (keyCode < 0 || keyCode > 300) return;
+        enqueueControl(() -> applyKeyInput(keyCode));
+    }
+
+    // Text lands through the touch bridge's own text machinery —
+    // the same path the phone overlay's paste uses — so it works
+    // on real EditTexts, web inputs and the game's native fields.
+    private void applyTextInput(boolean enter, int deleteBefore, String text) {
+        if (stopped.get() || !inputEnabled || SystemClock.elapsedRealtime() >= deadline
+                || DataBackupManager.areRegionsSuspended()) return;
+        VirtualDisplayTouchBridge.Client target = display.input();
+        if (target == null || target.isClosed()) return;
+        cancelGesture();
+        if (deleteBefore > 0) target.sendTextDelta(deleteBefore, text);
+        else if (!text.isEmpty()) target.sendText(text, false);
+        if (enter) target.sendText("", true);
+    }
+
+    private void applyKeyInput(int keyCode) {
+        if (stopped.get() || !inputEnabled || SystemClock.elapsedRealtime() >= deadline
+                || DataBackupManager.areRegionsSuspended()) return;
+        VirtualDisplayTouchBridge.Client target = display.input();
+        if (target == null || target.isClosed()) return;
+        cancelGesture();
+        target.sendKeyEvent(keyCode);
     }
 
     private void applyInput(int action, float x, float y) {

@@ -273,7 +273,17 @@ async function useHttpsRelay(controller) {
     sending = true;
     try {
       while (queue.length && !ended) {
-        const batch = new Blob(queue.splice(0, 24), { type: "application/octet-stream" });
+        // Batches are byte-bounded, not just packet-bounded: text
+        // packets vary in length and the relay caps a whole input
+        // post well under its per-message limit.
+        const parts = [];
+        let bytes = 0;
+        while (queue.length && parts.length < 24 && bytes + queue[0].byteLength <= 500) {
+          const packet = queue.shift();
+          parts.push(packet);
+          bytes += packet.byteLength;
+        }
+        const batch = new Blob(parts, { type: "application/octet-stream" });
         const response = await fetch(`${route}/input`, {
           method: "POST", headers, body: batch, signal: aborter.signal,
         });
@@ -1254,6 +1264,162 @@ window.addEventListener("pagehide", () => { userEnded = true; end("Phiên đã �
 window.addEventListener("hashchange", () => {
   if (new URLSearchParams(location.hash.slice(1)).has("key")) location.reload();
 });
+
+// --- Seamless keyboard ------------------------------------------------
+// No visible field and no button: an invisible catcher input holds
+// focus while controlling, and whatever lands in it streams to the
+// phone as text deltas (action 6: delete N chars, insert text) plus
+// single Android key codes (action 7). The page forwards COMPOSED
+// text — after the buyer's own IME — so Vietnamese typed through
+// Unikey or Gboard arrives finished and correctly accented. On a
+// computer the catcher takes focus on the first click into the
+// picture (and the first keystroke, if it starts unfocused); on a
+// phone, a half-second press on the picture raises the keyboard.
+const kbCatcher = document.getElementById("kb-catcher");
+const KB_KEYS = { Tab: 61, Escape: 111, ArrowLeft: 21, ArrowRight: 22, ArrowUp: 19, ArrowDown: 20 };
+const KB_ENTER = 66;
+let kbSent = "";
+let kbComposing = false;
+let kbWanted = false;
+let kbPress = null;
+
+function kbSendable() {
+  return !ended && control?.readyState === "open" && control.bufferedAmount <= 16_384;
+}
+
+function sendTextPacket(deleteBefore, insert, enter) {
+  const text = new TextEncoder().encode(insert);
+  const packet = new DataView(new ArrayBuffer(9 + text.length));
+  packet.setUint8(0, 6);
+  packet.setUint8(1, enter ? 1 : 0);
+  packet.setUint16(2, deleteBefore);
+  packet.setUint16(4, text.length);
+  new Uint8Array(packet.buffer, 9).set(text);
+  if (!kbSendable()) return false;
+  try { control.send(packet.buffer); return true; } catch { return false; }
+}
+
+// One delta may need several packets: each carries at most 240
+// UTF-8 bytes, split on character boundaries.
+function sendTextDelta(deleteBefore, insert, enter = false) {
+  const encoder = new TextEncoder();
+  let rest = insert;
+  let del = deleteBefore;
+  for (;;) {
+    let chunk = "", bytes = 0;
+    for (const ch of rest) {
+      const size = encoder.encode(ch).length;
+      if (bytes + size > 240) break;
+      chunk += ch;
+      bytes += size;
+    }
+    rest = rest.slice(chunk.length);
+    const last = rest === "";
+    if (!sendTextPacket(del, chunk, last && enter)) return;
+    del = 0;
+    if (last) return;
+  }
+}
+
+function sendKeyCode(code) {
+  const packet = new DataView(new ArrayBuffer(9));
+  packet.setUint8(0, 7);
+  packet.setInt32(1, code);
+  if (!kbSendable()) return;
+  try { control.send(packet.buffer); } catch { /* channel closing */ }
+}
+
+// The catcher mirrors what this page believes the game field
+// holds; every edit becomes a suffix delta (delete the changed
+// tail, insert the new one), which stays correct for appends,
+// backspaces and mid-text fixes alike.
+function kbSync() {
+  if (kbComposing) return;
+  const value = kbCatcher.value;
+  if (value === kbSent) return;
+  let prefix = 0;
+  while (prefix < value.length && prefix < kbSent.length && value[prefix] === kbSent[prefix]) prefix++;
+  const insert = value.slice(prefix);
+  const deleteBefore = kbSent.length - prefix;
+  kbSent = value;
+  if (deleteBefore || insert) sendTextDelta(deleteBefore, insert);
+}
+
+function focusCatcher() {
+  if (document.activeElement !== kbCatcher) kbCatcher.focus({ preventScroll: true });
+}
+
+kbCatcher.addEventListener("input", kbSync);
+kbCatcher.addEventListener("compositionstart", () => { kbComposing = true; });
+kbCatcher.addEventListener("compositionend", () => { kbComposing = false; kbSync(); });
+kbCatcher.addEventListener("keydown", event => {
+  if (event.isComposing || kbComposing) return; // The IME owns these keys.
+  if (event.key === "Enter") {
+    event.preventDefault();
+    sendKeyCode(KB_ENTER);
+    kbCatcher.value = "";
+    kbSent = "";
+  } else if (event.key === "Backspace" && kbCatcher.value === "") {
+    // Nothing left in the mirror: the press still belongs to the
+    // game field, which may hold text from before this page.
+    event.preventDefault();
+    sendTextDelta(1, "");
+  } else if (KB_KEYS[event.key] !== undefined) {
+    event.preventDefault();
+    sendKeyCode(KB_KEYS[event.key]);
+  }
+});
+kbCatcher.addEventListener("blur", () => {
+  kbWanted = false;
+  kbCatcher.value = "";
+  kbSent = "";
+});
+
+// Typing that starts before the catcher ever took focus (a
+// computer keyboard, right after connecting): hand the first
+// keystroke straight over and take focus for the rest.
+window.addEventListener("keydown", event => {
+  if (ended || display.dataset.controlling !== "true") return;
+  if (document.activeElement === kbCatcher) return;
+  const active = document.activeElement;
+  if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable)) return;
+  if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+  if (event.key.length === 1) {
+    event.preventDefault();
+    sendTextDelta(0, event.key);
+    focusCatcher();
+  } else if (event.key === "Backspace") {
+    event.preventDefault();
+    sendTextDelta(1, "");
+    focusCatcher();
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    sendKeyCode(KB_ENTER);
+    focusCatcher();
+  }
+});
+
+display.addEventListener("pointerdown", event => {
+  if (display.dataset.controlling !== "true") return;
+  kbPress = { id: event.pointerId, at: performance.now(), x: event.clientX, y: event.clientY };
+  if (event.pointerType === "mouse" || kbWanted) focusCatcher();
+});
+display.addEventListener("pointerup", event => {
+  // A half-second, near-still press on a touch screen asks for the
+  // keyboard. The focus call stays inside this gesture handler,
+  // which is what mobile browsers require to raise it.
+  if (kbPress?.id !== event.pointerId) return;
+  const held = performance.now() - kbPress.at;
+  const moved = Math.hypot(event.clientX - kbPress.x, event.clientY - kbPress.y);
+  kbPress = null;
+  if (held >= 550 && moved < 24 && event.pointerType !== "mouse"
+      && display.dataset.controlling === "true") {
+    kbWanted = true;
+    focusCatcher();
+    navigator.vibrate?.(10);
+  }
+});
+display.addEventListener("pointercancel", () => { kbPress = null; });
 
 // --- Multi-machine hub -------------------------------------------------
 // The hub itself holds no session: each tile is this same page embedded
