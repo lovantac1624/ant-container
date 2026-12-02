@@ -40,8 +40,8 @@ type shopPackage struct {
 	USDText    string  `json:"usdText,omitempty"`
 	Value      float64 `json:"-"`
 	Unit       string  `json:"-"`
-	Machines   int     `json:"-"`
-	USD        int64   `json:"-"` // cents; 0 = not sold through PayPal
+	Machines   int     `json:"machines"`
+	USD        int64   `json:"usdCents,omitempty"` // cents; 0 = not sold through PayPal
 }
 
 func (p shopPackage) ttl() (time.Duration, bool) {
@@ -134,28 +134,30 @@ const (
 	// A pending order is payable for this long (the PayOS link's own
 	// expiry matches); afterwards the buyer starts a fresh order.
 	orderLifetime = 15 * time.Minute
+	// The most machines a single shop order (and its key) may carry.
+	maxOrderMachines = 16
 )
 
 type shopOrder struct {
-	ID           string    `json:"id"`
-	OrderCode    int64     `json:"orderCode"`
-	PackageLabel string    `json:"packageLabel"`
+	ID           string `json:"id"`
+	OrderCode    int64  `json:"orderCode"`
+	PackageLabel string `json:"packageLabel"`
 	// Gateway is "payos" (Amount in VND) or "paypal" (Amount in
 	// USD cents, PayPalID set). Orders written before PayPal
 	// existed have it empty and count as PayOS.
-	Gateway      string    `json:"gateway,omitempty"`
-	PayPalID     string    `json:"paypalId,omitempty"`
-	Amount       int64     `json:"amount"`
-	Machines     int       `json:"machines"`
-	Status       string    `json:"status"`
-	CheckoutURL  string    `json:"checkoutUrl,omitempty"`
-	KeyID        string    `json:"keyId,omitempty"`
-	Key          string    `json:"key,omitempty"` // formatted, set when paid
-	DurValue     float64   `json:"durValue"`
-	DurUnit      string    `json:"durUnit"`
-	ClientIP     string    `json:"clientIp,omitempty"`
-	CreatedAt    time.Time `json:"createdAt"`
-	PaidAt       time.Time `json:"paidAt,omitempty"`
+	Gateway     string    `json:"gateway,omitempty"`
+	PayPalID    string    `json:"paypalId,omitempty"`
+	Amount      int64     `json:"amount"`
+	Machines    int       `json:"machines"`
+	Status      string    `json:"status"`
+	CheckoutURL string    `json:"checkoutUrl,omitempty"`
+	KeyID       string    `json:"keyId,omitempty"`
+	Key         string    `json:"key,omitempty"` // formatted, set when paid
+	DurValue    float64   `json:"durValue"`
+	DurUnit     string    `json:"durUnit"`
+	ClientIP    string    `json:"clientIp,omitempty"`
+	CreatedAt   time.Time `json:"createdAt"`
+	PaidAt      time.Time `json:"paidAt,omitempty"`
 }
 
 type orderStore struct {
@@ -245,6 +247,7 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 	var body struct {
 		PackageID string `json:"packageId"`
 		Gateway   string `json:"gateway"`
+		Machines  int    `json:"machines"`
 	}
 	if err := json.NewDecoder(q.Body).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid request"})
@@ -274,6 +277,24 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	if gateway == "paypal" && pkg.USD <= 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "package has no USD price"})
+		return
+	}
+	// The buyer may pick a different machine count than the
+	// package's own: the price scales linearly from the package's
+	// per-machine price (a 2-machine day costs exactly two 1-machine
+	// days), and the issued key carries the chosen count.
+	machines := pkg.Machines
+	if body.Machines > 0 {
+		machines = body.Machines
+	}
+	if machines < 1 || machines > maxOrderMachines {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid machine count"})
+		return
+	}
+	amount := pkg.Amount * int64(machines) / int64(pkg.Machines)
+	usdAmount := pkg.USD * int64(machines) / int64(pkg.Machines)
+	if gateway == "paypal" && usdAmount <= 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "package has no USD price"})
 		return
 	}
@@ -310,12 +331,12 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 	}
 	order := &shopOrder{
 		ID: r.orders.newOrderIDLocked(), OrderCode: r.orders.newOrderCode(),
-		PackageLabel: pkg.Label, Amount: pkg.Amount, Machines: pkg.Machines,
+		PackageLabel: pkg.Label, Amount: amount, Machines: machines,
 		Status: orderPending, Gateway: gateway,
 		DurValue: pkg.Value, DurUnit: pkg.Unit, ClientIP: ip, CreatedAt: time.Now(),
 	}
 	if gateway == "paypal" {
-		order.Amount = pkg.USD // USD cents from here on
+		order.Amount = usdAmount // USD cents from here on
 	}
 	r.orders.byID[order.ID] = order
 	r.orders.byCode[order.OrderCode] = order

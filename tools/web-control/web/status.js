@@ -6,8 +6,8 @@ const hostNote = document.getElementById("host-note");
 const shopTitle = document.getElementById("shop-title");
 const shopPackages = document.getElementById("shop-packages");
 const shopPackagesLabel = document.getElementById("shop-packages-label");
-const shopMessage = document.getElementById("shop-message");
-const shopCopy = document.getElementById("shop-copy");
+const shopMachinesWrap = document.getElementById("shop-machines-wrap");
+const shopMachines = document.getElementById("shop-machines");
 const shopContact = document.getElementById("shop-contact");
 const shopPay = document.getElementById("shop-pay");
 const shopPayButton = document.getElementById("shop-pay-button");
@@ -32,18 +32,27 @@ const STATE_LABEL = { free: "Đang trống — thuê là chơi ngay", busy: "Đa
 
 // Buy-modal choices: with online payment configured, the packages
 // are the tappable chips; otherwise each free-text price line is.
-// Keys are not bound to a machine — the chosen package composes
-// the message the buyer copies into the shop chat, and at play
-// time the key is assigned whichever machine is free. Selections
-// survive refreshes.
+// The buyer also picks a machine count — the price scales from the
+// package's per-machine price and the issued key carries that many
+// machines.
 let buyPackage = "";
 let buyPkg = null;
+let buyMachines = 1;
 
-function updateBuyMessage() {
-  let message = "Tôi muốn mua key";
-  if (buyPkg) message += ` gói "${buyPkg.label} — ${buyPkg.amountText}"`;
-  else if (buyPackage) message += ` gói "${buyPackage}"`;
-  shopMessage.value = message + ".";
+function fmtVND(amount) {
+  return String(Math.trunc(amount)).replace(/\B(?=(\d{3})+(?!\d))/g, ".") + "đ";
+}
+
+function fmtUSD(cents) {
+  return `$${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
+}
+
+function scaledVND(pkg) {
+  return Math.floor(pkg.amount * buyMachines / (pkg.machines || 1));
+}
+
+function scaledUSD(pkg) {
+  return Math.floor((pkg.usdCents || 0) * buyMachines / (pkg.machines || 1));
 }
 
 function renderBuyChoices(shop) {
@@ -75,24 +84,37 @@ function renderBuyChoices(shop) {
       shopPackages.append(chip);
     }
   }
+  // Machine-count chips exist only for real packages (an order is
+  // what carries the count; free-text price lines cannot).
+  shopMachines.replaceChildren();
+  if (shop.packages?.length) {
+    for (const count of [1, 2, 3, 4, 5]) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip";
+      chip.textContent = `${count} máy`;
+      chip.dataset.active = buyMachines === count ? "true" : "false";
+      chip.addEventListener("click", () => {
+        buyMachines = count;
+        renderBuyChoices(shop);
+      });
+      shopMachines.append(chip);
+    }
+  }
+  shopMachinesWrap.hidden = !shopMachines.children.length;
   shopPackagesLabel.hidden = !shopPackages.children.length;
   shopPay.hidden = !(shop.online || shop.paypalOnline);
   shopPayButton.hidden = !shop.online;
-  shopPaypalButton.hidden = !shop.paypalOnline || !buyPkg || !buyPkg.usdText;
-  if (buyPkg?.usdText) shopPaypalButton.textContent = `Pay with PayPal — ${buyPkg.usdText}`;
-  updateBuyMessage();
+  shopPayButton.textContent = buyPkg
+    ? `Thanh toán VietQR — ${fmtVND(scaledVND(buyPkg))}`
+    : "Thanh toán VietQR";
+  // PayPal shows from the start, like VietQR; it hides only when
+  // the picked package has no USD price.
+  shopPaypalButton.hidden = !shop.paypalOnline || (buyPkg && !buyPkg.usdText);
+  shopPaypalButton.textContent = buyPkg?.usdText
+    ? `Pay with PayPal — ${fmtUSD(scaledUSD(buyPkg))}`
+    : "Pay with PayPal";
 }
-
-shopCopy.addEventListener("click", async () => {
-  try {
-    await navigator.clipboard.writeText(shopMessage.value);
-  } catch {
-    shopMessage.select();
-    document.execCommand("copy");
-  }
-  shopCopy.textContent = "Đã chép ✓";
-  setTimeout(() => { shopCopy.textContent = "Chép tin nhắn"; }, 2000);
-});
 
 // Online payment: creating an order returns the PayOS checkout
 // page; the page then polls the order until the webhook lands and
@@ -148,7 +170,7 @@ async function payWith(gateway) {
     const response = await fetch("/api/shop/order", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ packageId: buyPkg.id, gateway }),
+      body: JSON.stringify({ packageId: buyPkg.id, gateway, machines: buyMachines }),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error ?? "order failed");
