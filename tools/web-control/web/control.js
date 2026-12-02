@@ -90,8 +90,8 @@ function refreshControls() {
   display.dataset.controlling = String(ready && hasPicture);
   renderXepGach();
   if (ready) {
-    setStatus("connected", usingStream ? "Đang điều khiển · Luồng trực tiếp"
-      : usingHTTPS ? "Đang điều khiển qua HTTPS" : "Đang điều khiển");
+    setStatus("connected", usingStream ? t("Đang điều khiển · Luồng trực tiếp")
+      : usingHTTPS ? t("Đang điều khiển qua HTTPS") : t("Đang điều khiển"));
     notice.hidden = hasPicture;
     sendQuality();
     if (embedded) window.parent?.postMessage({ antReady: true }, location.origin);
@@ -131,7 +131,7 @@ function end(message) {
   disconnect.disabled = true;
   display.dataset.controlling = "false";
   renderXepGach();
-  setStatus("ended", "Đã ngắt kết nối");
+  setStatus("ended", t("Đã ngắt kết nối"));
   notice.textContent = message;
   notice.hidden = false;
   if ((roomCode || customerKey) && !userEnded) {
@@ -146,8 +146,8 @@ function end(message) {
       if (!reconnectDeadline) reconnectDeadline = Date.now() + RECONNECT_BUDGET_MS;
       if (Date.now() >= reconnectDeadline) {
         markEstablished();
-        setStatus("waiting", "Nhập mã truy cập để kết nối");
-        notice.textContent = "Không tự kết nối lại được. Kiểm tra máy còn đang chia sẻ rồi nhập lại mã ở ô phía trên.";
+        setStatus("waiting", t("Nhập mã truy cập để kết nối"));
+        notice.textContent = t("Không tự kết nối lại được. Kiểm tra máy còn đang chia sẻ rồi nhập lại mã ở ô phía trên.");
         join.hidden = false;
         try { joinCode.value = customerKey ?? localStorage.getItem("ant-room-code") ?? ""; } catch { /* storage unavailable */ }
         joinCode.focus();
@@ -156,8 +156,8 @@ function end(message) {
     }
     const delay = Math.min(30_000, 2_500 * 2 ** reconnectAttempts);
     reconnectAttempts++;
-    setStatus("waiting", "Đang nối lại…");
-    notice.textContent = `${message} Đang tự kết nối lại…`;
+    setStatus("waiting", t("Đang nối lại…"));
+    notice.textContent = t("{0} Đang tự kết nối lại…", message);
     disconnect.disabled = false;
     reconnectTimer = setTimeout(() => {
       if (userEnded || !ended) return;
@@ -171,7 +171,7 @@ function end(message) {
           if (!ended) end(error.message);
           return;
         }
-        if (!ended) end(error.message || "Không kết nối lại được.");
+        if (!ended) end(error.message || t("Không kết nối lại được."));
       });
     }, delay);
   }
@@ -183,9 +183,9 @@ async function signal(path, token, data) {
   const response = await fetch(`/api/sessions/${id}/${path}`, {
     method: data ? "POST" : "GET", headers, body: data && JSON.stringify(data), signal: aborter.signal,
   });
-  if (response.status === 409) throw new Error("Liên kết này đã được dùng. Tạo phiên mới trong Ant Container.");
-  if (response.status === 404) throw new Error("Phiên đã hết hạn hoặc đã dừng. Tạo liên kết mới trong Ant Container.");
-  if (!response.ok) throw new Error("Không trao đổi được thông tin kết nối.");
+  if (response.status === 409) throw new Error(t("Liên kết này đã được dùng. Tạo phiên mới trong Ant Container."));
+  if (response.status === 404) throw new Error(t("Phiên đã hết hạn hoặc đã dừng. Tạo liên kết mới trong Ant Container."));
+  if (!response.ok) throw new Error(t("Không trao đổi được thông tin kết nối."));
   return response.status === 204 ? null : response.json();
 }
 
@@ -195,14 +195,14 @@ function renderXepGach() {
   const available = xepGachState === "on" || xepGachState === "off";
   const disabled = display.dataset.controlling !== "true" || !available || Boolean(pending);
   if (xepGachToggle.disabled !== disabled) xepGachToggle.disabled = disabled;
-  const buttonLabel = xepGachState === "on" ? "Tắt Auto Xếp Gạch" : "Bật Auto Xếp Gạch";
+  const buttonLabel = xepGachState === "on" ? t("Tắt Auto Xếp Gạch") : t("Bật Auto Xếp Gạch");
   if (xepGachToggle.textContent !== buttonLabel) xepGachToggle.textContent = buttonLabel;
   const state = ended ? "unavailable" : xepGachState;
   const active = state === "on" && !pending ? "on" : "";
   if (xepGachStatus.dataset.state !== active) xepGachStatus.dataset.state = active;
-  const label = { on: "Đang chạy", off: "Đã tắt", unavailable: "Chưa sẵn sàng" };
-  const message = ended ? "Đã ngắt kết nối" : pending ? "Đang gửi lệnh…"
-    : xepGachError || label[state] || "Đang đọc trạng thái…";
+  const label = { on: t("Đang chạy"), off: t("Đã tắt"), unavailable: t("Chưa sẵn sàng") };
+  const message = ended ? t("Đã ngắt kết nối") : pending ? t("Đang gửi lệnh…")
+    : xepGachError || label[state] || t("Đang đọc trạng thái…");
   if (xepGachStatus.textContent !== message) xepGachStatus.textContent = message;
 }
 
@@ -212,7 +212,7 @@ function applyXepGachStatus(report) {
   xepGachPending = report.pending;
   if (!report.pending && xepGachIntent !== undefined) {
     if (report.state !== (xepGachIntent ? "on" : "off")) {
-      xepGachError = xepGachIntent ? "Chưa bật được Auto" : "Chưa tắt được Auto";
+      xepGachError = xepGachIntent ? t("Chưa bật được Auto") : t("Chưa tắt được Auto");
     }
     xepGachIntent = undefined;
   }
@@ -237,7 +237,7 @@ function watchXepGach() {
         const report = await signal("xep-gach", activeController, { enabled: xepGachIntent });
         if (!ended) applyXepGachStatus(report);
       } catch {
-        if (!ended) xepGachError = "Không gửi được lệnh Auto. Thử lại.";
+        if (!ended) xepGachError = t("Không gửi được lệnh Auto. Thử lại.");
         xepGachIntent = undefined;
       } finally {
         xepGachPosting = false;
@@ -290,7 +290,7 @@ async function useHttpsRelay(controller) {
         const response = await fetch(`${route}/input`, {
           method: "POST", headers, body: batch, signal: aborter.signal,
         });
-        if (!response.ok) throw new Error("Không gửi được thao tác qua HTTPS.");
+        if (!response.ok) throw new Error(t("Không gửi được thao tác qua HTTPS."));
       }
     } catch (error) {
       if (!ended) end(error.message);
@@ -307,14 +307,14 @@ async function useHttpsRelay(controller) {
       if (last && new DataView(last).getUint8(0) === 1 && new DataView(packet).getUint8(0) === 1) {
         queue[queue.length - 1] = packet;
       } else {
-        if (queue.length >= 48) throw new Error("Hàng đợi thao tác đã đầy.");
+        if (queue.length >= 48) throw new Error(t("Hàng đợi thao tác đã đầy."));
         queue.push(packet);
       }
       sendPending();
     },
     close() {
       if (!ended) {
-        end("Kênh điều khiển qua HTTPS đã đóng.");
+        end(t("Kênh điều khiển qua HTTPS đã đóng."));
         return;
       }
       if (this.readyState === "closed") return;
@@ -326,10 +326,10 @@ async function useHttpsRelay(controller) {
   while (!ended) {
     const response = await fetch(`${route}/frame?after=${sequence}`, { headers, signal: aborter.signal });
     if (response.status === 204) continue;
-    if (response.status === 404) throw new Error("Phiên điều khiển đã dừng hoặc hết hạn.");
-    if (!response.ok) throw new Error("Không nhận được khung hình qua HTTPS.");
+    if (response.status === 404) throw new Error(t("Phiên điều khiển đã dừng hoặc hết hạn."));
+    if (!response.ok) throw new Error(t("Không nhận được khung hình qua HTTPS."));
     sequence = response.headers.get("X-Ant-Frame") ?? "";
-    if (!/^\d+$/.test(sequence)) throw new Error("Máy chủ trả số khung hình không hợp lệ.");
+    if (!/^\d+$/.test(sequence)) throw new Error(t("Máy chủ trả số khung hình không hợp lệ."));
     const blob = await response.blob();
     if (ended) return;
     await drawHttpsFrame(blob);
@@ -344,7 +344,7 @@ function prepareHttpsPicture() {
   usingHTTPS = true;
   frameImage.hidden = false;
   video.hidden = true;
-  setStatus("waiting", "Đang nhận hình qua HTTPS");
+  setStatus("waiting", t("Đang nhận hình qua HTTPS"));
 }
 
 async function drawHttpsFrame(blob) {
@@ -390,7 +390,7 @@ async function startHttpsSocket(controller) {
   };
   let pendingFrame;
   let drawing = false;
-  socket.addEventListener("close", () => end("Kênh hình và thao tác qua HTTPS đã đóng."));
+  socket.addEventListener("close", () => end(t("Kênh hình và thao tác qua HTTPS đã đóng.")));
   socket.addEventListener("message", async ({data}) => {
     if (ended || !(data instanceof Blob)) return;
     pendingFrame = data;
@@ -404,7 +404,7 @@ async function startHttpsSocket(controller) {
         refreshControls();
       }
     } catch {
-      if (!ended) end("Không hiển thị được khung hình từ Ant Container.");
+      if (!ended) end(t("Không hiển thị được khung hình từ Ant Container."));
     } finally {
       drawing = false;
     }
@@ -427,8 +427,8 @@ function waitForGathering(connection) {
       if (error) reject(error); else resolve();
     }
     function changed() { if (connection.iceGatheringState === "complete") finish(); }
-    function aborted() { finish(new Error("Phiên đã dừng.")); }
-    const timer = setTimeout(() => finish(new Error("Không tìm được đường kết nối. Kiểm tra cấu hình ICE/TURN.")), 15_000);
+    function aborted() { finish(new Error(t("Phiên đã dừng."))); }
+    const timer = setTimeout(() => finish(new Error(t("Không tìm được đường kết nối. Kiểm tra cấu hình ICE/TURN."))), 15_000);
     connection.addEventListener("icegatheringstatechange", changed);
     aborter.signal.addEventListener("abort", aborted, { once: true });
     changed();
@@ -455,7 +455,7 @@ async function connect() {
       await claimByCode(code);
       return;
     }
-    end("Liên kết máy không hợp lệ.");
+    end(t("Liên kết máy không hợp lệ."));
     return;
   }
   if (/^[\w-]{22}$/.test(id ?? "") && /^[\w-]{43}$/.test(key ?? "")) {
@@ -467,7 +467,7 @@ async function connect() {
     return;
   }
   if (id || key) {
-    end("Mở liên kết điều khiển được tạo từ Ant Container.");
+    end(t("Mở liên kết điều khiển được tạo từ Ant Container."));
     return;
   }
   if (k) {
@@ -497,8 +497,8 @@ async function connect() {
           break;
         } catch (error) {
           if (!error.offline || Date.now() >= waitDeadline) throw error;
-          setStatus("waiting", "Đang chờ máy trực tuyến…");
-          notice.textContent = "Máy chưa trực tuyến. Trang sẽ tự kết nối khi máy sẵn sàng…";
+          setStatus("waiting", t("Đang chờ máy trực tuyến…"));
+          notice.textContent = t("Máy chưa trực tuyến. Trang sẽ tự kết nối khi máy sẵn sàng…");
           notice.hidden = false;
           await new Promise(resolve => setTimeout(resolve, 3_000));
         }
@@ -515,8 +515,8 @@ async function connect() {
 }
 
 function showJoinForm() {
-  setStatus("waiting", "Nhập mã truy cập để kết nối");
-  notice.textContent = "Nhập mã để xem và điều khiển.";
+  setStatus("waiting", t("Nhập mã truy cập để kết nối"));
+  notice.textContent = t("Nhập mã để xem và điều khiển.");
   notice.hidden = false;
   openPrompt.hidden = true;
   join.hidden = false;
@@ -532,13 +532,13 @@ async function claimByCode(code) {
     body: JSON.stringify({ controller }), signal: aborter.signal,
   });
   if (response.status === 404) {
-    const offline = new Error("Mã không đúng, hoặc máy chưa bật chế độ thường trực hay đang ngoại tuyến.");
+    const offline = new Error(t("Mã không đúng, hoặc máy chưa bật chế độ thường trực hay đang ngoại tuyến."));
     offline.offline = true;
     throw offline;
   }
-  if (response.status === 429) throw new Error("Bạn đã nhập sai quá nhiều lần. Đợi ít phút rồi thử lại.");
-  if (response.status === 409) throw new Error("Máy đang bận: key này đang được mở ở một phiên khác.");
-  if (!response.ok) throw new Error("Không kết nối được tới máy chủ.");
+  if (response.status === 429) throw new Error(t("Bạn đã nhập sai quá nhiều lần. Đợi ít phút rồi thử lại."));
+  if (response.status === 409) throw new Error(t("Máy đang bận: key này đang được mở ở một phiên khác."));
+  if (!response.ok) throw new Error(t("Không kết nối được tới máy chủ."));
   const session = await response.json();
   id = session.id;
   roomCode = code;
@@ -551,8 +551,8 @@ async function claimByCode(code) {
 
 function deadKeyError(text) {
   const dead = new Error(text.includes("revoked")
-    ? "Key đã bị thu hồi. Liên hệ người bán để được hỗ trợ."
-    : "Key đã hết hạn. Gia hạn key để chơi tiếp.");
+    ? t("Key đã bị thu hồi. Liên hệ người bán để được hỗ trợ.")
+    : t("Key đã hết hạn. Gia hạn key để chơi tiếp."));
   dead.keyDead = true;
   return dead;
 }
@@ -567,7 +567,7 @@ async function claimByKey(keyValue, regionId = 0, opts = {}) {
     body: JSON.stringify(payload), signal: aborter.signal,
   });
   if (response.status === 404) {
-    const offline = new Error("Máy của key này đang ngoại tuyến. Đợi máy mở chia sẻ rồi thử lại.");
+    const offline = new Error(t("Máy của key này đang ngoại tuyến. Đợi máy mở chia sẻ rồi thử lại."));
     offline.offline = true;
     // A floating key's claim names the machine it was assigned, so
     // the page can offer to remote-open exactly that one.
@@ -580,24 +580,24 @@ async function claimByKey(keyValue, regionId = 0, opts = {}) {
   if (response.status === 403) {
     throw deadKeyError(await response.text());
   }
-  if (response.status === 429) throw new Error("Bạn đã thử quá nhiều lần. Đợi ít phút rồi thử lại.");
+  if (response.status === 429) throw new Error(t("Bạn đã thử quá nhiều lần. Đợi ít phút rồi thử lại."));
   if (response.status === 409) {
     const text = await response.text();
     if (text.includes("no free machine")) {
-      const none = new Error("Tất cả máy đang bận. Thử lại sau ít phút.");
+      const none = new Error(t("Tất cả máy đang bận. Thử lại sau ít phút."));
       none.noMachine = true;
       throw none;
     }
     if (text.includes("slots full")) {
-      const full = new Error("Key đã dùng đủ số máy cho phép.");
+      const full = new Error(t("Key đã dùng đủ số máy cho phép."));
       full.slotsFull = true;
       throw full;
     }
-    const conflict = new Error("Máy đang bận: key này đang được mở ở một phiên khác.");
+    const conflict = new Error(t("Máy đang bận: key này đang được mở ở một phiên khác."));
     conflict.conflict = true;
     throw conflict;
   }
-  if (!response.ok) throw new Error("Không kết nối được tới máy chủ.");
+  if (!response.ok) throw new Error(t("Không kết nối được tới máy chủ."));
   const session = await response.json();
   id = session.id;
   customerKey = keyValue;
@@ -621,15 +621,15 @@ async function claimWatch(keyValue, regionId = 0) {
     body: JSON.stringify({ region: regionId }), signal: aborter.signal,
   });
   if (response.status === 404) {
-    const offline = new Error("Máy đang ngoại tuyến nên chưa xem được.");
+    const offline = new Error(t("Máy đang ngoại tuyến nên chưa xem được."));
     offline.offline = true;
     throw offline;
   }
   if (response.status === 403) {
     throw deadKeyError(await response.text());
   }
-  if (response.status === 429) throw new Error("Bạn đã thử quá nhiều lần. Đợi ít phút rồi thử lại.");
-  if (!response.ok) throw new Error("Không kết nối được tới máy chủ.");
+  if (response.status === 429) throw new Error(t("Bạn đã thử quá nhiều lần. Đợi ít phút rồi thử lại."));
+  if (!response.ok) throw new Error(t("Không kết nối được tới máy chủ."));
   return response.json();
 }
 
@@ -654,7 +654,7 @@ function createWatchView(keyValue, regionId, img, onMessage) {
         token = "";
         sessionId = "";
         if (++failures > 5) {
-          onMessage("Máy đã ngắt chia sẻ nên phiên xem kết thúc.");
+          onMessage(t("Máy đã ngắt chia sẻ nên phiên xem kết thúc."));
           stop();
           return;
         }
@@ -699,10 +699,10 @@ async function fetchKeyInfo(keyValue) {
   const response = await fetch(`/api/keys/${encodeURIComponent(keyValue)}/info`, {
     method: "POST", signal: aborter.signal,
   });
-  if (response.status === 404) throw new Error("Key không đúng.");
+  if (response.status === 404) throw new Error(t("Key không đúng."));
   if (response.status === 403) throw deadKeyError(await response.text());
-  if (response.status === 429) throw new Error("Bạn đã thử quá nhiều lần. Đợi ít phút rồi thử lại.");
-  if (!response.ok) throw new Error("Không kết nối được tới máy chủ.");
+  if (response.status === 429) throw new Error(t("Bạn đã thử quá nhiều lần. Đợi ít phút rồi thử lại."));
+  if (!response.ok) throw new Error(t("Không kết nối được tới máy chủ."));
   return response.json();
 }
 
@@ -742,7 +742,7 @@ async function enterWithKey(keyValue) {
         return;
       }
       if (!error.offline || Date.now() >= waitDeadline) throw error;
-      setStatus("waiting", "Đang chờ máy trực tuyến…");
+      setStatus("waiting", t("Đang chờ máy trực tuyến…"));
       await new Promise(resolve => setTimeout(resolve, 3_000));
     }
   }
@@ -769,7 +769,7 @@ async function enterFloatingKey(keyValue, info) {
     return;
   }
   if (!info.hostOnline && !info.freeAvailable) {
-    throw new Error("Điện thoại đang ngoại tuyến. Thử lại sau ít phút.");
+    throw new Error(t("Điện thoại đang ngoại tuyến. Thử lại sau ít phút."));
   }
   await claimFloatingLoop(keyValue, 0, null);
 }
@@ -800,7 +800,7 @@ async function claimFloatingLoop(keyValue, regionId, entry) {
         return;
       }
       if (!error.offline || Date.now() >= waitDeadline) throw error;
-      setStatus("waiting", "Đang chờ máy trực tuyến…");
+      setStatus("waiting", t("Đang chờ máy trực tuyến…"));
       await new Promise(resolve => setTimeout(resolve, 3_000));
     }
   }
@@ -814,12 +814,12 @@ function showWatchPrompt(keyValue, entry) {
   pendingOpen = null;
   try { localStorage.setItem("ant-customer-key", keyValue); } catch { /* storage unavailable */ }
   join.hidden = true;
-  openText.textContent = `${regionLabel(entry)} đang bận vì key đang được mở ở một phiên khác. Bạn có thể xem trực tiếp (chỉ xem) trong lúc chờ phiên đó đóng.`;
+  openText.textContent = t("{0} đang bận vì key đang được mở ở một phiên khác. Bạn có thể xem trực tiếp (chỉ xem) trong lúc chờ phiên đó đóng.", regionLabel(entry));
   openError.textContent = "";
   openButton.disabled = false;
-  openButton.textContent = "Xem máy (chỉ xem)";
+  openButton.textContent = t("Xem máy (chỉ xem)");
   openPrompt.hidden = false;
-  setStatus("waiting", "Máy đang bận");
+  setStatus("waiting", t("Máy đang bận"));
   notice.hidden = true;
 }
 
@@ -831,11 +831,11 @@ function startSingleWatch() {
   machinesEl.hidden = true;
   video.hidden = true;
   frameImage.hidden = true;
-  notice.textContent = "Đang chờ hình xem trước từ máy…";
+  notice.textContent = t("Đang chờ hình xem trước từ máy…");
   notice.hidden = false;
   back.disabled = true;
   disconnect.disabled = false;
-  setStatus("connected", `Đang xem ${label} (chỉ xem)`);
+  setStatus("connected", t("Đang xem {0} (chỉ xem)", label));
   singleWatch = createWatchView(keyValue, regionId, frameImage, message => {
     stopSingleWatch(message);
   });
@@ -860,7 +860,7 @@ function stopSingleWatch(message) {
 // regionLabel is how a machine is named for buyers: its in-app name when
 // the phone reported one, with the region number kept for reference.
 function regionLabel(entry) {
-  return entry.name ? `${entry.name} · Máy ${entry.region}` : `Máy ${entry.region}`;
+  return entry.name ? t("{0} · Máy {1}", entry.name, entry.region) : t("Máy {0}", entry.region);
 }
 
 // requestOpen asks the phone (through the relay) to open a region of this
@@ -887,7 +887,7 @@ async function claimKeyWithWait(keyValue, regionId) {
       return;
     } catch (error) {
       if (!error.offline || Date.now() >= deadline) throw error;
-      setStatus("waiting", "Đang chờ máy mở và bắt đầu chia sẻ…");
+      setStatus("waiting", t("Đang chờ máy mở và bắt đầu chia sẻ…"));
       await new Promise(resolve => setTimeout(resolve, 3_000));
     }
   }
@@ -900,12 +900,12 @@ function showOpenPrompt(keyValue, entry) {
   pendingWatch = null;
   try { localStorage.setItem("ant-customer-key", keyValue); } catch { /* storage unavailable */ }
   join.hidden = true;
-  openText.textContent = `${regionLabel(entry)} của key này đang tắt. Bấm "Mở máy" để mở máy ngay trên điện thoại — máy chia sẻ xong trang sẽ tự kết nối.`;
+  openText.textContent = t("{0} của key này đang tắt. Bấm \"Mở máy\" để mở máy ngay trên điện thoại — máy chia sẻ xong trang sẽ tự kết nối.", regionLabel(entry));
   openError.textContent = "";
   openButton.disabled = false;
-  openButton.textContent = "Mở máy";
+  openButton.textContent = t("Mở máy");
   openPrompt.hidden = false;
-  setStatus("waiting", "Máy đang tắt");
+  setStatus("waiting", t("Máy đang tắt"));
   notice.hidden = true;
 }
 
@@ -918,17 +918,17 @@ openButton.addEventListener("click", async () => {
   const pending = pendingOpen;
   const { key: keyValue, region: regionId } = pending;
   openButton.disabled = true;
-  openButton.textContent = "Đang mở máy…";
+  openButton.textContent = t("Đang mở máy…");
   openError.textContent = "";
   try {
     const openStatus = await requestOpen(keyValue, regionId);
     if (openStatus === 503) {
-      openError.textContent = "Điện thoại vừa mất kết nối tới máy chủ. Thử lại sau ít phút.";
+      openError.textContent = t("Điện thoại vừa mất kết nối tới máy chủ. Thử lại sau ít phút.");
       openButton.disabled = false;
-      openButton.textContent = "Mở máy";
+      openButton.textContent = t("Mở máy");
       return;
     }
-    if (openStatus !== 200 && openStatus !== 202) throw new Error("Không gửi được lệnh mở máy.");
+    if (openStatus !== 200 && openStatus !== 202) throw new Error(t("Không gửi được lệnh mở máy."));
     openPrompt.hidden = true;
     pendingOpen = null;
     await claimKeyWithWait(keyValue, regionId);
@@ -945,7 +945,7 @@ openButton.addEventListener("click", async () => {
     // error lands in a hidden element and the buyer is stuck on a dead
     // page with no way forward but a reload.
     showOpenPrompt(pending.key, pending.entry);
-    openError.textContent = error.message || "Không mở được máy.";
+    openError.textContent = error.message || t("Không mở được máy.");
   }
 });
 
@@ -962,7 +962,7 @@ async function claimEmbeddedKey(keyValue) {
     } catch (error) {
       if (error.keyDead) throw error;
       if (error.offline && Date.now() < offlineDeadline) {
-        setStatus("waiting", "Đang chờ máy trực tuyến…");
+        setStatus("waiting", t("Đang chờ máy trực tuyến…"));
         await new Promise(resolve => setTimeout(resolve, 3_000));
         continue;
       }
@@ -977,9 +977,9 @@ async function claimEmbeddedKey(keyValue) {
 
 function formatRemaining(ms) {
   const minutes = Math.floor(ms / 60_000);
-  if (minutes >= 60 * 24) return `${Math.floor(minutes / (60 * 24))} ngày ${Math.floor((minutes % (60 * 24)) / 60)} giờ`;
-  if (minutes >= 60) return `${Math.floor(minutes / 60)} giờ ${minutes % 60} phút`;
-  return `${Math.max(1, minutes)} phút`;
+  if (minutes >= 60 * 24) return `${fmtUnit(Math.floor(minutes / (60 * 24)), "ngày", "day")} ${fmtUnit(Math.floor((minutes % (60 * 24)) / 60), "giờ", "hour")}`;
+  if (minutes >= 60) return `${fmtUnit(Math.floor(minutes / 60), "giờ", "hour")} ${fmtUnit(minutes % 60, "phút", "minute")}`;
+  return fmtUnit(Math.max(1, minutes), "phút", "minute");
 }
 
 function startKeyCountdown() {
@@ -996,7 +996,7 @@ function startKeyCountdown() {
     if (left <= 0) return;
     keyTime.hidden = false;
     keyTime.dataset.warn = String(left < 10 * 60_000);
-    keyTime.textContent = `Key còn hiệu lực: ${formatRemaining(left)}`;
+    keyTime.textContent = t("Key còn hiệu lực: {0}", formatRemaining(left));
     // A day ahead is early enough to top up calmly; the old
     // 10-minute warning fired while the player was mid-game.
     if (customerKey && left < 24 * 3600_000) {
@@ -1008,7 +1008,7 @@ function startKeyCountdown() {
   };
   update();
   keyTimer = setInterval(update, 15_000);
-  const endMessage = "Key đã hết hạn. Gia hạn key để chơi tiếp.";
+  const endMessage = t("Key đã hết hạn. Gia hạn key để chơi tiếp.");
   const onDeadline = async () => {
     if (hub) {
       exitHub(endMessage);
@@ -1041,14 +1041,14 @@ joinForm.addEventListener("submit", async event => {
   const keyCandidate = raw.toUpperCase().replace(/-/g, "");
   const isKey = /^[A-HJ-KM-NP-Z2-9]{12}$/.test(keyCandidate);
   if (!isKey && !/^[\w-]{16,64}$/.test(raw)) {
-    joinError.textContent = "Key gồm 12 ký tự (dạng XXXX-XXXX-XXXX); mã máy gồm 16–64 ký tự chữ, số, dấu - hoặc _.";
+    joinError.textContent = t("Key gồm 12 ký tự (dạng XXXX-XXXX-XXXX); mã máy gồm 16–64 ký tự chữ, số, dấu - hoặc _.");
     return;
   }
   const claim = isKey ? () => enterWithKey(keyCandidate) : () => claimByCode(raw);
   joinError.textContent = "";
   joinSubmit.disabled = true;
   markEstablished();
-  setStatus("waiting", "Đang tìm máy…");
+  setStatus("waiting", t("Đang tìm máy…"));
   try {
     // A standing region cycles through short offline gaps between attempts;
     // wait through them instead of bouncing the viewer off a single miss.
@@ -1059,7 +1059,7 @@ joinForm.addEventListener("submit", async event => {
         break;
       } catch (error) {
         if (!error.offline || ended || Date.now() >= waitDeadline) throw error;
-        setStatus("waiting", "Đang chờ máy trực tuyến…");
+        setStatus("waiting", t("Đang chờ máy trực tuyến…"));
         await new Promise(resolve => setTimeout(resolve, 3_000));
         if (ended) return;
       }
@@ -1067,11 +1067,11 @@ joinForm.addEventListener("submit", async event => {
   } catch (error) {
     if (ended) return;
     if (roomCode || customerKey) {
-      end(error.message || "Không kết nối được phiên điều khiển.");
+      end(error.message || t("Không kết nối được phiên điều khiển."));
       return;
     }
-    joinError.textContent = error.message || "Không kết nối được.";
-    setStatus("waiting", "Nhập mã truy cập để kết nối");
+    joinError.textContent = error.message || t("Không kết nối được.");
+    setStatus("waiting", t("Nhập mã truy cập để kết nối"));
   } finally {
     joinSubmit.disabled = false;
   }
@@ -1100,12 +1100,12 @@ function preferHardwareVideoCodecs(pc) {
 
 async function enterSession(session, controller, standing) {
   activeController = controller;
-  notice.textContent = "Đang chờ hình ảnh từ Ant Container…";
+  notice.textContent = t("Đang chờ hình ảnh từ Ant Container…");
   if (session.xepGach && !ended) watchXepGach();
   // Standing rooms are renewed by the app, so the first expiry does not apply;
   // the session ends when the phone stops sharing or the connection drops.
   if (!standing) {
-    expiryTimer = setTimeout(() => end("Phiên điều khiển đã hết hạn."),
+    expiryTimer = setTimeout(() => end(t("Phiên điều khiển đã hết hạn.")),
       Math.max(0, Math.min(900_000, session.expiresAt - Date.now())));
   }
   if (session.transport === "https") {
@@ -1116,7 +1116,7 @@ async function enterSession(session, controller, standing) {
     if (!ended) await useHttpsRelay(controller);
     return;
   }
-  setStatus("waiting", "Đang ghép nối với Ant Container");
+  setStatus("waiting", t("Đang ghép nối với Ant Container"));
   let offer;
   while (!offer && !ended) offer = await signal("offer", controller);
   if (ended) return;
@@ -1132,7 +1132,7 @@ async function enterSession(session, controller, standing) {
         if ("playoutDelayHint" in receiver) receiver.playoutDelayHint = 0.15;
       } catch { /* older browsers: default buffering */ }
       video.srcObject = streams[0] ?? new MediaStream([track]);
-      video.play().catch(() => setStatus("waiting", "Chạm vào video để bắt đầu xem"));
+      video.play().catch(() => setStatus("waiting", t("Chạm vào video để bắt đầu xem")));
     }
   });
   peer.addEventListener("datachannel", ({ channel }) => {
@@ -1141,19 +1141,19 @@ async function enterSession(session, controller, standing) {
     if (channel.label !== "control" || control) { channel.close(); return; }
     control = channel;
     control.addEventListener("open", refreshControls);
-    control.addEventListener("close", () => end("Kênh điều khiển đã đóng. (ice=" + peer.iceConnectionState + ", peer=" + peer.connectionState + ")"));
+    control.addEventListener("close", () => end(t("Kênh điều khiển đã đóng. (ice={0}, peer={1})", peer.iceConnectionState, peer.connectionState)));
     refreshControls();
   });
   peer.addEventListener("connectionstatechange", () => {
     clearTimeout(disconnectTimer);
     const state = peer.connectionState;
     if (state === "failed" || state === "closed") {
-      end("Mất kết nối với màn ảo. (ice=" + peer.iceConnectionState + ") Kiểm tra TURN nếu VMOS và trình duyệt ở khác mạng.");
+      end(t("Mất kết nối với màn ảo. (ice={0}) Kiểm tra TURN nếu VMOS và trình duyệt ở khác mạng.", peer.iceConnectionState));
     } else if (state === "disconnected") {
       cancelPointer();
       refreshControls();
-      setStatus("waiting", "Đang nối lại");
-      disconnectTimer = setTimeout(() => end("Không nối lại được phiên điều khiển."), 15_000);
+      setStatus("waiting", t("Đang nối lại"));
+      disconnectTimer = setTimeout(() => end(t("Không nối lại được phiên điều khiển.")), 15_000);
     } else {
       refreshControls();
     }
@@ -1272,7 +1272,7 @@ for (const name of ["pointercancel", "lostpointercapture"]) {
 display.addEventListener("contextmenu", event => event.preventDefault());
 video.addEventListener("click", () => { if (video.paused && video.srcObject) video.play().catch(() => {}); });
 window.addEventListener("blur", cancelPointer);
-window.addEventListener("pagehide", () => { userEnded = true; end("Phiên đã đóng."); });
+window.addEventListener("pagehide", () => { userEnded = true; end(t("Phiên đã đóng.")); });
 window.addEventListener("hashchange", () => {
   if (new URLSearchParams(location.hash.slice(1)).has("key")) location.reload();
 });
@@ -1486,9 +1486,9 @@ function enterHub(keyValue, info) {
   workspaceEl.hidden = true;
   machinesEl.hidden = false;
   if (hub.floating) {
-    setStatus("connected", `Key máy bất kỳ — đang giữ ${info.regions.length}/${hub.slots} máy`);
+    setStatus("connected", t("Key máy bất kỳ — đang giữ {0}/{1} máy", info.regions.length, hub.slots));
   } else {
-    setStatus("connected", `Key gồm ${info.regions.length} máy`);
+    setStatus("connected", t("Key gồm {0} máy", info.regions.length));
   }
   startKeyCountdown();
   renderHubTabs();
@@ -1549,7 +1549,7 @@ function renderHubTabs() {
     add.type = "button";
     add.className = "machine-tab";
     add.dataset.active = String(hub.showAssign && hub.mode === "list");
-    add.textContent = "➕ Tìm máy trống";
+    add.textContent = t("➕ Tìm máy trống");
     add.addEventListener("click", () => {
       hub.showAssign = true;
       renderHubTabs();
@@ -1624,10 +1624,10 @@ function hubTile(entry) {
   tile.append(label);
   if (entry.live) { // live but held by another viewer
     tile.dataset.kind = "busy";
-    label.textContent = `${regionLabel(entry)} đang bận vì key đang được mở ở một phiên khác. Đóng phiên đó rồi quay lại.`;
+    label.textContent = t("{0} đang bận vì key đang được mở ở một phiên khác. Đóng phiên đó rồi quay lại.", regionLabel(entry));
     const watchButton = document.createElement("button");
     watchButton.type = "button";
-    watchButton.textContent = "Xem trực tiếp (chỉ xem)";
+    watchButton.textContent = t("Xem trực tiếp (chỉ xem)");
     watchButton.addEventListener("click", () => {
       tile.replaceWith(hubWatchTile(entry));
     });
@@ -1635,19 +1635,19 @@ function hubTile(entry) {
     return tile;
   }
   tile.dataset.kind = "off";
-  label.textContent = `${regionLabel(entry)} đang tắt`;
+  label.textContent = t("{0} đang tắt", regionLabel(entry));
   if (hub.hostOnline) {
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = "Mở máy";
+    button.textContent = t("Mở máy");
     button.addEventListener("click", async () => {
       button.disabled = true;
-      button.textContent = "Đang mở máy…";
+      button.textContent = t("Đang mở máy…");
       try {
         const openStatus = await requestOpen(hub.key, entry.region);
         if (openStatus === 503) {
-          label.textContent = `Máy ${entry.region}: điện thoại vừa mất kết nối tới máy chủ.`;
-          button.textContent = "Mở máy";
+          label.textContent = t("Máy {0}: điện thoại vừa mất kết nối tới máy chủ.", entry.region);
+          button.textContent = t("Mở máy");
           button.disabled = false;
           return;
         }
@@ -1664,14 +1664,14 @@ function hubTile(entry) {
           exitHub(error.message);
           return;
         }
-        button.textContent = "Mở máy";
+        button.textContent = t("Mở máy");
         button.disabled = false;
       }
     });
     tile.append(button);
   } else {
     const note = document.createElement("p");
-    note.textContent = "Điện thoại chưa kết nối tới máy chủ nên chưa mở từ xa được.";
+    note.textContent = t("Điện thoại chưa kết nối tới máy chủ nên chưa mở từ xa được.");
     tile.append(note);
   }
   return tile;
@@ -1688,17 +1688,17 @@ function hubWatchTile(entry) {
   img.alt = regionLabel(entry);
   img.hidden = true;
   const note = document.createElement("p");
-  note.textContent = `Đang xem ${regionLabel(entry)} (chỉ xem) — đang chờ hình…`;
+  note.textContent = t("Đang xem {0} (chỉ xem) — đang chờ hình…", regionLabel(entry));
   const view = createWatchView(hub.key, entry.region, img, message => {
     note.textContent = message;
   });
   tile._watchView = view;
   img.addEventListener("load", () => {
-    note.textContent = `Đang xem ${regionLabel(entry)} — chỉ xem, không điều khiển được.`;
+    note.textContent = t("Đang xem {0} — chỉ xem, không điều khiển được.", regionLabel(entry));
   });
   const stopButton = document.createElement("button");
   stopButton.type = "button";
-  stopButton.textContent = "Ngừng xem";
+  stopButton.textContent = t("Ngừng xem");
   stopButton.addEventListener("click", () => {
     view.stop();
     tile.replaceWith(hubTile(entry));
@@ -1752,7 +1752,7 @@ function renderHubStage() {
     if (!hub.assignTile) {
       const tile = document.createElement("iframe");
       tile.src = `${location.pathname}#k=${encodeURIComponent(hub.key)}&assign=1&embed=1`;
-      tile.title = "Tìm máy trống";
+      tile.title = t("Tìm máy trống");
       tile.allow = "autoplay; fullscreen";
       tile.allowFullscreen = true;
       tile.dataset.kind = "assign";
@@ -1811,7 +1811,7 @@ function exitHub(message) {
 
 modeListButton.addEventListener("click", () => setHubMode("list"));
 modeGridButton.addEventListener("click", () => setHubMode("grid"));
-hubDisconnect.addEventListener("click", () => exitHub("Đã ngắt kết nối. Nhập key để kết nối lại."));
+hubDisconnect.addEventListener("click", () => exitHub(t("Đã ngắt kết nối. Nhập key để kết nối lại.")));
 // In fullscreen the control bar auto-hides, because the game's own
 // navigation sits on the bottom edge the bar would cover. The •••
 // pill brings it back for a few seconds; touching the bar itself
@@ -1896,7 +1896,7 @@ back.addEventListener("click", () => { cancelPointer(); send("back"); });
 // usage journal together with the key and machine, so the owner
 // sees the context instead of a bare "nó lỗi" over Zalo.
 reportButton?.addEventListener("click", async () => {
-  const text = prompt("Máy gặp vấn đề gì? Mô tả ngắn để shop hỗ trợ bạn:");
+  const text = prompt(t("Máy gặp vấn đề gì? Mô tả ngắn để shop hỗ trợ bạn:"));
   if (!text?.trim()) return;
   reportButton.disabled = true;
   try {
@@ -1905,9 +1905,9 @@ reportButton?.addEventListener("click", async () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ key: customerKey ?? "", region: keyRegion, text: text.trim() }),
     });
-    alert(response.ok ? "Đã gửi báo lỗi — shop sẽ kiểm tra sớm nhất." : "Không gửi được báo lỗi, thử lại sau hoặc nhắn Zalo cho shop.");
+    alert(response.ok ? t("Đã gửi báo lỗi — shop sẽ kiểm tra sớm nhất.") : t("Không gửi được báo lỗi, thử lại sau hoặc nhắn Zalo cho shop."));
   } catch {
-    alert("Không gửi được báo lỗi, thử lại sau hoặc nhắn Zalo cho shop.");
+    alert(t("Không gửi được báo lỗi, thử lại sau hoặc nhắn Zalo cho shop."));
   }
   reportButton.disabled = false;
 });
@@ -1919,7 +1919,7 @@ disconnect.addEventListener("click", () => {
   }
   userEnded = true;
   end(roomCode || customerKey
-    ? "Đã ngắt điều khiển. Tải lại trang và nhập mã để kết nối lại."
-    : "Đã ngắt điều khiển. Tạo phiên mới trong Ant Container để kết nối lại.");
+    ? t("Đã ngắt điều khiển. Tải lại trang và nhập mã để kết nối lại.")
+    : t("Đã ngắt điều khiển. Tạo phiên mới trong Ant Container để kết nối lại."));
 });
-connect().catch(error => end(error.message || "Không kết nối được phiên điều khiển."));
+connect().catch(error => end(error.message || t("Không kết nối được phiên điều khiển.")));

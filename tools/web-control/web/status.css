@@ -61,3 +61,4 @@ h2 { margin: 0 0 .7rem; font-size: 1.1rem; }
 .key-result li { display: flex; align-items: flex-start; gap: .6rem; border: 1px solid var(--border); border-radius: .6rem; background: #1d222d; padding: .6rem .7rem; }
 .dot[data-state="off"] { background: #788095; }
 [hidden] { display: none !important; }
+.lang-toggle { float: right; background: #1d222d; border: 1px solid var(--border); border-radius: .5rem; color: inherit; font: inherit; font-weight: 700; padding: .35rem .8rem; cursor: pointer; }

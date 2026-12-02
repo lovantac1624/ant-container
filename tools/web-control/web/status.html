@@ -3,96 +3,99 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Thuê máy chơi game — Ant Container</title>
+<title data-i18n="Thuê máy chơi game — Ant Container">Thuê máy chơi game — Ant Container</title>
 <link rel="stylesheet" href="/status.css">
 </head>
 <body>
 <main class="shell">
   <header>
+    <button id="lang-toggle" type="button" class="lang-toggle" aria-label="Language / Ngôn ngữ"></button>
     <p class="brand">Ant Container</p>
-    <h1 id="shop-title">Thuê máy chơi game theo giờ</h1>
-    <p class="muted">Mua key, mở trang điều khiển, nhập key là chơi ngay trên trình duyệt — không cần cài thêm gì.</p>
+    <h1 id="shop-title" data-i18n="Thuê máy chơi game theo giờ">Thuê máy chơi game theo giờ</h1>
+    <p class="muted" data-i18n="Mua key, mở trang điều khiển, nhập key là chơi ngay trên trình duyệt — không cần cài thêm gì.">Mua key, mở trang điều khiển, nhập key là chơi ngay trên trình duyệt — không cần cài thêm gì.</p>
   </header>
 
-  <p class="buy-row"><button id="buy-open" type="button" class="buy-button">Mua key</button> <button id="renew-open" type="button" class="buy-button secondary">Gia hạn key</button></p>
+  <p class="buy-row"><button id="buy-open" type="button" class="buy-button" data-i18n="Mua key">Mua key</button> <button id="renew-open" type="button" class="buy-button secondary" data-i18n="Gia hạn key">Gia hạn key</button></p>
 
   <div id="buy-modal" hidden>
     <div class="buy-box">
       <div class="buy-head">
-        <h2 id="buy-title">Mua key</h2>
-        <button id="buy-close" type="button">Đóng</button>
+        <h2 id="buy-title" data-i18n="Mua key">Mua key</h2>
+        <button id="buy-close" type="button" data-i18n="Đóng">Đóng</button>
       </div>
       <div id="shop-renew-wrap" hidden>
-        <p class="buy-label">Key cần gia hạn</p>
-        <p class="renew-row"><input id="shop-renew-key" type="text" autocomplete="off" placeholder="XXXX-XXXX-XXXX"> <button id="shop-renew-check" type="button">Kiểm tra</button></p>
+        <p class="buy-label" data-i18n="Key cần gia hạn">Key cần gia hạn</p>
+        <p class="renew-row"><input id="shop-renew-key" type="text" autocomplete="off" placeholder="XXXX-XXXX-XXXX"> <button id="shop-renew-check" type="button" data-i18n="Kiểm tra">Kiểm tra</button></p>
         <p id="shop-renew-info" class="muted"></p>
       </div>
-      <p class="buy-label" id="shop-packages-label">1. Chọn gói</p>
+      <p class="buy-label" id="shop-packages-label" data-i18n="1. Chọn gói">1. Chọn gói</p>
       <div id="shop-packages" class="chips"></div>
       <div id="shop-machines-wrap" hidden>
-        <p class="buy-label">2. Số máy muốn mua</p>
+        <p class="buy-label" data-i18n="2. Số máy muốn mua">2. Số máy muốn mua</p>
         <div id="shop-machines" class="chips"></div>
         <p id="shop-machines-left" class="muted"></p>
         <div id="shop-waitlist" hidden>
-          <p class="buy-label">Hết máy trống — để lại Zalo/SĐT, có máy là shop nhắn ngay</p>
-          <p class="renew-row"><input id="waitlist-contact" type="text" autocomplete="off" placeholder="Số điện thoại / Zalo"> <button id="waitlist-join" type="button">Đăng ký chờ</button></p>
+          <p class="buy-label" data-i18n="Hết máy trống — để lại Zalo/SĐT, có máy là shop nhắn ngay">Hết máy trống — để lại Zalo/SĐT, có máy là shop nhắn ngay</p>
+          <p class="renew-row"><input id="waitlist-contact" type="text" autocomplete="off" placeholder="Số điện thoại / Zalo" data-i18n-ph="Số điện thoại / Zalo"> <button id="waitlist-join" type="button" data-i18n="Đăng ký chờ">Đăng ký chờ</button></p>
           <p id="waitlist-hint" class="muted"></p>
         </div>
       </div>
       <div id="shop-pay" hidden>
-        <p class="buy-label">3. Thanh toán online</p>
-        <button id="shop-pay-button" type="button" class="buy-button">Thanh toán VietQR</button>
+        <p class="buy-label" data-i18n="3. Thanh toán online">3. Thanh toán online</p>
+        <button id="shop-pay-button" type="button" class="buy-button" data-i18n="Thanh toán VietQR">Thanh toán VietQR</button>
         <button id="shop-paypal-button" type="button" class="buy-button" hidden>Pay with PayPal</button>
         <p id="shop-pay-hint" class="muted"></p>
         <div id="shop-order" hidden>
           <p id="shop-order-status"></p>
-          <p id="shop-order-link-row"><a id="shop-order-link" href="#" target="_blank" rel="noopener">Mở trang thanh toán</a></p>
+          <p id="shop-order-link-row"><a id="shop-order-link" href="#" target="_blank" rel="noopener" data-i18n="Mở trang thanh toán">Mở trang thanh toán</a></p>
           <div id="shop-key" hidden>
-            <p><strong id="shop-key-title">Thanh toán thành công!</strong> Key của bạn:</p>
-            <p class="shop-key-row"><code id="shop-key-code"></code> <button id="shop-key-copy" type="button">Sao chép key</button></p>
-            <p><a id="shop-key-play" href="#">Vào chơi ngay</a></p>
+            <p><strong id="shop-key-title" data-i18n="Thanh toán thành công!">Thanh toán thành công!</strong> <span data-i18n="Key của bạn:">Key của bạn:</span></p>
+            <p class="shop-key-row"><code id="shop-key-code"></code> <button id="shop-key-copy" type="button" data-i18n="Sao chép key">Sao chép key</button></p>
+            <p><a id="shop-key-play" href="#" data-i18n="Vào chơi ngay">Vào chơi ngay</a></p>
           </div>
         </div>
       </div>
-      <p id="shop-empty" class="muted" hidden>Chưa có bảng giá trên trang — vui lòng liên hệ trực tiếp người bán để mua key.</p>
+      <p id="shop-empty" class="muted" hidden data-i18n="Chưa có bảng giá trên trang — vui lòng liên hệ trực tiếp người bán để mua key.">Chưa có bảng giá trên trang — vui lòng liên hệ trực tiếp người bán để mua key.</p>
       <p class="buy-actions">
-        <a id="shop-contact" href="#" target="_blank" rel="noopener">Liên hệ mua key</a>
+        <a id="shop-contact" href="#" target="_blank" rel="noopener" data-i18n="Liên hệ mua key">Liên hệ mua key</a>
       </p>
     </div>
   </div>
 
   <section class="card">
-    <h2>Đã có key?</h2>
+    <h2 data-i18n="Đã có key?">Đã có key?</h2>
     <form id="key-check-form" class="key-check">
-      <input id="key-check-input" type="text" placeholder="Nhập key của bạn (XXXX-XXXX-XXXX)" autocomplete="off" spellcheck="false">
-      <button type="submit">Kiểm tra</button>
+      <input id="key-check-input" type="text" placeholder="Nhập key của bạn (XXXX-XXXX-XXXX)" data-i18n-ph="Nhập key của bạn (XXXX-XXXX-XXXX)" autocomplete="off" spellcheck="false">
+      <button type="submit" data-i18n="Kiểm tra">Kiểm tra</button>
     </form>
     <div id="key-check-result" class="key-result" hidden></div>
-    <p><a href="/">Vào trang điều khiển và nhập key</a></p>
-    <p class="buy-label">Mất key? Tìm lại bằng mã đơn hàng</p>
-    <p class="muted">Mã đơn nằm trong nội dung chuyển khoản ngân hàng (dạng ANT XXXXXXXXXX) hoặc email biên lai PayPal.</p>
+    <p><a href="/" data-i18n="Vào trang điều khiển và nhập key">Vào trang điều khiển và nhập key</a></p>
+    <p class="buy-label" data-i18n="Mất key? Tìm lại bằng mã đơn hàng">Mất key? Tìm lại bằng mã đơn hàng</p>
+    <p class="muted" data-i18n="Mã đơn nằm trong nội dung chuyển khoản ngân hàng (dạng ANT XXXXXXXXXX) hoặc email biên lai PayPal.">Mã đơn nằm trong nội dung chuyển khoản ngân hàng (dạng ANT XXXXXXXXXX) hoặc email biên lai PayPal.</p>
     <form id="find-key-form" class="key-check">
-      <input id="find-key-input" type="text" placeholder="Nhập mã đơn hàng" autocomplete="off" spellcheck="false">
-      <button type="submit">Tìm key</button>
+      <input id="find-key-input" type="text" placeholder="Nhập mã đơn hàng" data-i18n-ph="Nhập mã đơn hàng" autocomplete="off" spellcheck="false">
+      <button type="submit" data-i18n="Tìm key">Tìm key</button>
     </form>
     <div id="find-key-result" class="key-result" hidden></div>
   </section>
 
   <section class="card">
-    <h2>Danh sách máy</h2>
+    <h2 data-i18n="Danh sách máy">Danh sách máy</h2>
     <p id="host-note" class="muted"></p>
     <ul id="machines" class="machines"></ul>
-    <p id="machines-empty" class="muted" hidden>Chưa có máy nào được mở bán.</p>
+    <p id="machines-empty" class="muted" hidden data-i18n="Chưa có máy nào được mở bán.">Chưa có máy nào được mở bán.</p>
   </section>
   <section class="card">
-    <h2>Câu hỏi thường gặp</h2>
-    <p><strong>Chuyển khoản sai số tiền thì sao?</strong><br>Key chỉ tự cấp khi số tiền khớp đúng từng đồng. Nếu chuyển thiếu/thừa, nhắn Zalo cho shop kèm nội dung chuyển khoản để được hoàn tiền hoặc cấp key tay.</p>
-    <p><strong>Thanh toán xong mà chưa thấy key?</strong><br>Chờ khoảng 1 phút rồi kiểm tra lại ở mục "Tìm lại key" phía trên bằng mã đơn. Quá 15 phút vẫn chưa có thì nhắn Zalo cho shop.</p>
-    <p><strong>Vì sao máy của tôi báo đang bận?</strong><br>Key đi theo máy: mỗi máy chỉ gắn với một key, không có key của bạn thì không ai vào được máy của bạn. Máy báo bận là do key đang được mở ở một tab hoặc thiết bị khác — đóng phiên đó rồi vào lại. Trong lúc chờ, bạn vẫn xem được màn hình máy của mình bằng nút Xem trực tiếp.</p>
-    <p><strong>Gia hạn có mất dữ liệu game không?</strong><br>Không — gia hạn cộng thêm hạn vào đúng key cũ, máy và dữ liệu game giữ nguyên. Đừng mua key mới thay cho gia hạn, vì key mới vào máy sẽ xóa dữ liệu của key cũ.</p>
-    <p><strong>Key hết hạn giữa chừng thì sao?</strong><br>Phiên chơi sẽ dừng. Gia hạn ngay trên trang này (kể cả key vừa hết hạn) là chơi tiếp được, dữ liệu vẫn còn nếu gia hạn sớm.</p>
+    <h2 data-i18n="Câu hỏi thường gặp">Câu hỏi thường gặp</h2>
+    <p data-i18n-html="faq1"><strong>Chuyển khoản sai số tiền thì sao?</strong><br>Key chỉ tự cấp khi số tiền khớp đúng từng đồng. Nếu chuyển thiếu/thừa, nhắn Zalo cho shop kèm nội dung chuyển khoản để được hoàn tiền hoặc cấp key tay.</p>
+    <p data-i18n-html="faq2"><strong>Thanh toán xong mà chưa thấy key?</strong><br>Chờ khoảng 1 phút rồi kiểm tra lại ở mục "Tìm lại key" phía trên bằng mã đơn. Quá 15 phút vẫn chưa có thì nhắn Zalo cho shop.</p>
+    <p data-i18n-html="faq3"><strong>Vì sao máy của tôi báo đang bận?</strong><br>Key đi theo máy: mỗi máy chỉ gắn với một key, không có key của bạn thì không ai vào được máy của bạn. Máy báo bận là do key đang được mở ở một tab hoặc thiết bị khác — đóng phiên đó rồi vào lại. Trong lúc chờ, bạn vẫn xem được màn hình máy của mình bằng nút Xem trực tiếp.</p>
+    <p data-i18n-html="faq4"><strong>Gia hạn có mất dữ liệu game không?</strong><br>Không — gia hạn cộng thêm hạn vào đúng key cũ, máy và dữ liệu game giữ nguyên. Đừng mua key mới thay cho gia hạn, vì key mới vào máy sẽ xóa dữ liệu của key cũ.</p>
+    <p data-i18n-html="faq5"><strong>Key hết hạn giữa chừng thì sao?</strong><br>Phiên chơi sẽ dừng. Gia hạn ngay trên trang này (kể cả key vừa hết hạn) là chơi tiếp được, dữ liệu vẫn còn nếu gia hạn sớm.</p>
   </section>
 </main>
+<script src="/lang.js"></script>
+<script src="/status-i18n.js"></script>
 <script src="/status.js"></script>
 </body>
 </html>

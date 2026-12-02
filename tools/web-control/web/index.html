@@ -11,68 +11,71 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="icon" type="image/png" href="/icon-192.png">
-  <title>Điều khiển máy · Ant Container</title>
+  <title data-i18n="Điều khiển máy · Ant Container">Điều khiển máy · Ant Container</title>
   <link rel="stylesheet" href="/control.css">
+  <script src="/lang.js" defer></script>
+  <script src="/control-i18n.js" defer></script>
   <script src="/control.js" defer></script>
 </head>
 <body>
   <main class="shell">
     <header>
-      <h1>Điều khiển máy</h1>
-      <p id="status" class="status" role="status" data-state="waiting">Đang kiểm tra phiên</p>
+      <button id="lang-toggle" type="button" class="lang-toggle" aria-label="Language / Ngôn ngữ"></button>
+      <h1 data-i18n="Điều khiển máy">Điều khiển máy</h1>
+      <p id="status" class="status" role="status" data-state="waiting" data-i18n="Đang kiểm tra phiên">Đang kiểm tra phiên</p>
       <p id="keytime" class="keytime" hidden></p>
-      <p id="keyrenew" class="keyrenew" hidden><a id="keyrenew-link" href="/status" target="_blank" rel="noopener">Key sắp hết hạn — gia hạn ngay để không bị ngắt giữa chừng</a></p>
+      <p id="keyrenew" class="keyrenew" hidden><a id="keyrenew-link" href="/status" target="_blank" rel="noopener" data-i18n="Key sắp hết hạn — gia hạn ngay để không bị ngắt giữa chừng">Key sắp hết hạn — gia hạn ngay để không bị ngắt giữa chừng</a></p>
     </header>
 
     <section class="join" id="join" hidden>
       <form id="join-form">
-        <label for="join-code">Key hoặc mã truy cập của máy</label>
+        <label for="join-code" data-i18n="Key hoặc mã truy cập của máy">Key hoặc mã truy cập của máy</label>
         <div class="join-row">
-          <input id="join-code" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Nhập key đã mua hoặc mã của máy">
-          <button id="join-submit" type="submit">Kết nối</button>
+          <input id="join-code" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Nhập key đã mua hoặc mã của máy" data-i18n-ph="Nhập key đã mua hoặc mã của máy">
+          <button id="join-submit" type="submit" data-i18n="Kết nối">Kết nối</button>
         </div>
         <p id="join-error" class="join-error" role="alert"></p>
       </form>
     </section>
 
     <section class="join" id="open-prompt" hidden>
-      <p id="open-text">Máy của key này đang tắt.</p>
-      <button id="open-button" type="button">Mở máy</button>
+      <p id="open-text" data-i18n="Máy của key này đang tắt.">Máy của key này đang tắt.</p>
+      <button id="open-button" type="button" data-i18n="Mở máy">Mở máy</button>
       <p id="open-error" class="join-error" role="alert"></p>
     </section>
 
     <section class="machines" id="machines" hidden>
       <div class="machines-bar">
-        <div class="machine-tabs" id="machine-tabs" role="tablist" aria-label="Các máy đã thuê"></div>
+        <div class="machine-tabs" id="machine-tabs" role="tablist" aria-label="Các máy đã thuê" data-i18n-aria="Các máy đã thuê"></div>
         <div class="machines-actions">
-          <button id="mode-list" type="button" data-active="true">Danh sách</button>
-          <button id="mode-grid" type="button" data-active="false">Lưới</button>
-          <button id="hub-fullscreen" type="button">Toàn màn hình</button>
-          <button id="hub-disconnect" type="button">Ngắt kết nối</button>
+          <button id="mode-list" type="button" data-active="true" data-i18n="Danh sách">Danh sách</button>
+          <button id="mode-grid" type="button" data-active="false" data-i18n="Lưới">Lưới</button>
+          <button id="hub-fullscreen" type="button" data-i18n="Toàn màn hình">Toàn màn hình</button>
+          <button id="hub-disconnect" type="button" data-i18n="Ngắt kết nối">Ngắt kết nối</button>
         </div>
       </div>
       <div class="stage" id="stage" data-mode="list"></div>
     </section>
 
-    <section class="workspace" id="workspace" aria-label="Màn hình và thao tác điều khiển">
+    <section class="workspace" id="workspace" aria-label="Màn hình và thao tác điều khiển" data-i18n-aria="Màn hình và thao tác điều khiển">
       <div class="display" id="display">
-        <video id="video" autoplay playsinline muted disablepictureinpicture aria-label="Màn hình ảo đang chia sẻ"></video>
-        <img id="frame" draggable="false" alt="Màn hình ảo đang chia sẻ" hidden>
-        <p id="notice" class="notice">Đang chờ hình ảnh từ Ant Container…</p>
+        <video id="video" autoplay playsinline muted disablepictureinpicture aria-label="Màn hình ảo đang chia sẻ" data-i18n-aria="Màn hình ảo đang chia sẻ"></video>
+        <img id="frame" draggable="false" alt="Màn hình ảo đang chia sẻ" data-i18n-alt="Màn hình ảo đang chia sẻ" hidden>
+        <p id="notice" class="notice" data-i18n="Đang chờ hình ảnh từ Ant Container…">Đang chờ hình ảnh từ Ant Container…</p>
       </div>
       <div class="controls">
-        <button id="back" type="button" disabled><span aria-hidden="true">←</span> Quay lại</button>
-        <button id="fullscreen" type="button">Toàn màn hình</button>
+        <button id="back" type="button" disabled><span aria-hidden="true">←</span> <span data-i18n="Quay lại">Quay lại</span></button>
+        <button id="fullscreen" type="button" data-i18n="Toàn màn hình">Toàn màn hình</button>
         <div class="xep-gach" id="xep-gach" hidden>
-          <button id="xep-gach-toggle" type="button" aria-describedby="xep-gach-status" disabled>Bật Auto Xếp Gạch</button>
-          <span id="xep-gach-status" role="status">Đang đọc trạng thái…</span>
+          <button id="xep-gach-toggle" type="button" aria-describedby="xep-gach-status" disabled data-i18n="Bật Auto Xếp Gạch">Bật Auto Xếp Gạch</button>
+          <span id="xep-gach-status" role="status" data-i18n="Đang đọc trạng thái…">Đang đọc trạng thái…</span>
         </div>
-        <button id="disconnect" type="button" disabled>Ngắt kết nối</button>
-        <button id="report" type="button">Báo lỗi cho shop</button>
+        <button id="disconnect" type="button" disabled data-i18n="Ngắt kết nối">Ngắt kết nối</button>
+        <button id="report" type="button" data-i18n="Báo lỗi cho shop">Báo lỗi cho shop</button>
       </div>
-      <p class="kb-hint">Gõ bàn phím là chữ vào thẳng game · Trên điện thoại: giữ màn hình nửa giây để bật bàn phím</p>
+      <p class="kb-hint" data-i18n="Gõ bàn phím là chữ vào thẳng game · Trên điện thoại: giữ màn hình nửa giây để bật bàn phím">Gõ bàn phím là chữ vào thẳng game · Trên điện thoại: giữ màn hình nửa giây để bật bàn phím</p>
       <input id="kb-catcher" type="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-hidden="true" tabindex="-1">
-      <button id="fs-menu" type="button" aria-label="Hiện hoặc ẩn thanh điều khiển">•••</button>
+      <button id="fs-menu" type="button" aria-label="Hiện hoặc ẩn thanh điều khiển" data-i18n-aria="Hiện hoặc ẩn thanh điều khiển">•••</button>
     </section>
   </main>
 </body>

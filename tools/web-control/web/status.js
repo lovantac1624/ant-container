@@ -36,7 +36,7 @@ document.getElementById("buy-close").addEventListener("click", () => { buyModal.
 buyModal.addEventListener("click", (event) => { if (event.target === buyModal) buyModal.hidden = true; });
 document.addEventListener("keydown", (event) => { if (event.key === "Escape") buyModal.hidden = true; });
 
-const STATE_LABEL = { free: "Đang trống — thuê là chơi ngay", busy: "Đang có người chơi", rented: "Đã có người thuê", off: "Đang tắt — mua key vẫn mở từ xa được" };
+const STATE_LABEL = { free: t("Đang trống — thuê là chơi ngay"), busy: t("Đang có người chơi"), rented: t("Đã có người thuê"), off: t("Đang tắt — mua key vẫn mở từ xa được") };
 
 // Buy-modal choices: with online payment configured, the packages
 // are the tappable chips; otherwise each free-text price line is.
@@ -60,7 +60,7 @@ function openBuy() {
   renewMode = false;
   renewKeyValue = "";
   renewMachines = 0;
-  buyTitle.textContent = "Mua key";
+  buyTitle.textContent = t("Mua key");
   shopRenewWrap.hidden = true;
   buyModal.hidden = false;
   refresh();
@@ -70,7 +70,7 @@ function openRenew(prefill = "") {
   renewMode = true;
   renewKeyValue = "";
   renewMachines = 0;
-  buyTitle.textContent = "Gia hạn key";
+  buyTitle.textContent = t("Gia hạn key");
   shopRenewWrap.hidden = false;
   shopRenewKey.value = prefill;
   shopRenewInfo.textContent = "";
@@ -84,11 +84,11 @@ async function checkRenewKey() {
   renewKeyValue = "";
   renewMachines = 0;
   if (!keyValue) {
-    shopRenewInfo.textContent = "Nhập key trước đã.";
+    shopRenewInfo.textContent = t("Nhập key trước đã.");
     refresh();
     return;
   }
-  shopRenewInfo.textContent = "Đang kiểm tra…";
+  shopRenewInfo.textContent = t("Đang kiểm tra…");
   try {
     const response = await fetch("/api/shop/renew-info", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -97,20 +97,20 @@ async function checkRenewKey() {
     const data = await response.json();
     if (!response.ok) {
       shopRenewInfo.textContent = response.status === 403
-        ? "Key đã bị thu hồi — không gia hạn được. Liên hệ shop để được hỗ trợ."
+        ? t("Key đã bị thu hồi — không gia hạn được. Liên hệ shop để được hỗ trợ.")
         : response.status === 429
-          ? "Thử sai quá nhiều lần — chờ ít phút rồi thử lại."
-          : "Không tìm thấy key này — kiểm tra lại các ký tự đã nhập.";
+          ? t("Thử sai quá nhiều lần — chờ ít phút rồi thử lại.")
+          : t("Không tìm thấy key này — kiểm tra lại các ký tự đã nhập.");
       refresh();
       return;
     }
     renewKeyValue = keyValue;
     renewMachines = data.machines ?? 1;
     shopRenewInfo.textContent = data.status === "active"
-      ? `Key có ${renewMachines} máy · còn hạn đến ${new Date(data.expiresAt).toLocaleString("vi-VN")}. Chọn gói để cộng thêm hạn — máy và dữ liệu game giữ nguyên.`
-      : `Key có ${renewMachines} máy · đã hết hạn. Chọn gói để gia hạn — máy và dữ liệu game giữ nguyên.`;
+      ? t("Key có {0} máy · còn hạn đến {1}. Chọn gói để cộng thêm hạn — máy và dữ liệu game giữ nguyên.", renewMachines, new Date(data.expiresAt).toLocaleString(antLocale()))
+      : t("Key có {0} máy · đã hết hạn. Chọn gói để gia hạn — máy và dữ liệu game giữ nguyên.", renewMachines);
   } catch {
-    shopRenewInfo.textContent = "Không kiểm tra được key lúc này — thử lại sau.";
+    shopRenewInfo.textContent = t("Không kiểm tra được key lúc này — thử lại sau.");
   }
   refresh();
 }
@@ -181,7 +181,7 @@ function renderBuyChoices(shop) {
       const chip = document.createElement("button");
       chip.type = "button";
       chip.className = "chip";
-      chip.textContent = `${count} máy`;
+      chip.textContent = t("{0} máy", count);
       chip.dataset.active = buyMachines === count ? "true" : "false";
       chip.addEventListener("click", () => {
         buyMachines = count;
@@ -193,8 +193,8 @@ function renderBuyChoices(shop) {
   shopMachinesWrap.hidden = renewMode || (!shopMachines.children.length && machinesLeft !== 0);
   shopMachinesLeft.textContent = machinesLeft == null ? ""
     : machinesLeft > 0
-      ? `Còn ${machinesLeft} máy chưa có người thuê`
-      : "Đã hết máy chưa có người thuê — quay lại sau hoặc liên hệ shop nhé.";
+      ? t("Còn {0} máy chưa có người thuê", machinesLeft)
+      : t("Đã hết máy chưa có người thuê — quay lại sau hoặc liên hệ shop nhé.");
   document.getElementById("shop-waitlist").hidden = renewMode || machinesLeft !== 0;
   shopPackagesLabel.hidden = !shopPackages.children.length;
   shopPay.hidden = !(shop.online || shop.paypalOnline);
@@ -206,13 +206,13 @@ function renderBuyChoices(shop) {
   shopPaypalButton.disabled = payBlocked;
   shopPayButton.hidden = !shop.online;
   shopPayButton.textContent = buyPkg
-    ? `Thanh toán VietQR — ${fmtVND(scaledVND(buyPkg))}`
-    : "Thanh toán VietQR";
+    ? t("Thanh toán VietQR — {0}", fmtVND(scaledVND(buyPkg)))
+    : t("Thanh toán VietQR");
   // PayPal shows from the start, like VietQR; it hides only when
   // the picked package has no USD price.
   shopPaypalButton.hidden = !shop.paypalOnline || (buyPkg && !buyPkg.usdText);
   shopPaypalButton.textContent = buyPkg?.usdText
-    ? `Pay with PayPal — ${fmtUSD(scaledUSD(buyPkg))}`
+    ? t("Pay with PayPal — {0}", fmtUSD(scaledUSD(buyPkg)))
     : "Pay with PayPal";
 }
 
@@ -228,7 +228,7 @@ function showOrder(id, checkoutUrl) {
   shopKey.hidden = true;
   shopOrderLinkRow.hidden = false;
   if (checkoutUrl) shopOrderLink.href = checkoutUrl;
-  shopOrderStatus.textContent = "Đang chờ thanh toán…";
+  shopOrderStatus.textContent = t("Đang chờ thanh toán…");
   clearInterval(orderTimer);
   orderTimer = setInterval(pollOrder, 3000);
   pollOrder();
@@ -243,9 +243,9 @@ async function pollOrder() {
     if (data.status === "paid") {
       clearInterval(orderTimer);
       localStorage.removeItem("ant-order");
-      shopKeyTitle.textContent = data.renewal ? "Gia hạn thành công!" : "Thanh toán thành công!";
+      shopKeyTitle.textContent = data.renewal ? t("Gia hạn thành công!") : t("Thanh toán thành công!");
       shopOrderStatus.textContent = data.renewal && data.keyExpiresAt
-        ? `Hạn mới của key đến ${new Date(data.keyExpiresAt).toLocaleString("vi-VN")}`
+        ? t("Hạn mới của key đến {0}", new Date(data.keyExpiresAt).toLocaleString(antLocale()))
         : "";
       shopOrderLinkRow.hidden = true;
       shopKey.hidden = false;
@@ -254,7 +254,7 @@ async function pollOrder() {
     } else if (data.status === "expired") {
       clearInterval(orderTimer);
       localStorage.removeItem("ant-order");
-      shopOrderStatus.textContent = "Đơn đã hết hạn — chọn gói rồi bấm nút thanh toán để tạo đơn mới.";
+      shopOrderStatus.textContent = t("Đơn đã hết hạn — chọn gói rồi bấm nút thanh toán để tạo đơn mới.");
     } else if (data.checkoutUrl) {
       shopOrderLink.href = data.checkoutUrl;
     }
@@ -263,11 +263,11 @@ async function pollOrder() {
 
 async function payWith(gateway) {
   if (!buyPkg) {
-    shopPayHint.textContent = "Chọn gói trước đã.";
+    shopPayHint.textContent = t("Chọn gói trước đã.");
     return;
   }
   if (renewMode && !renewKeyValue) {
-    shopPayHint.textContent = "Nhập key rồi bấm Kiểm tra trước đã.";
+    shopPayHint.textContent = t("Nhập key rồi bấm Kiểm tra trước đã.");
     return;
   }
   shopPayHint.textContent = "";
@@ -293,11 +293,11 @@ async function payWith(gateway) {
       // explain it in the buyer's words and refresh the picker.
       if (data.machinesLeft != null) {
         shopPayHint.textContent = data.machinesLeft > 0
-          ? `Chỉ còn ${data.machinesLeft} máy chưa có người thuê — giảm số máy rồi thử lại.`
-          : "Đã hết máy chưa có người thuê — quay lại sau hoặc liên hệ shop nhé.";
+          ? t("Chỉ còn {0} máy chưa có người thuê — giảm số máy rồi thử lại.", data.machinesLeft)
+          : t("Đã hết máy chưa có người thuê — quay lại sau hoặc liên hệ shop nhé.");
         refresh();
       } else {
-        shopPayHint.textContent = "Không tạo được đơn, thử lại sau.";
+        shopPayHint.textContent = t("Không tạo được đơn, thử lại sau.");
       }
       shopPayButton.disabled = false;
       shopPaypalButton.disabled = false;
@@ -308,7 +308,7 @@ async function payWith(gateway) {
     if (payTab) payTab.location = data.checkoutUrl;
   } catch {
     payTab?.close();
-    shopPayHint.textContent = "Không tạo được đơn, thử lại sau.";
+    shopPayHint.textContent = t("Không tạo được đơn, thử lại sau.");
   }
   shopPayButton.disabled = false;
   shopPaypalButton.disabled = false;
@@ -319,8 +319,8 @@ shopPaypalButton.addEventListener("click", () => payWith("paypal"));
 
 shopKeyCopy.addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(shopKeyCode.textContent); } catch { /* the key stays visible to copy by hand */ }
-  shopKeyCopy.textContent = "Đã chép ✓";
-  setTimeout(() => { shopKeyCopy.textContent = "Sao chép key"; }, 2000);
+  shopKeyCopy.textContent = t("Đã chép ✓");
+  setTimeout(() => { shopKeyCopy.textContent = t("Sao chép key"); }, 2000);
 });
 
 // Coming back from the PayOS page (or reloading mid-payment)
@@ -351,16 +351,16 @@ async function refresh() {
       shopContact.hidden = false;
       if (/^https?:\/\//.test(shop.contact)) {
         shopContact.href = shop.contact;
-        shopContact.textContent = "Liên hệ mua key";
+        shopContact.textContent = t("Liên hệ mua key");
       } else {
         shopContact.removeAttribute("href");
-        shopContact.textContent = `Liên hệ mua key: ${shop.contact}`;
+        shopContact.textContent = t("Liên hệ mua key: {0}", shop.contact);
       }
     } else {
       shopContact.hidden = true;
     }
     hostNote.textContent = data.hostOnline
-      ? "Máy đang tắt vẫn mở từ xa được ngay sau khi bạn nhập key."
+      ? t("Máy đang tắt vẫn mở từ xa được ngay sau khi bạn nhập key.")
       : "";
     machinesList.replaceChildren();
     machinesEmpty.hidden = (data.regions ?? []).length > 0;
@@ -372,7 +372,7 @@ async function refresh() {
       const text = document.createElement("span");
       const name = document.createElement("span");
       name.className = "machine-name";
-      name.textContent = `${region.name ? `${region.name} · ` : ""}Máy ${region.region}`;
+      name.textContent = region.name ? t("{0} · Máy {1}", region.name, region.region) : t("Máy {0}", region.region);
       const state = document.createElement("span");
       state.className = "machine-state";
       state.textContent = STATE_LABEL[region.state] ?? region.state;
@@ -392,26 +392,26 @@ const keyInput = document.getElementById("key-check-input");
 const keyResult = document.getElementById("key-check-result");
 
 function formatDuration(ms) {
-  if (!Number.isFinite(ms) || ms <= 0) return "0 phút";
+  if (!Number.isFinite(ms) || ms <= 0) return fmtUnit(0, "phút", "minute");
   const totalMinutes = Math.floor(ms / 60_000);
   const days = Math.floor(totalMinutes / 1440);
   const hours = Math.floor((totalMinutes % 1440) / 60);
   const minutes = totalMinutes % 60;
   const parts = [];
-  if (days > 0) parts.push(`${days} ngày`);
-  if (hours > 0) parts.push(`${hours} giờ`);
-  if (minutes > 0 || parts.length === 0) parts.push(`${minutes} phút`);
+  if (days > 0) parts.push(fmtUnit(days, "ngày", "day"));
+  if (hours > 0) parts.push(fmtUnit(hours, "giờ", "hour"));
+  if (minutes > 0 || parts.length === 0) parts.push(fmtUnit(minutes, "phút", "minute"));
   return parts.join(" ");
 }
 
 function keyErrorText(status, body) {
-  if (status === 404) return "Không tìm thấy key này — kiểm tra lại các ký tự đã nhập.";
-  if (status === 429) return "Thử sai quá nhiều lần — chờ ít phút rồi thử lại.";
+  if (status === 404) return t("Không tìm thấy key này — kiểm tra lại các ký tự đã nhập.");
+  if (status === 429) return t("Thử sai quá nhiều lần — chờ ít phút rồi thử lại.");
   if (status === 403) {
-    if (body.includes("revoked")) return "Key này đã bị thu hồi.";
-    return "Key này đã hết hạn.";
+    if (body.includes("revoked")) return t("Key này đã bị thu hồi.");
+    return t("Key này đã hết hạn.");
   }
-  return "Không kiểm tra được key lúc này — thử lại sau.";
+  return t("Không kiểm tra được key lúc này — thử lại sau.");
 }
 
 // renewShortcut is the "renew this key" link offered wherever a
@@ -421,7 +421,7 @@ function renewShortcut(keyValue) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "chip";
-  button.textContent = "Gia hạn key này";
+  button.textContent = t("Gia hạn key này");
   button.addEventListener("click", () => openRenew(keyValue.toUpperCase().replace(/-/g, "")));
   return button;
 }
@@ -436,10 +436,10 @@ keyForm.addEventListener("submit", async (event) => {
   keyResult.replaceChildren();
   const note = document.createElement("p");
   note.className = "muted";
-  note.textContent = "Đang kiểm tra…";
+  note.textContent = t("Đang kiểm tra…");
   keyResult.append(note);
   if (!keyValue) {
-    note.textContent = "Hãy nhập key trước đã.";
+    note.textContent = t("Hãy nhập key trước đã.");
     note.className = "error";
     return;
   }
@@ -461,12 +461,12 @@ keyForm.addEventListener("submit", async (event) => {
     const summary = document.createElement("p");
     const remaining = (data.keyExpiresAt ?? 0) - Date.now();
     const until = new Date(data.keyExpiresAt ?? 0);
-    summary.textContent = `Key còn hạn ${formatDuration(remaining)} (đến ${until.toLocaleString("vi-VN")})`;
+    summary.textContent = t("Key còn hạn {0} (đến {1})", formatDuration(remaining), until.toLocaleString(antLocale()));
     keyResult.append(summary);
     if (!data.hostOnline) {
       const offline = document.createElement("p");
       offline.className = "muted";
-      offline.textContent = "Điện thoại cho thuê đang mất kết nối — các máy sẽ mở lại khi máy chủ kết nối trở lại.";
+      offline.textContent = t("Điện thoại cho thuê đang mất kết nối — các máy sẽ mở lại khi máy chủ kết nối trở lại.");
       keyResult.append(offline);
     }
     const list = document.createElement("ul");
@@ -478,12 +478,12 @@ keyForm.addEventListener("submit", async (event) => {
       const text = document.createElement("span");
       const name = document.createElement("span");
       name.className = "machine-name";
-      name.textContent = `${region.name ? `${region.name} · ` : ""}Máy ${region.region}`;
+      name.textContent = region.name ? t("{0} · Máy {1}", region.name, region.region) : t("Máy {0}", region.region);
       const state = document.createElement("span");
       state.className = "machine-state";
       state.textContent = !region.live
-        ? (data.hostOnline ? "Đang tắt — mở từ xa được khi vào chơi" : "Đang tắt")
-        : (region.busy ? "Đang có người chơi" : "Đang trống — vào chơi ngay");
+        ? (data.hostOnline ? t("Đang tắt — mở từ xa được khi vào chơi") : t("Đang tắt"))
+        : (region.busy ? t("Đang có người chơi") : t("Đang trống — vào chơi ngay"));
       text.append(name, state);
       item.append(dot, text);
       list.append(item);
@@ -492,12 +492,12 @@ keyForm.addEventListener("submit", async (event) => {
     const play = document.createElement("p");
     const playLink = document.createElement("a");
     playLink.href = `/#k=${encodeURIComponent(keyValue)}`;
-    playLink.textContent = "Vào chơi với key này";
+    playLink.textContent = t("Vào chơi với key này");
     play.append(playLink, " · ", renewShortcut(keyValue));
     keyResult.append(play);
   } catch {
     if (seq !== keyCheckSeq) return;
-    note.textContent = "Không kiểm tra được key lúc này — thử lại sau.";
+    note.textContent = t("Không kiểm tra được key lúc này — thử lại sau.");
     note.className = "error";
     if (!keyResult.contains(note)) keyResult.append(note);
   }
@@ -515,7 +515,7 @@ findKeyForm.addEventListener("submit", async (event) => {
   findKeyResult.hidden = false;
   findKeyResult.replaceChildren();
   const note = document.createElement("p");
-  note.textContent = "Đang tìm…";
+  note.textContent = t("Đang tìm…");
   findKeyResult.append(note);
   try {
     const response = await fetch("/api/shop/find-key", {
@@ -526,25 +526,25 @@ findKeyForm.addEventListener("submit", async (event) => {
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       note.textContent = response.status === 429
-        ? "Thử sai quá nhiều lần — chờ ít phút rồi thử lại."
-        : "Không tìm thấy đơn này — kiểm tra lại mã trong nội dung chuyển khoản.";
+        ? t("Thử sai quá nhiều lần — chờ ít phút rồi thử lại.")
+        : t("Không tìm thấy đơn này — kiểm tra lại mã trong nội dung chuyển khoản.");
       return;
     }
     if (data.status === "paid" && data.key) {
-      note.textContent = data.renewal ? "Đơn gia hạn đã xong — key của bạn vẫn là: " : "Key của bạn: ";
+      note.textContent = data.renewal ? t("Đơn gia hạn đã xong — key của bạn vẫn là: ") : t("Key của bạn: ");
       const codeEl = document.createElement("code");
       codeEl.textContent = data.key;
       const play = document.createElement("a");
       play.href = `/#k=${encodeURIComponent(data.key.replace(/-/g, ""))}`;
-      play.textContent = "Vào chơi ngay";
+      play.textContent = t("Vào chơi ngay");
       findKeyResult.append(codeEl, document.createElement("br"), play);
     } else if (data.status === "pending") {
-      note.textContent = "Đơn này chưa thanh toán xong — trả xong quay lại đây tìm tiếp nhé.";
+      note.textContent = t("Đơn này chưa thanh toán xong — trả xong quay lại đây tìm tiếp nhé.");
     } else {
-      note.textContent = "Đơn này đã hết hạn mà chưa thanh toán — tạo đơn mới để mua nhé.";
+      note.textContent = t("Đơn này đã hết hạn mà chưa thanh toán — tạo đơn mới để mua nhé.");
     }
   } catch {
-    note.textContent = "Không tìm được lúc này — thử lại sau.";
+    note.textContent = t("Không tìm được lúc này — thử lại sau.");
   }
 });
 
@@ -555,7 +555,7 @@ const waitlistHint = document.getElementById("waitlist-hint");
 waitlistJoin.addEventListener("click", async () => {
   const contact = waitlistContact.value.trim();
   if (contact.length < 3) {
-    waitlistHint.textContent = "Nhập số điện thoại hoặc Zalo trước đã.";
+    waitlistHint.textContent = t("Nhập số điện thoại hoặc Zalo trước đã.");
     return;
   }
   waitlistJoin.disabled = true;
@@ -566,10 +566,10 @@ waitlistJoin.addEventListener("click", async () => {
       body: JSON.stringify({ contact }),
     });
     waitlistHint.textContent = response.ok
-      ? "Đã ghi vào danh sách chờ — có máy trống shop sẽ nhắn bạn ngay."
-      : "Không đăng ký được, thử lại sau.";
+      ? t("Đã ghi vào danh sách chờ — có máy trống shop sẽ nhắn bạn ngay.")
+      : t("Không đăng ký được, thử lại sau.");
   } catch {
-    waitlistHint.textContent = "Không đăng ký được, thử lại sau.";
+    waitlistHint.textContent = t("Không đăng ký được, thử lại sau.");
   }
   waitlistJoin.disabled = false;
 });
