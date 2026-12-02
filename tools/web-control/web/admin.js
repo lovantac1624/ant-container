@@ -66,7 +66,13 @@ const usageCount = document.getElementById("usage-count");
 const tabButtons = document.querySelectorAll(".tab");
 const tabManage = document.getElementById("tab-manage");
 const tabRegions = document.getElementById("tab-regions");
+const tabOrders = document.getElementById("tab-orders");
 const tabUsage = document.getElementById("tab-usage");
+const ordersBody = document.getElementById("orders-body");
+const ordersEmpty = document.getElementById("orders-empty");
+const ordersSummary = document.getElementById("orders-summary");
+const unfulfilledList = document.getElementById("unfulfilled-list");
+const unfulfilledEmpty = document.getElementById("unfulfilled-empty");
 const exportButton = document.getElementById("export-keys");
 
 const STATUS_LABEL = { active: "Đang hiệu lực", expired: "Hết hạn", revoked: "Đã thu hồi" };
@@ -175,10 +181,82 @@ for (const button of tabButtons) {
     }
     tabManage.hidden = activeTab !== "manage";
     tabRegions.hidden = activeTab !== "regions";
+    tabOrders.hidden = activeTab !== "orders";
     tabUsage.hidden = activeTab !== "usage";
     if (activeTab === "regions") refreshRegions().catch(() => {});
+    if (activeTab === "orders") refreshOrders().catch(() => {});
     if (activeTab === "usage") refreshUsage().catch(() => {});
   });
+}
+
+// The orders tab: recent orders with a small revenue summary, and
+// the paid-but-unfulfilled payments (wrong amount, or paid too
+// late) that need a manual refund.
+const ORDER_STATUS_LABEL = { pending: "Đang chờ trả", paid: "Đã trả", expired: "Hết hạn" };
+async function refreshOrders() {
+  const data = await api("/api/admin/orders").catch(() => ({ orders: [], unfulfilled: [] }));
+  const orders = data.orders ?? [];
+  ordersBody.replaceChildren();
+  ordersEmpty.hidden = orders.length > 0;
+  const dayAgo = Date.now() - 24 * 3600 * 1000;
+  const weekAgo = Date.now() - 7 * 24 * 3600 * 1000;
+  let dayVND = 0, weekVND = 0, dayUSD = 0, weekUSD = 0;
+  for (const order of orders) {
+    if (order.status === "paid" && order.paidAt) {
+      const usd = order.gateway === "paypal";
+      if (order.paidAt >= weekAgo) { if (usd) weekUSD += order.amount; else weekVND += order.amount; }
+      if (order.paidAt >= dayAgo) { if (usd) dayUSD += order.amount; else dayVND += order.amount; }
+    }
+    const row = document.createElement("tr");
+    const cells = [
+      order.id,
+      order.packageLabel + (order.renewal ? " (gia hạn)" : ""),
+      order.amountText,
+      String(order.machines),
+      ORDER_STATUS_LABEL[order.status] ?? order.status,
+      order.key ?? "—",
+      fmtTime(order.createdAt),
+    ];
+    for (const text of cells) {
+      const td = document.createElement("td");
+      td.textContent = text;
+      row.append(td);
+    }
+    const refundCell = document.createElement("td");
+    if (order.refunded) {
+      refundCell.textContent = "Đã hoàn";
+    } else if (order.status !== "paid") {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "secondary";
+      button.textContent = "Đánh dấu đã hoàn tiền";
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          await api(`/api/admin/orders/${encodeURIComponent(order.id)}/refund`, {
+            method: "POST", body: JSON.stringify({ refunded: true }),
+          });
+          refreshOrders().catch(() => {});
+        } catch { button.disabled = false; }
+      });
+      refundCell.append(button);
+    }
+    row.append(refundCell);
+    ordersBody.append(row);
+  }
+  const money = (vnd, usd) => `${vnd.toLocaleString("vi-VN")}đ${usd ? ` + $${(usd / 100).toFixed(2)}` : ""}`;
+  ordersSummary.textContent = `Doanh thu 24 giờ: ${money(dayVND, dayUSD)} · 7 ngày: ${money(weekVND, weekUSD)} (tính trên 100 đơn gần nhất)`;
+  const unfulfilled = data.unfulfilled ?? [];
+  unfulfilledList.replaceChildren();
+  unfulfilledEmpty.hidden = unfulfilled.length > 0;
+  for (const entry of unfulfilled) {
+    const item = document.createElement("li");
+    const reason = entry.reason === "amount_mismatch"
+      ? `sai số tiền (nhận ${Number(entry.amount ?? 0).toLocaleString("vi-VN")}đ, đúng phải ${Number(entry.expected ?? 0).toLocaleString("vi-VN")}đ)`
+      : "chuyển quá trễ so với hạn đơn";
+    item.textContent = `${fmtTime(entry.at)} — đơn ${entry.orderId ?? "?"}: ${reason}`;
+    unfulfilledList.append(item);
+  }
 }
 
 // The region board lives in its own tab (like the usage journal):
@@ -238,6 +316,7 @@ async function refresh() {
     api("/api/admin/overview").catch(() => null),
   ]);
   if (activeTab === "regions") refreshRegions().catch(() => {});
+  if (activeTab === "orders") refreshOrders().catch(() => {});
   if (activeTab === "usage") refreshUsage().catch(() => {});
   if (overview) {
     overviewEl.textContent =
@@ -245,6 +324,15 @@ async function refresh() {
       ` — Máy đang mở: ${overview.regionsLive ?? 0} · Đang có khách chơi: ${overview.regionsBusy ?? 0}` +
       ` — Điện thoại: ${overview.hostOnline ? "đang liên lạc với máy chủ" : "MẤT LIÊN LẠC với máy chủ"}`;
   }
+  // Keys about to lapse are the cheapest customers to keep: list
+  // them here so the owner can nudge them on Zalo before they go.
+  const expiringEl = document.getElementById("expiring");
+  const soon = keys.filter(entry => entry.status === "active"
+    && entry.expiresAt > Date.now() && entry.expiresAt - Date.now() < 24 * 3600 * 1000);
+  expiringEl.textContent = soon.length
+    ? "Sắp hết hạn (<24h): " + soon.map(entry =>
+      `${entry.key}${entry.note ? ` (${entry.note})` : ""} — ${fmtTime(entry.expiresAt)}`).join(" · ")
+    : "";
   // The 10 s auto-refresh rebuilds this table; without this, a
   // half-typed extend value (and the focus) is wiped back to the
   // 30-day default, and clicking Gia hạn on the rebuilt row would

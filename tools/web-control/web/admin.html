@@ -25,6 +25,7 @@
   <nav class="tabs">
     <button type="button" class="tab active" data-tab="manage">Quản lý</button>
     <button type="button" class="tab" data-tab="regions">Tất cả máy</button>
+    <button type="button" class="tab" data-tab="orders">Đơn hàng</button>
     <button type="button" class="tab" data-tab="usage">Nhật ký sử dụng</button>
   </nav>
 
@@ -32,6 +33,7 @@
   <section class="card">
     <h2>Tổng quan</h2>
     <p id="overview">Đang tải…</p>
+    <p id="expiring" class="muted"></p>
   </section>
 
   <section class="card">
@@ -93,6 +95,28 @@
         <iframe id="region-viewer-frame" title="Màn ảo của máy" allow="autoplay; fullscreen"></iframe>
       </div>
     </div>
+  </section>
+  </div>
+
+  <div id="tab-orders" hidden>
+  <section class="card">
+    <h2>Tiền vào nhưng chưa cấp key</h2>
+    <p class="muted">Khách chuyển sai số tiền hoặc chuyển quá trễ — tiền đã vào tài khoản nhưng key không tự cấp. Hoàn tiền cho khách xong thì đánh dấu ở cột đơn hàng bên dưới.</p>
+    <ul id="unfulfilled-list" class="usage-scroll"></ul>
+    <p id="unfulfilled-empty" class="muted">Không có khoản nào.</p>
+  </section>
+  <section class="card">
+    <h2>Đơn hàng gần đây</h2>
+    <p id="orders-summary" class="muted"></p>
+    <div class="keys-scroll">
+    <table>
+      <thead>
+        <tr><th>Mã đơn</th><th>Gói</th><th>Số tiền</th><th>Máy</th><th>Trạng thái</th><th>Key</th><th>Tạo lúc</th><th>Hoàn tiền</th></tr>
+      </thead>
+      <tbody id="orders-body"></tbody>
+    </table>
+    </div>
+    <p id="orders-empty" class="muted">Chưa có đơn nào.</p>
   </section>
   </div>
 

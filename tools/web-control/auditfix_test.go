@@ -90,3 +90,36 @@ func TestPayOSLateWebhookGrace(t *testing.T) {
 		t.Fatal("order past the grace window was fulfilled")
 	}
 }
+
+// The admin orders tab lists orders, and the refund mark persists
+// on the order so a hand-refunded payment stays visibly settled.
+func TestAdminOrdersAndRefund(t *testing.T) {
+	r := keyRelay(t)
+	r.orders = loadOrderStore(t.TempDir() + "/ant-orders.json")
+	h := r.handler()
+	order := &shopOrder{ID: "ADMINORD01", OrderCode: 777, PackageLabel: "Gói ngày",
+		Amount: 15000, Machines: 1, Status: orderExpired, DurValue: 1, DurUnit: "days",
+		CreatedAt: time.Now()}
+	r.orders.mu.Lock()
+	r.orders.byID[order.ID] = order
+	r.orders.byCode[order.OrderCode] = order
+	r.orders.saveLocked()
+	r.orders.mu.Unlock()
+
+	w := roomRequest(t, h, "GET", "/api/admin/orders", r.publisherKey, "", nil, http.StatusOK)
+	body := decodeBody(t, w)
+	orders := body["orders"].([]any)
+	if len(orders) != 1 || orders[0].(map[string]any)["id"] != "ADMINORD01" {
+		t.Fatalf("admin orders = %v", body)
+	}
+	roomRequest(t, h, "POST", "/api/admin/orders/ADMINORD01/refund", r.publisherKey, "",
+		map[string]any{"refunded": true}, http.StatusOK)
+	r.orders.mu.Lock()
+	refunded := r.orders.byID["ADMINORD01"].Refunded
+	r.orders.mu.Unlock()
+	if !refunded {
+		t.Fatal("refund mark did not persist")
+	}
+	// No admin key, no list.
+	roomRequest(t, h, "GET", "/api/admin/orders", "", "", nil, http.StatusUnauthorized)
+}

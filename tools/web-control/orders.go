@@ -160,12 +160,16 @@ type shopOrder struct {
 	// RenewKeyID marks a renewal order: fulfillment extends this
 	// existing key instead of issuing a new one, so the buyer keeps
 	// their machines and game data.
-	RenewKeyID string    `json:"renewKeyId,omitempty"`
-	DurValue   float64   `json:"durValue"`
-	DurUnit    string    `json:"durUnit"`
-	ClientIP   string    `json:"clientIp,omitempty"`
-	CreatedAt  time.Time `json:"createdAt"`
-	PaidAt     time.Time `json:"paidAt,omitempty"`
+	RenewKeyID string  `json:"renewKeyId,omitempty"`
+	DurValue   float64 `json:"durValue"`
+	DurUnit    string  `json:"durUnit"`
+	ClientIP   string  `json:"clientIp,omitempty"`
+	// Refunded marks an order whose money the owner has returned
+	// by hand (a payment that never earned a key); set from the
+	// admin orders tab.
+	Refunded  bool      `json:"refunded,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+	PaidAt    time.Time `json:"paidAt,omitempty"`
 }
 
 type orderStore struct {
@@ -760,4 +764,99 @@ func (r *relay) fulfillOrderLocked(order *shopOrder, note string) error {
 	r.recordUsage("order_paid", map[string]any{"order": order.ID, "gateway": order.Gateway,
 		"machines": order.Machines, "amount": order.Amount, "key": created.Key})
 	return nil
+}
+
+// adminOrders feeds the admin page's orders tab: recent orders
+// (newest first) plus the journal's paid-but-unfulfilled payments,
+// so money that arrived without earning a key is visible — and
+// markable as refunded — instead of living only in the server log.
+func (r *relay) adminOrders(w http.ResponseWriter, q *http.Request) {
+	if !r.adminAuthorized(q) {
+		http.Error(w, "publisher key rejected", http.StatusUnauthorized)
+		return
+	}
+	type orderView struct {
+		ID           string `json:"id"`
+		Gateway      string `json:"gateway"`
+		PackageLabel string `json:"packageLabel"`
+		Amount       int64  `json:"amount"`
+		AmountText   string `json:"amountText"`
+		Machines     int    `json:"machines"`
+		Status       string `json:"status"`
+		Renewal      bool   `json:"renewal,omitempty"`
+		Key          string `json:"key,omitempty"`
+		Refunded     bool   `json:"refunded,omitempty"`
+		CreatedAt    int64  `json:"createdAt"`
+		PaidAt       int64  `json:"paidAt,omitempty"`
+	}
+	views := []orderView{}
+	if r.orders != nil {
+		r.orders.mu.Lock()
+		sorted := make([]*shopOrder, 0, len(r.orders.byID))
+		for _, order := range r.orders.byID {
+			sorted = append(sorted, order)
+		}
+		sort.Slice(sorted, func(i, j int) bool { return sorted[i].CreatedAt.After(sorted[j].CreatedAt) })
+		for _, order := range sorted {
+			if len(views) >= 100 {
+				break
+			}
+			gateway := order.Gateway
+			if gateway == "" {
+				gateway = "payos"
+			}
+			amountText := formatVND(order.Amount)
+			if gateway == "paypal" {
+				amountText = formatUSD(order.Amount)
+			}
+			view := orderView{
+				ID: order.ID, Gateway: gateway, PackageLabel: order.PackageLabel,
+				Amount: order.Amount, AmountText: amountText, Machines: order.Machines,
+				Status: order.Status, Renewal: order.RenewKeyID != "", Key: order.Key,
+				Refunded: order.Refunded, CreatedAt: order.CreatedAt.UnixMilli(),
+			}
+			if !order.PaidAt.IsZero() {
+				view.PaidAt = order.PaidAt.UnixMilli()
+			}
+			views = append(views, view)
+		}
+		r.orders.mu.Unlock()
+	}
+	unfulfilled := []map[string]any{}
+	for _, entry := range r.recentUsage(1000) {
+		if entry["event"] == "paid_unfulfilled" {
+			unfulfilled = append(unfulfilled, entry)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"orders": views, "unfulfilled": unfulfilled})
+}
+
+// adminOrderRefund marks (or unmarks) an order as refunded by
+// hand — the closing step for a paid-but-unfulfilled payment once
+// the owner has returned the money outside the shop.
+func (r *relay) adminOrderRefund(w http.ResponseWriter, q *http.Request) {
+	if !r.adminAuthorized(q) {
+		http.Error(w, "publisher key rejected", http.StatusUnauthorized)
+		return
+	}
+	var body struct {
+		Refunded bool `json:"refunded"`
+	}
+	if !decodeJSON(w, q, &body) {
+		return
+	}
+	id := q.PathValue("id")
+	r.orders.mu.Lock()
+	order, ok := r.orders.byID[id]
+	if ok {
+		order.Refunded = body.Refunded
+		r.orders.saveLocked()
+	}
+	r.orders.mu.Unlock()
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "unknown order"})
+		return
+	}
+	r.recordUsage("order_refund_marked", map[string]any{"orderId": id, "refunded": body.Refunded})
+	writeJSON(w, http.StatusOK, map[string]any{"refunded": body.Refunded})
 }
