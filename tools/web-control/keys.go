@@ -618,7 +618,16 @@ func (r *relay) wipeGateLocked(region int, keyID string) bool {
 	if r.regions == nil {
 		return false
 	}
-	if _, pending := r.pendingWipe[region]; pending {
+	if pw, pending := r.pendingWipe[region]; pending {
+		if pw.keyID == "" && r.regions.ownerOf(region) == keyID {
+			// A cleanup wipe queued when this key had lapsed; the
+			// key is claiming again (it was renewed), so call the
+			// wipe off and let the claim through — the data is the
+			// key's own and stays.
+			delete(r.pendingWipe, region)
+			r.queueWipeCancel(region)
+			return false
+		}
 		return true
 	}
 	owner := r.regions.ownerOf(region)
@@ -637,6 +646,113 @@ func (r *relay) wipeGateLocked(region int, keyID string) bool {
 		"region": region, "forKeyId": keyID, "fromOwner": owner,
 	})
 	return true
+}
+
+// keyRegions lists every machine a key's data may live on: its bound
+// regions plus a floating key's assigned machines.
+func keyRegions(entry customerKey) []int {
+	seen := map[int]bool{}
+	regions := []int{}
+	for _, region := range entry.regionList() {
+		if !seen[region] {
+			seen[region] = true
+			regions = append(regions, region)
+		}
+	}
+	for _, a := range entry.Assigned {
+		if !seen[a.Region] {
+			seen[a.Region] = true
+			regions = append(regions, a.Region)
+		}
+	}
+	return regions
+}
+
+// queueCleanupWipesLocked starts a handover wipe for every machine
+// whose stored data belongs to entry, because entry's rental has
+// ended (expired, revoked or deleted): the machine must sit clean
+// for whoever rents it next, not merely be wiped when the next
+// claim happens to arrive. The pending wipe's empty keyID marks it
+// as a cleanup (no buyer is waiting on it). Caller holds r.mu.
+func (r *relay) queueCleanupWipesLocked(entry customerKey) {
+	if r.regions == nil {
+		return
+	}
+	for _, region := range keyRegions(entry) {
+		if r.regions.ownerOf(region) != entry.ID {
+			continue
+		}
+		if _, pending := r.pendingWipe[region]; pending {
+			continue
+		}
+		if r.pendingWipe == nil {
+			r.pendingWipe = make(map[int]wipeRequest)
+		}
+		r.pendingWipe[region] = wipeRequest{keyID: "", since: time.Now()}
+		r.queueWipeRegion(region)
+		r.recordUsage("wipe_queued", map[string]any{
+			"region": region, "fromOwner": entry.ID, "cleanup": true,
+		})
+	}
+}
+
+// cancelCleanupWipesLocked calls off pending cleanup wipes for
+// entry's machines: the key was extended back to life, so its data
+// stays. Buyer-specific pending wipes (a different key waiting) are
+// untouched. Caller holds r.mu.
+func (r *relay) cancelCleanupWipesLocked(entry customerKey) {
+	if r.regions == nil {
+		return
+	}
+	for _, region := range keyRegions(entry) {
+		if pw, ok := r.pendingWipe[region]; ok && pw.keyID == "" {
+			delete(r.pendingWipe, region)
+			r.queueWipeCancel(region)
+			r.recordUsage("wipe_cancelled", map[string]any{"region": region, "keyId": entry.ID})
+		}
+	}
+}
+
+// wipeCleanupGrace is how long after a key's rental ends the relay
+// waits before wiping its machines: long enough for a just-late
+// renewal to land and cancel the cleanup, keeping the buyer's data.
+const wipeCleanupGrace = 5 * time.Minute
+
+// sweepEndedKeysLocked queues cleanup wipes for keys whose rental
+// ended at least the grace span ago: wall-clock keys by their
+// expiry, metered keys by when the sweep first saw them exhausted.
+// Revoked keys are handled at revoke time, not here. Caller holds
+// r.mu.
+func (r *relay) sweepEndedKeysLocked(now time.Time) {
+	if r.keys == nil || r.regions == nil {
+		return
+	}
+	for _, entry := range r.keys.list() {
+		if entry.Revoked {
+			continue
+		}
+		if entry.Metered {
+			if entry.status(now) != "exhausted" {
+				delete(r.endSeen, entry.ID)
+				continue
+			}
+			if r.endSeen == nil {
+				r.endSeen = make(map[string]time.Time)
+			}
+			first, ok := r.endSeen[entry.ID]
+			if !ok {
+				r.endSeen[entry.ID] = now
+				continue
+			}
+			if now.Sub(first) >= wipeCleanupGrace {
+				r.queueCleanupWipesLocked(entry)
+			}
+			continue
+		}
+		if entry.status(now) == "expired" && now.Sub(entry.ExpiresAt) >= wipeCleanupGrace {
+			r.queueCleanupWipesLocked(entry)
+		}
+	}
 }
 
 // claimByKey is the buyer entry point: the key resolves to one of its
@@ -1159,6 +1275,10 @@ func (r *relay) adminRevokeKey(w http.ResponseWriter, q *http.Request) {
 		http.NotFound(w, q)
 		return
 	}
+	// The rental is over: its machines are wiped for the next buyer.
+	r.mu.Lock()
+	r.queueCleanupWipesLocked(entry)
+	r.mu.Unlock()
 	r.recordUsage("key_revoked", map[string]any{"key": formatKey(entry.Key), "keyId": entry.ID})
 	writeJSON(w, http.StatusOK, keyInfo(entry, time.Now()))
 }
@@ -1177,6 +1297,10 @@ func (r *relay) adminDeleteKey(w http.ResponseWriter, q *http.Request) {
 		http.NotFound(w, q)
 		return
 	}
+	// The rental is over: its machines are wiped for the next buyer.
+	r.mu.Lock()
+	r.queueCleanupWipesLocked(entry)
+	r.mu.Unlock()
 	r.recordUsage("key_deleted", map[string]any{"key": formatKey(entry.Key), "keyId": entry.ID})
 	writeJSON(w, http.StatusOK, keyInfo(entry, time.Now()))
 }
@@ -1203,6 +1327,15 @@ func (r *relay) adminExtendKey(w http.ResponseWriter, q *http.Request) {
 	if !ok {
 		http.NotFound(w, q)
 		return
+	}
+	// A lapsed key brought back to life keeps its data: call off any
+	// cleanup wipe the expiry sweep queued for its machines. (A
+	// revoked key stays revoked through an extend, so its cleanup
+	// stands.)
+	if entry.status(time.Now()) == "active" {
+		r.mu.Lock()
+		r.cancelCleanupWipesLocked(entry)
+		r.mu.Unlock()
 	}
 	r.recordUsage("key_extended", map[string]any{
 		"key": formatKey(entry.Key), "keyId": entry.ID, "expiresAt": entry.ExpiresAt.UnixMilli(),

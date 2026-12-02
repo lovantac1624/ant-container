@@ -5,6 +5,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Public shop status: what a prospective buyer may see without any key —
@@ -25,6 +26,21 @@ func (r *relay) publicStatus(w http.ResponseWriter, q *http.Request) {
 	r.hostMu.Unlock()
 	reported := len(report) > 0
 	seen := map[int]bool{}
+	// Rented machines: an active key covers the machine (bound) or
+	// holds it (floating), whether or not its buyer is playing right
+	// now — a shopper must see it as spoken for.
+	rented := map[int]bool{}
+	if r.keys != nil {
+		now := time.Now()
+		for _, entry := range r.keys.list() {
+			if entry.status(now) != "active" {
+				continue
+			}
+			for _, region := range keyRegions(entry) {
+				rented[region] = true
+			}
+		}
+	}
 	if r.regions != nil {
 		r.mu.Lock()
 		for _, entry := range r.regions.list() {
@@ -46,6 +62,9 @@ func (r *relay) publicStatus(w http.ResponseWriter, q *http.Request) {
 						}
 					}
 				}
+				if state != "busy" && rented[entry.Region] {
+					state = "rented"
+				}
 			}
 			name := entry.Name
 			if rep, ok := report[entry.Region]; ok && rep.Name != "" {
@@ -60,13 +79,18 @@ func (r *relay) publicStatus(w http.ResponseWriter, q *http.Request) {
 	}
 	// Regions the phone reported but the registry has no code for yet
 	// (never shared) still exist as machines; they rent once sharing
-	// assigns a code, so they list as off.
+	// assigns a code, so they list as off — unless a key already
+	// covers them, which the shopper should see.
 	for region, rep := range report {
 		if seen[region] {
 			continue
 		}
+		state := "off"
+		if !gone && rented[region] {
+			state = "rented"
+		}
 		regions = append(regions, map[string]any{
-			"region": region, "name": rep.Name, "state": "off",
+			"region": region, "name": rep.Name, "state": state,
 		})
 	}
 	sort.Slice(regions, func(i, j int) bool {
@@ -79,9 +103,9 @@ func (r *relay) publicStatus(w http.ResponseWriter, q *http.Request) {
 			"contact": os.Getenv("ANT_WEB_SHOP_CONTACT"),
 			// Environment files are single-line, so a price list
 			// separates its lines with a literal \n.
-			"prices":   strings.ReplaceAll(os.Getenv("ANT_WEB_SHOP_PRICES"), `\n`, "\n"),
-			"packages": r.packages,
-			"online":   r.shopEnabled(),
+			"prices":       strings.ReplaceAll(os.Getenv("ANT_WEB_SHOP_PRICES"), `\n`, "\n"),
+			"packages":     r.packages,
+			"online":       r.shopEnabled(),
 			"paypalOnline": r.paypalEnabled(),
 		},
 	})

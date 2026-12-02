@@ -87,34 +87,38 @@ type relay struct {
 	publisherKey string
 	// adminKey gates the shop-admin endpoints when set; empty keeps the
 	// legacy single-key behavior (publisher key opens admin).
-	adminKey  string
+	adminKey string
 
 	// Read-only credential for the log monitor endpoints.
 	monitorToken string
-	ice       []iceServer
-	turn      turnProvider
-	regions   *regionRegistry
-	keys      *keyStore
-	logDir    string
-	usagePath string
-	useHTTPS  bool
+	ice          []iceServer
+	turn         turnProvider
+	regions      *regionRegistry
+	keys         *keyStore
+	logDir       string
+	usagePath    string
+	useHTTPS     bool
 	// Self-serve shop: orders + PayOS client + sellable packages.
 	// payos is nil unless all three PayOS credentials are set.
-	orders      *orderStore
-	payos       *payosClient
-	paypal      *paypalClient
-	paypalMu    sync.Mutex
+	orders        *orderStore
+	payos         *payosClient
+	paypal        *paypalClient
+	paypalMu      sync.Mutex
 	paypalChecked map[string]time.Time
-	packages    []shopPackage
-	publicURL   string
-	publicURLMu sync.RWMutex
+	packages      []shopPackage
+	publicURL     string
+	publicURLMu   sync.RWMutex
 
 	hostMu         sync.Mutex
 	hostQueue      []int
 	hostCloseQueue []int
 	hostWipeQueue  []int
-	hostSignal     chan struct{}
-	hostSeen       time.Time
+	// hostWipeCancelQueue carries wipe cancellations to the host: a
+	// cleanup wipe whose key was renewed in time must be called off
+	// before the app executes it.
+	hostWipeCancelQueue []int
+	hostSignal          chan struct{}
+	hostSeen            time.Time
 	// hostReport is the region set the host app last sent with a poll:
 	// every region it has, its name, and whether its display is open.
 	hostReport map[int]hostRegionState
@@ -131,6 +135,10 @@ type relay struct {
 	// was pending for the region; the open is queued when the host
 	// acknowledges the wipe. Guarded by mu.
 	openAfterWipe map[int]bool
+	// endSeen records when the expiry sweep first saw a metered key
+	// exhausted, so its cleanup wipe waits out the renewal grace
+	// like a wall-clock expiry does. Guarded by mu.
+	endSeen map[string]time.Time
 }
 
 func main() {
@@ -204,6 +212,17 @@ func main() {
 	case turnKeyID != "" || turnAPIToken != "":
 		log.Printf("Cloudflare TURN: ANT_WEB_TURN_KEY_ID and ANT_WEB_TURN_API_TOKEN must be set together; ignoring")
 	}
+	// The expiry sweep: keys whose rental has ended get their
+	// machines wiped clean for the next buyer (see keys.go).
+	go func() {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for now := range ticker.C {
+			r.mu.Lock()
+			r.sweepEndedKeysLocked(now)
+			r.mu.Unlock()
+		}
+	}()
 	srv := &http.Server{
 		Addr: *addr, Handler: r.handler(), ReadHeaderTimeout: 5 * time.Second,
 		// WriteTimeout must outlast the host link's 25 s long-poll: with a

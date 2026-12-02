@@ -28,7 +28,7 @@ document.getElementById("buy-close").addEventListener("click", () => { buyModal.
 buyModal.addEventListener("click", (event) => { if (event.target === buyModal) buyModal.hidden = true; });
 document.addEventListener("keydown", (event) => { if (event.key === "Escape") buyModal.hidden = true; });
 
-const STATE_LABEL = { free: "Đang trống — thuê là chơi ngay", busy: "Đang có người chơi", off: "Đang tắt — mua key vẫn mở từ xa được" };
+const STATE_LABEL = { free: "Đang trống — thuê là chơi ngay", busy: "Đang có người chơi", rented: "Đã có người thuê", off: "Đang tắt — mua key vẫn mở từ xa được" };
 
 // Buy-modal choices: with online payment configured, the packages
 // are the tappable chips; otherwise each free-text price line is.

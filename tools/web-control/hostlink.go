@@ -143,6 +143,24 @@ func (r *relay) queueWipeRegion(region int) {
 	r.hostMu.Unlock()
 }
 
+// queueWipeCancel calls off a pending wipe: the region leaves the
+// wipe queue if it is still sitting there, and the cancellation is
+// delivered with the next poll response so the host drops the
+// command from its own persisted queue too.
+func (r *relay) queueWipeCancel(region int) {
+	r.hostMu.Lock()
+	r.hostWipeQueue = removeRegion(r.hostWipeQueue, region)
+	for _, queued := range r.hostWipeCancelQueue {
+		if queued == region {
+			r.hostMu.Unlock()
+			return
+		}
+	}
+	r.hostWipeCancelQueue = append(r.hostWipeCancelQueue, region)
+	r.pokeHostLocked()
+	r.hostMu.Unlock()
+}
+
 func removeRegion(queue []int, region int) []int {
 	kept := queue[:0]
 	for _, queued := range queue {
@@ -247,13 +265,15 @@ func (r *relay) hostPoll(w http.ResponseWriter, q *http.Request) {
 		}
 		r.hostMu.Lock()
 		r.hostSeen = time.Now()
-		if len(r.hostQueue) > 0 || len(r.hostCloseQueue) > 0 || len(r.hostWipeQueue) > 0 {
+		if len(r.hostQueue) > 0 || len(r.hostCloseQueue) > 0 || len(r.hostWipeQueue) > 0 || len(r.hostWipeCancelQueue) > 0 {
 			opens := r.hostQueue
 			closes := r.hostCloseQueue
 			wipes := r.hostWipeQueue
+			cancels := r.hostWipeCancelQueue
 			r.hostQueue = nil
 			r.hostCloseQueue = nil
 			r.hostWipeQueue = nil
+			r.hostWipeCancelQueue = nil
 			r.watchSent = watchSig
 			r.hostMu.Unlock()
 			if opens == nil {
@@ -265,9 +285,12 @@ func (r *relay) hostPoll(w http.ResponseWriter, q *http.Request) {
 			if wipes == nil {
 				wipes = []int{}
 			}
+			if cancels == nil {
+				cancels = []int{}
+			}
 			writeJSON(w, http.StatusOK, map[string]any{
 				"openRegions": opens, "closeRegions": closes, "watchRegions": watch,
-				"wipeRegions": wipes,
+				"wipeRegions": wipes, "cancelWipeRegions": cancels,
 			})
 			return
 		}
@@ -276,7 +299,7 @@ func (r *relay) hostPoll(w http.ResponseWriter, q *http.Request) {
 			r.hostMu.Unlock()
 			writeJSON(w, http.StatusOK, map[string]any{
 				"openRegions": []int{}, "closeRegions": []int{}, "watchRegions": watch,
-				"wipeRegions": []int{},
+				"wipeRegions": []int{}, "cancelWipeRegions": []int{},
 			})
 			return
 		}

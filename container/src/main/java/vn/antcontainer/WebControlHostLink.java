@@ -192,6 +192,22 @@ final class WebControlHostLink {
                     }
                 }
             }
+            JSONArray cancels = payload.optJSONArray("cancelWipeRegions");
+            if (cancels != null && cancels.length() > 0) {
+                synchronized (wipeLock) {
+                    java.util.Set<Integer> pending = loadWipeRegions(appContext, KEY_PENDING_WIPES);
+                    boolean changed = false;
+                    for (int i = 0; i < cancels.length(); i++) {
+                        int regionId = cancels.optInt(i);
+                        if (regionId > 0 && pending.remove(regionId)) {
+                            changed = true;
+                            LaunchDiagnostics.record(
+                                    "WebControl: wipe cancelled by server region=" + regionId);
+                        }
+                    }
+                    if (changed) saveWipeRegions(appContext, KEY_PENDING_WIPES, pending);
+                }
+            }
             JSONArray wiping = payload.optJSONArray("wipeRegions");
             if (wiping != null) {
                 boolean added = false;
@@ -428,6 +444,17 @@ final class WebControlHostLink {
                     // Preserve the shared game bundles before the
                     // region's data goes, exactly like region deletion.
                     BEnvironment.migrateRegionAssets(packageName, regionId);
+                }
+            }
+            synchronized (wipeLock) {
+                if (!loadWipeRegions(appContext, KEY_PENDING_WIPES).contains(regionId)) {
+                    // Cancelled at the last moment (the key was
+                    // renewed in time): the data stays. Reporting
+                    // success is safe — the relay ignores an ack for
+                    // a wipe it no longer holds pending.
+                    LaunchDiagnostics.record(
+                            "WebControl: wipe aborted, cancelled region=" + regionId);
+                    return true;
                 }
             }
             BUserManager.get().deleteUserChecked(regionId);
