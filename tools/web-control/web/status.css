@@ -22,6 +22,10 @@ h2 { margin: 0 0 .7rem; font-size: 1.1rem; }
 .machines li { display: flex; align-items: flex-start; gap: .6rem; border: 1px solid var(--border); border-radius: .6rem; background: #1d222d; padding: .6rem .7rem; }
 .buy-row { margin: 0 0 1rem; }
 .buy-button { background: var(--accent); border: 0; border-radius: .5rem; color: #141a10; font: inherit; font-size: 1.05rem; font-weight: 700; padding: .7rem 1.8rem; cursor: pointer; }
+.buy-button.secondary { background: #1d222d; color: inherit; border: 1px solid var(--border); }
+.renew-row { display: flex; gap: .5rem; margin: .2rem 0; }
+.renew-row input { flex: 1; min-width: 0; background: #11141b; border: 1px solid var(--border); border-radius: .5rem; color: inherit; font: inherit; padding: .55rem .7rem; text-transform: uppercase; }
+.renew-row button { background: #1d222d; border: 1px solid var(--border); border-radius: .5rem; color: inherit; font: inherit; padding: .55rem 1rem; cursor: pointer; }
 /* The price list opens as a modal box over the page. */
 #buy-modal { position: fixed; inset: 0; z-index: 50; background: rgba(4, 6, 10, .72); display: flex; align-items: center; justify-content: center; padding: 1rem; }
 #buy-modal[hidden] { display: none; }

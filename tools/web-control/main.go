@@ -287,6 +287,7 @@ func (r *relay) handler() http.Handler {
 	mux.HandleFunc("GET /api/status", r.publicStatus)
 	mux.HandleFunc("POST /api/admin/public-url", r.adminSetPublicURL)
 	mux.HandleFunc("POST /api/shop/order", r.createShopOrder)
+	mux.HandleFunc("POST /api/shop/renew-info", r.shopRenewInfo)
 	mux.HandleFunc("GET /api/shop/order/{id}", r.shopOrderStatus)
 	mux.HandleFunc("POST /api/payos/webhook", r.payosWebhook)
 	mux.HandleFunc("POST /api/paypal/webhook", r.paypalWebhook)

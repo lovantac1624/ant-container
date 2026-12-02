@@ -145,19 +145,23 @@ type shopOrder struct {
 	// Gateway is "payos" (Amount in VND) or "paypal" (Amount in
 	// USD cents, PayPalID set). Orders written before PayPal
 	// existed have it empty and count as PayOS.
-	Gateway     string    `json:"gateway,omitempty"`
-	PayPalID    string    `json:"paypalId,omitempty"`
-	Amount      int64     `json:"amount"`
-	Machines    int       `json:"machines"`
-	Status      string    `json:"status"`
-	CheckoutURL string    `json:"checkoutUrl,omitempty"`
-	KeyID       string    `json:"keyId,omitempty"`
-	Key         string    `json:"key,omitempty"` // formatted, set when paid
-	DurValue    float64   `json:"durValue"`
-	DurUnit     string    `json:"durUnit"`
-	ClientIP    string    `json:"clientIp,omitempty"`
-	CreatedAt   time.Time `json:"createdAt"`
-	PaidAt      time.Time `json:"paidAt,omitempty"`
+	Gateway     string `json:"gateway,omitempty"`
+	PayPalID    string `json:"paypalId,omitempty"`
+	Amount      int64  `json:"amount"`
+	Machines    int    `json:"machines"`
+	Status      string `json:"status"`
+	CheckoutURL string `json:"checkoutUrl,omitempty"`
+	KeyID       string `json:"keyId,omitempty"`
+	Key         string `json:"key,omitempty"` // formatted, set when paid
+	// RenewKeyID marks a renewal order: fulfillment extends this
+	// existing key instead of issuing a new one, so the buyer keeps
+	// their machines and game data.
+	RenewKeyID string    `json:"renewKeyId,omitempty"`
+	DurValue   float64   `json:"durValue"`
+	DurUnit    string    `json:"durUnit"`
+	ClientIP   string    `json:"clientIp,omitempty"`
+	CreatedAt  time.Time `json:"createdAt"`
+	PaidAt     time.Time `json:"paidAt,omitempty"`
 }
 
 type orderStore struct {
@@ -317,6 +321,9 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 		PackageID string `json:"packageId"`
 		Gateway   string `json:"gateway"`
 		Machines  int    `json:"machines"`
+		// RenewKey turns the order into a renewal of an existing
+		// key: fulfillment extends that key instead of issuing one.
+		RenewKey string `json:"renewKey"`
 	}
 	if err := json.NewDecoder(q.Body).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid request"})
@@ -349,12 +356,37 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "package has no USD price"})
 		return
 	}
+	// A renewal names the key to extend. It must exist and not be
+	// revoked; an expired key is the normal case (extending revives
+	// it). The price follows the key's own machine count — the
+	// buyer keeps exactly the machines they already rent.
+	renewKeyID := ""
+	var renewEntry customerKey
+	if body.RenewKey != "" {
+		if r.keys == nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "renew key not found"})
+			return
+		}
+		entry, found := r.keys.find(normalizeKey(body.RenewKey))
+		if !found {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "renew key not found"})
+			return
+		}
+		if entry.Revoked {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "renew key revoked"})
+			return
+		}
+		renewKeyID, renewEntry = entry.ID, entry
+	}
 	// The buyer may pick a different machine count than the
 	// package's own: the price scales linearly from the package's
 	// per-machine price (a 2-machine day costs exactly two 1-machine
-	// days), and the issued key carries the chosen count.
+	// days), and the issued key carries the chosen count. A renewal
+	// ignores the picker: the key's own count rules.
 	machines := pkg.Machines
-	if body.Machines > 0 {
+	if renewKeyID != "" {
+		machines = renewEntry.slotCount()
+	} else if body.Machines > 0 {
 		machines = body.Machines
 	}
 	if machines < 1 || machines > maxOrderMachines {
@@ -405,8 +437,10 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 	// key expires. Pending orders (including this buyer's own
 	// earlier checkouts) reserve their machines while they await
 	// payment. Checked under orders.mu so concurrent checkouts
-	// cannot oversell between the count and the insert.
-	if base := r.machinesLeftBase(); base >= 0 {
+	// cannot oversell between the count and the insert. Renewals
+	// skip the check: the key already owns its machines, so an
+	// extension consumes no new capacity.
+	if base := r.machinesLeftBase(); renewKeyID == "" && base >= 0 {
 		if left := base - pendingMachines; machines > left {
 			r.orders.mu.Unlock()
 			if left < 0 {
@@ -420,7 +454,7 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 	order := &shopOrder{
 		ID: r.orders.newOrderIDLocked(), OrderCode: r.orders.newOrderCode(),
 		PackageLabel: pkg.Label, Amount: amount, Machines: machines,
-		Status: orderPending, Gateway: gateway,
+		Status: orderPending, Gateway: gateway, RenewKeyID: renewKeyID,
 		DurValue: pkg.Value, DurUnit: pkg.Unit, ClientIP: ip, CreatedAt: time.Now(),
 	}
 	if gateway == "paypal" {
@@ -519,8 +553,56 @@ func (r *relay) shopOrderStatus(w http.ResponseWriter, q *http.Request) {
 	}
 	if order.Status == orderPaid {
 		out["key"] = order.Key
+		if order.RenewKeyID != "" {
+			out["renewal"] = true
+			if r.keys != nil {
+				if entry, ok := r.keys.get(order.KeyID); ok {
+					out["keyExpiresAt"] = entry.ExpiresAt.UnixMilli()
+				}
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// shopRenewInfo answers the buy page's renewal form: the buyer
+// proves they hold the key (it is the credential), and learns its
+// machine count and current expiry so the renewal can be priced
+// and confirmed before paying. Expired keys answer normally —
+// renewing one is the point — while unknown keys count toward the
+// shared guess lockout and revoked keys are refused.
+func (r *relay) shopRenewInfo(w http.ResponseWriter, q *http.Request) {
+	var body struct {
+		Key string `json:"key"`
+	}
+	if err := json.NewDecoder(q.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid request"})
+		return
+	}
+	ip := clientIP(q)
+	if r.codeFailCount(ip) >= codeFailLimit {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "too many failed attempts, try again later"})
+		return
+	}
+	var entry customerKey
+	var found bool
+	if r.keys != nil && validKeyShape(normalizeKey(body.Key)) {
+		entry, found = r.keys.find(normalizeKey(body.Key))
+	}
+	if !found {
+		r.noteCodeFailure(ip)
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "key not found"})
+		return
+	}
+	if entry.Revoked {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "key revoked"})
+		return
+	}
+	now := time.Now()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"machines": entry.slotCount(), "status": entry.status(now),
+		"expiresAt": entry.ExpiresAt.UnixMilli(), "floating": entry.Floating,
+	})
 }
 
 // payosWebhook is the money path: PayOS signs every call, and only a
@@ -603,6 +685,36 @@ func (r *relay) fulfillOrderLocked(order *shopOrder, note string) error {
 	ttl, ok := pkg.ttl()
 	if !ok {
 		return fmt.Errorf("order %s: stored duration invalid", order.ID)
+	}
+	// A renewal extends the buyer's existing key: same key, same
+	// machines, same game data, more time. If that key vanished or
+	// was revoked between checkout and payment, fall through and
+	// issue a fresh key so the buyer still gets what they paid for.
+	if order.RenewKeyID != "" && r.keys != nil {
+		if entry, found := r.keys.get(order.RenewKeyID); found && !entry.Revoked {
+			extended, _ := r.keys.extend(order.RenewKeyID, ttl)
+			order.Status = orderPaid
+			order.KeyID = extended.ID
+			order.Key = formatKey(extended.Key)
+			order.PaidAt = time.Now()
+			r.orders.saveLocked()
+			if extended.status(time.Now()) == "active" {
+				// Call off any cleanup wipe the expiry sweep
+				// queued for this key's machines, like an admin
+				// extend does. Off-lock: fulfillment holds the
+				// orders lock, the wipe state sits under r.mu,
+				// and the two never nest.
+				go func(entry customerKey) {
+					r.mu.Lock()
+					r.cancelCleanupWipesLocked(entry)
+					r.mu.Unlock()
+				}(extended)
+			}
+			r.recordUsage("order_paid", map[string]any{"order": order.ID, "gateway": order.Gateway,
+				"machines": order.Machines, "amount": order.Amount, "key": extended.Key, "renewal": true})
+			return nil
+		}
+		log.Printf("shop order %s: renewal key %s gone or revoked at fulfillment, issuing a fresh key", order.ID, order.RenewKeyID)
 	}
 	created, err := r.keys.createFloating(order.Machines, note, ttl)
 	if err != nil {

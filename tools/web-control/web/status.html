@@ -14,13 +14,18 @@
     <p class="muted">Mua key, mở trang điều khiển, nhập key là chơi ngay trên trình duyệt — không cần cài thêm gì.</p>
   </header>
 
-  <p class="buy-row"><button id="buy-open" type="button" class="buy-button">Mua key</button></p>
+  <p class="buy-row"><button id="buy-open" type="button" class="buy-button">Mua key</button> <button id="renew-open" type="button" class="buy-button secondary">Gia hạn key</button></p>
 
   <div id="buy-modal" hidden>
     <div class="buy-box">
       <div class="buy-head">
-        <h2>Mua key</h2>
+        <h2 id="buy-title">Mua key</h2>
         <button id="buy-close" type="button">Đóng</button>
+      </div>
+      <div id="shop-renew-wrap" hidden>
+        <p class="buy-label">Key cần gia hạn</p>
+        <p class="renew-row"><input id="shop-renew-key" type="text" autocomplete="off" placeholder="XXXX-XXXX-XXXX"> <button id="shop-renew-check" type="button">Kiểm tra</button></p>
+        <p id="shop-renew-info" class="muted"></p>
       </div>
       <p class="buy-label" id="shop-packages-label">1. Chọn gói</p>
       <div id="shop-packages" class="chips"></div>
@@ -38,7 +43,7 @@
           <p id="shop-order-status"></p>
           <p id="shop-order-link-row"><a id="shop-order-link" href="#" target="_blank" rel="noopener">Mở trang thanh toán</a></p>
           <div id="shop-key" hidden>
-            <p><strong>Thanh toán thành công!</strong> Key của bạn:</p>
+            <p><strong id="shop-key-title">Thanh toán thành công!</strong> Key của bạn:</p>
             <p class="shop-key-row"><code id="shop-key-code"></code> <button id="shop-key-copy" type="button">Sao chép key</button></p>
             <p><a id="shop-key-play" href="#">Vào chơi ngay</a></p>
           </div>

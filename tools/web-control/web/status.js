@@ -24,7 +24,14 @@ const shopKeyCopy = document.getElementById("shop-key-copy");
 const shopKeyPlay = document.getElementById("shop-key-play");
 const shopEmpty = document.getElementById("shop-empty");
 const buyModal = document.getElementById("buy-modal");
-document.getElementById("buy-open").addEventListener("click", () => { buyModal.hidden = false; });
+const buyTitle = document.getElementById("buy-title");
+const shopRenewWrap = document.getElementById("shop-renew-wrap");
+const shopRenewKey = document.getElementById("shop-renew-key");
+const shopRenewCheck = document.getElementById("shop-renew-check");
+const shopRenewInfo = document.getElementById("shop-renew-info");
+const shopKeyTitle = document.getElementById("shop-key-title");
+document.getElementById("buy-open").addEventListener("click", () => openBuy());
+document.getElementById("renew-open").addEventListener("click", () => openRenew());
 document.getElementById("buy-close").addEventListener("click", () => { buyModal.hidden = true; });
 buyModal.addEventListener("click", (event) => { if (event.target === buyModal) buyModal.hidden = true; });
 document.addEventListener("keydown", (event) => { if (event.key === "Escape") buyModal.hidden = true; });
@@ -40,6 +47,76 @@ let buyPackage = "";
 let buyPkg = null;
 let buyMachines = 1;
 
+// Renewal mode: the same modal extends an existing key instead of
+// selling a new one. The key's own machine count prices the order
+// (renewMachines, from the renew-info check); fulfillment adds the
+// package duration onto that very key, so the buyer keeps their
+// machines and game data.
+let renewMode = false;
+let renewKeyValue = "";
+let renewMachines = 0;
+
+function openBuy() {
+  renewMode = false;
+  renewKeyValue = "";
+  renewMachines = 0;
+  buyTitle.textContent = "Mua key";
+  shopRenewWrap.hidden = true;
+  buyModal.hidden = false;
+  refresh();
+}
+
+function openRenew(prefill = "") {
+  renewMode = true;
+  renewKeyValue = "";
+  renewMachines = 0;
+  buyTitle.textContent = "Gia hạn key";
+  shopRenewWrap.hidden = false;
+  shopRenewKey.value = prefill;
+  shopRenewInfo.textContent = "";
+  buyModal.hidden = false;
+  refresh();
+  if (prefill) checkRenewKey();
+}
+
+async function checkRenewKey() {
+  const keyValue = shopRenewKey.value.replace(/\s+/g, "").toUpperCase();
+  renewKeyValue = "";
+  renewMachines = 0;
+  if (!keyValue) {
+    shopRenewInfo.textContent = "Nhập key trước đã.";
+    refresh();
+    return;
+  }
+  shopRenewInfo.textContent = "Đang kiểm tra…";
+  try {
+    const response = await fetch("/api/shop/renew-info", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: keyValue }),
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      shopRenewInfo.textContent = response.status === 403
+        ? "Key đã bị thu hồi — không gia hạn được. Liên hệ shop để được hỗ trợ."
+        : response.status === 429
+          ? "Thử sai quá nhiều lần — chờ ít phút rồi thử lại."
+          : "Không tìm thấy key này — kiểm tra lại các ký tự đã nhập.";
+      refresh();
+      return;
+    }
+    renewKeyValue = keyValue;
+    renewMachines = data.machines ?? 1;
+    shopRenewInfo.textContent = data.status === "active"
+      ? `Key có ${renewMachines} máy · còn hạn đến ${new Date(data.expiresAt).toLocaleString("vi-VN")}. Chọn gói để cộng thêm hạn — máy và dữ liệu game giữ nguyên.`
+      : `Key có ${renewMachines} máy · đã hết hạn. Chọn gói để gia hạn — máy và dữ liệu game giữ nguyên.`;
+  } catch {
+    shopRenewInfo.textContent = "Không kiểm tra được key lúc này — thử lại sau.";
+  }
+  refresh();
+}
+
+shopRenewCheck.addEventListener("click", checkRenewKey);
+
 function fmtVND(amount) {
   return String(Math.trunc(amount)).replace(/\B(?=(\d{3})+(?!\d))/g, ".") + "đ";
 }
@@ -48,12 +125,18 @@ function fmtUSD(cents) {
   return `$${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
 }
 
+// priceMachines is the count the price scales by: the picker's
+// count for a new key, the key's own count for a renewal.
+function priceMachines() {
+  return renewMode ? renewMachines : buyMachines;
+}
+
 function scaledVND(pkg) {
-  return Math.floor(pkg.amount * buyMachines / (pkg.machines || 1));
+  return Math.floor(pkg.amount * priceMachines() / (pkg.machines || 1));
 }
 
 function scaledUSD(pkg) {
-  return Math.floor((pkg.usdCents || 0) * buyMachines / (pkg.machines || 1));
+  return Math.floor((pkg.usdCents || 0) * priceMachines() / (pkg.machines || 1));
 }
 
 function renderBuyChoices(shop) {
@@ -107,7 +190,7 @@ function renderBuyChoices(shop) {
       shopMachines.append(chip);
     }
   }
-  shopMachinesWrap.hidden = !shopMachines.children.length && machinesLeft !== 0;
+  shopMachinesWrap.hidden = renewMode || (!shopMachines.children.length && machinesLeft !== 0);
   shopMachinesLeft.textContent = machinesLeft == null ? ""
     : machinesLeft > 0
       ? `Còn ${machinesLeft} máy chưa có người thuê`
@@ -115,9 +198,11 @@ function renderBuyChoices(shop) {
   shopPackagesLabel.hidden = !shopPackages.children.length;
   shopPay.hidden = !(shop.online || shop.paypalOnline);
   // Sold out of unrented machines: payment stays visible (the
-  // section explains why) but cannot start a checkout.
-  shopPayButton.disabled = machinesLeft === 0;
-  shopPaypalButton.disabled = machinesLeft === 0;
+  // section explains why) but cannot start a checkout. A renewal
+  // instead waits for a checked key — it needs no free machine.
+  const payBlocked = renewMode ? !renewMachines : machinesLeft === 0;
+  shopPayButton.disabled = payBlocked;
+  shopPaypalButton.disabled = payBlocked;
   shopPayButton.hidden = !shop.online;
   shopPayButton.textContent = buyPkg
     ? `Thanh toán VietQR — ${fmtVND(scaledVND(buyPkg))}`
@@ -157,7 +242,10 @@ async function pollOrder() {
     if (data.status === "paid") {
       clearInterval(orderTimer);
       localStorage.removeItem("ant-order");
-      shopOrderStatus.textContent = "";
+      shopKeyTitle.textContent = data.renewal ? "Gia hạn thành công!" : "Thanh toán thành công!";
+      shopOrderStatus.textContent = data.renewal && data.keyExpiresAt
+        ? `Hạn mới của key đến ${new Date(data.keyExpiresAt).toLocaleString("vi-VN")}`
+        : "";
       shopOrderLinkRow.hidden = true;
       shopKey.hidden = false;
       shopKeyCode.textContent = data.key;
@@ -177,6 +265,10 @@ async function payWith(gateway) {
     shopPayHint.textContent = "Chọn gói trước đã.";
     return;
   }
+  if (renewMode && !renewKeyValue) {
+    shopPayHint.textContent = "Nhập key rồi bấm Kiểm tra trước đã.";
+    return;
+  }
   shopPayHint.textContent = "";
   shopPayButton.disabled = true;
   shopPaypalButton.disabled = true;
@@ -184,7 +276,9 @@ async function payWith(gateway) {
     const response = await fetch("/api/shop/order", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ packageId: buyPkg.id, gateway, machines: buyMachines }),
+      body: JSON.stringify(renewMode
+        ? { packageId: buyPkg.id, gateway, renewKey: renewKeyValue }
+        : { packageId: buyPkg.id, gateway, machines: buyMachines }),
     });
     const data = await response.json();
     if (!response.ok) {
@@ -312,6 +406,18 @@ function keyErrorText(status, body) {
   return "Không kiểm tra được key lúc này — thử lại sau.";
 }
 
+// renewShortcut is the "renew this key" link offered wherever a
+// key has just been identified: it opens the buy modal in renewal
+// mode with the key filled in and checked.
+function renewShortcut(keyValue) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "chip";
+  button.textContent = "Gia hạn key này";
+  button.addEventListener("click", () => openRenew(keyValue.toUpperCase().replace(/-/g, "")));
+  return button;
+}
+
 let keyCheckSeq = 0;
 
 keyForm.addEventListener("submit", async (event) => {
@@ -333,8 +439,13 @@ keyForm.addEventListener("submit", async (event) => {
     const response = await fetch(`/api/keys/${encodeURIComponent(keyValue)}/info`, { method: "POST" });
     if (seq !== keyCheckSeq) return; // A newer check superseded this one.
     if (!response.ok) {
-      note.textContent = keyErrorText(response.status, await response.text());
+      const bodyText = await response.text();
+      note.textContent = keyErrorText(response.status, bodyText);
       note.className = "error";
+      // An expired key is exactly what renewal is for.
+      if (response.status === 403 && !bodyText.includes("revoked")) {
+        keyResult.append(renewShortcut(keyValue));
+      }
       return;
     }
     const data = await response.json();
@@ -374,7 +485,7 @@ keyForm.addEventListener("submit", async (event) => {
     const playLink = document.createElement("a");
     playLink.href = `/#k=${encodeURIComponent(keyValue)}`;
     playLink.textContent = "Vào chơi với key này";
-    play.append(playLink);
+    play.append(playLink, " · ", renewShortcut(keyValue));
     keyResult.append(play);
   } catch {
     if (seq !== keyCheckSeq) return;
