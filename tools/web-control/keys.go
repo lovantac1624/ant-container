@@ -379,6 +379,24 @@ func (s *keyStore) setAssigned(id string, assigned []keyAssignment) (customerKey
 	return *entry, true
 }
 
+// touchAssigned refreshes the timestamp of an existing reservation,
+// so a floating key's reconnect keeps the machine it already holds
+// instead of watching the reservation lapse mid-visit.
+func (s *keyStore) touchAssigned(id string, region int, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry, ok := s.byID[id]
+	if !ok {
+		return
+	}
+	for i := range entry.Assigned {
+		if entry.Assigned[i].Region == region {
+			entry.Assigned[i].At = now.UnixMilli()
+		}
+	}
+	s.saveLocked()
+}
+
 // addAssigned appends one reservation to a floating key.
 func (s *keyStore) addAssigned(id string, region int, now time.Time) (customerKey, bool) {
 	s.mu.Lock()
@@ -727,12 +745,18 @@ func (r *relay) resolveFloatingTargetLocked(entry customerKey, target int, assig
 	if target != 0 {
 		for _, region := range held {
 			if region == target {
+				// The buyer is actively claiming the machine they
+				// hold: keep the reservation fresh, so a drop after
+				// the original assignment aged out can still
+				// reconnect to the same machine.
+				r.keys.touchAssigned(entry.ID, target, now)
 				return target, 0, ""
 			}
 		}
 		return 0, http.StatusBadRequest, "region not covered by this key"
 	}
 	if !assignNew && len(held) == 1 {
+		r.keys.touchAssigned(entry.ID, held[0], now)
 		return held[0], 0, ""
 	}
 	if len(held) >= entry.slotCount() {

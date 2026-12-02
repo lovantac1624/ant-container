@@ -1033,7 +1033,7 @@ function startKeyCountdown() {
     : windowBinds
       ? "Đã hết khung giờ hôm nay. Key dùng tiếp vào khung giờ ngày mai."
       : "Key đã hết hạn. Gia hạn key để chơi tiếp.";
-  keyEndTimer = setTimeout(async () => {
+  const onDeadline = async () => {
     if (hub) {
       if (keyMetered) {
         // The local deadline is only an estimate: the server burns a
@@ -1048,7 +1048,20 @@ function startKeyCountdown() {
     } else if (!ended) {
       end(endMessage);
     }
-  }, Math.max(0, deadline - Date.now()));
+  };
+  // A setTimeout delay is a signed 32-bit millisecond count: anything
+  // past ~24.8 days overflows and fires at once, which used to end
+  // month-long keys the moment they connected. Arm in slices of at
+  // most an hour and re-check the deadline on each wake.
+  const armEndTimer = () => {
+    const left = deadline - Date.now();
+    if (left <= 0) {
+      onDeadline();
+      return;
+    }
+    keyEndTimer = setTimeout(armEndTimer, Math.min(left, 3_600_000));
+  };
+  armEndTimer();
 }
 
 joinForm.addEventListener("submit", async event => {
