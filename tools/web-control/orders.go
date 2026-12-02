@@ -516,7 +516,7 @@ func (r *relay) fulfillOrderLocked(order *shopOrder, note string) error {
 	if !ok {
 		return fmt.Errorf("order %s: stored duration invalid", order.ID)
 	}
-	created, err := r.keys.createFloating(order.Machines, note, ttl, false, 0, 0)
+	created, err := r.keys.createFloating(order.Machines, note, ttl)
 	if err != nil {
 		return err
 	}

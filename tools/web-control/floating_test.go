@@ -31,15 +31,15 @@ func TestFloatingKeyAssignsFreeMachines(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	keyA, err := r.keys.createFloating(1, "", time.Hour, false, -1, -1)
+	keyA, err := r.keys.createFloating(1, "", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyB, err := r.keys.createFloating(1, "", time.Hour, false, -1, -1)
+	keyB, err := r.keys.createFloating(1, "", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyC, err := r.keys.createFloating(1, "", time.Hour, false, -1, -1)
+	keyC, err := r.keys.createFloating(1, "", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

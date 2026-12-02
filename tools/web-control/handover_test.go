@@ -11,7 +11,7 @@ import (
 // is released only when the key itself lapses.
 func TestFloatingHoldIsStickyForKeyLifetime(t *testing.T) {
 	r := keyRelay(t)
-	key, err := r.keys.createFloating(1, "", time.Hour, false, -1, -1)
+	key, err := r.keys.createFloating(1, "", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,11 +214,11 @@ func TestFloatingHandoverWipesBeforePlay(t *testing.T) {
 	controllerA, _ := newToken(32)
 	controllerB, _ := newToken(32)
 
-	keyA, err := r.keys.createFloating(1, "", time.Hour, false, -1, -1)
+	keyA, err := r.keys.createFloating(1, "", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyB, err := r.keys.createFloating(1, "", time.Hour, false, -1, -1)
+	keyB, err := r.keys.createFloating(1, "", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

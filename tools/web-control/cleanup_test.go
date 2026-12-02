@@ -37,7 +37,7 @@ func TestExpirySweepQueuesCleanupWipe(t *testing.T) {
 	liveRoom(t, r, h, 3)
 	controller, _ := newToken(32)
 
-	entry, err := r.keys.create([]int{3}, "", time.Hour, false, -1, -1)
+	entry, err := r.keys.create([]int{3}, "", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestExtendCancelsCleanupWipe(t *testing.T) {
 	liveRoom(t, r, h, 3)
 	controller, _ := newToken(32)
 
-	entry, err := r.keys.create([]int{3}, "", time.Hour, false, -1, -1)
+	entry, err := r.keys.create([]int{3}, "", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestRevokeQueuesCleanupWipe(t *testing.T) {
 	liveRoom(t, r, h, 3)
 	controller, _ := newToken(32)
 
-	entry, err := r.keys.create([]int{3}, "", time.Hour, false, -1, -1)
+	entry, err := r.keys.create([]int{3}, "", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestPublicStatusShowsRentedMachines(t *testing.T) {
 	if _, err := r.regions.codeFor(5, "May Nam"); err != nil {
 		t.Fatal(err)
 	}
-	entry, err := r.keys.create([]int{5}, "", time.Hour, false, -1, -1)
+	entry, err := r.keys.create([]int{5}, "", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

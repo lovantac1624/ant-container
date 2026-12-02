@@ -274,13 +274,13 @@ func (c *paypalClient) verifyWebhook(q *http.Request, rawBody []byte) (bool, err
 		return false, fmt.Errorf("webhook body is not JSON")
 	}
 	body := map[string]any{
-		"auth_algo":        q.Header.Get("Paypal-Auth-Algo"),
-		"cert_url":         q.Header.Get("Paypal-Cert-Url"),
-		"transmission_id":  q.Header.Get("Paypal-Transmission-Id"),
-		"transmission_sig": q.Header.Get("Paypal-Transmission-Sig"),
+		"auth_algo":         q.Header.Get("Paypal-Auth-Algo"),
+		"cert_url":          q.Header.Get("Paypal-Cert-Url"),
+		"transmission_id":   q.Header.Get("Paypal-Transmission-Id"),
+		"transmission_sig":  q.Header.Get("Paypal-Transmission-Sig"),
 		"transmission_time": q.Header.Get("Paypal-Transmission-Time"),
-		"webhook_id":       c.webhookID,
-		"webhook_event":    event,
+		"webhook_id":        c.webhookID,
+		"webhook_event":     event,
 	}
 	out, err := c.call(http.MethodPost, "/v1/notifications/verify-webhook-signature", body, "")
 	if err != nil {

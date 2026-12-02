@@ -99,7 +99,7 @@ func TestCustomerKeyExpiredUnknownAndOffline(t *testing.T) {
 	}
 
 	// An already-lapsed key is refused as expired, not as a wrong guess.
-	lapsed, err := r.keys.create([]int{5}, "het han", -time.Hour, false, -1, -1)
+	lapsed, err := r.keys.create([]int{5}, "het han", -time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestCustomerKeyExpiredUnknownAndOffline(t *testing.T) {
 
 	// A valid key for an offline region stays 404 without ever locking the
 	// buyer out, however often they retry while the region is down.
-	offline, err := r.keys.create([]int{6}, "chua mo", 24*time.Hour, false, -1, -1)
+	offline, err := r.keys.create([]int{6}, "chua mo", 24*time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestKeyClaimDrainsAfterViewerLeaves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := r.keys.create([]int{7}, "Khach A", time.Hour, false, -1, -1)
+	created, err := r.keys.create([]int{7}, "Khach A", time.Hour)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}

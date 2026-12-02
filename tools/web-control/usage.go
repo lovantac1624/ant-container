@@ -162,9 +162,6 @@ func (r *relay) adminExportKeys(w http.ResponseWriter, q *http.Request) {
 				regions = append(regions, strconv.Itoa(region))
 			}
 			expires := format(entry.ExpiresAt)
-			if entry.Metered {
-				expires = "play time left " + time.Duration(entry.BudgetMs-entry.UsedMs).Round(time.Minute).String()
-			}
 			_ = writer.Write([]string{
 				formatKey(entry.Key), strings.Join(regions, " "), entry.Note,
 				format(entry.CreatedAt), expires, entry.status(now),

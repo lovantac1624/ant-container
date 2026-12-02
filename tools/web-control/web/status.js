@@ -274,18 +274,11 @@ function formatDuration(ms) {
   return parts.join(" ");
 }
 
-function formatClockMinute(minuteOfDay) {
-  const h = String(Math.floor(minuteOfDay / 60)).padStart(2, "0");
-  const m = String(minuteOfDay % 60).padStart(2, "0");
-  return `${h}:${m}`;
-}
-
 function keyErrorText(status, body) {
   if (status === 404) return "Không tìm thấy key này — kiểm tra lại các ký tự đã nhập.";
   if (status === 429) return "Thử sai quá nhiều lần — chờ ít phút rồi thử lại.";
   if (status === 403) {
     if (body.includes("revoked")) return "Key này đã bị thu hồi.";
-    if (body.includes("out of play time")) return "Key này đã hết giờ chơi.";
     return "Key này đã hết hạn.";
   }
   return "Không kiểm tra được key lúc này — thử lại sau.";
@@ -319,21 +312,10 @@ keyForm.addEventListener("submit", async (event) => {
     const data = await response.json();
     keyResult.replaceChildren();
     const summary = document.createElement("p");
-    if (data.metered) {
-      summary.textContent = `Giờ chơi còn lại: ${formatDuration(data.keyRemainingMs ?? 0)}`;
-    } else {
-      const remaining = (data.keyExpiresAt ?? 0) - Date.now();
-      const until = new Date(data.keyExpiresAt ?? 0);
-      summary.textContent = `Key còn hạn ${formatDuration(remaining)} (đến ${until.toLocaleString("vi-VN")})`;
-    }
+    const remaining = (data.keyExpiresAt ?? 0) - Date.now();
+    const until = new Date(data.keyExpiresAt ?? 0);
+    summary.textContent = `Key còn hạn ${formatDuration(remaining)} (đến ${until.toLocaleString("vi-VN")})`;
     keyResult.append(summary);
-    if (data.window) {
-      const windowLine = document.createElement("p");
-      windowLine.className = "muted";
-      windowLine.textContent = `Khung giờ chơi: ${formatClockMinute(data.window.startMin)}–${formatClockMinute(data.window.endMin)}`
-        + (data.window.active ? " · đang trong khung giờ" : " · hiện ngoài khung giờ");
-      keyResult.append(windowLine);
-    }
     if (!data.hostOnline) {
       const offline = document.createElement("p");
       offline.className = "muted";

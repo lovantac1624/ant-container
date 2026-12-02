@@ -130,10 +130,8 @@ func (r *relay) openSocket(w http.ResponseWriter, q *http.Request, publisher boo
 				// within a second (seen live 2026-12-02). Free the slot
 				// like a graceful viewer disconnect instead; the host
 				// keeps the room and the page re-claims on reconnect.
-				r.settleMeterLocked(s)
 				s.controller = ""
 				s.keyID = ""
-				s.keySince = time.Time{}
 				s.drainingSince = time.Now()
 			}
 			// Standing room, publisher socket: leave the session. The

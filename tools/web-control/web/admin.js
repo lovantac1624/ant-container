@@ -22,12 +22,6 @@ const createDays = document.getElementById("create-days");
 const createUnit = document.getElementById("create-unit");
 const createNote = document.getElementById("create-note");
 
-// fmtClock renders minutes-of-day as HH:MM for window displays.
-function fmtClock(minutes) {
-  const hh = String(Math.floor(minutes / 60)).padStart(2, "0");
-  const mm = String(minutes % 60).padStart(2, "0");
-  return `${hh}:${mm}`;
-}
 const createError = document.getElementById("create-error");
 const createdBox = document.getElementById("created");
 const createdKey = document.getElementById("created-key");
@@ -75,15 +69,8 @@ const tabRegions = document.getElementById("tab-regions");
 const tabUsage = document.getElementById("tab-usage");
 const exportButton = document.getElementById("export-keys");
 
-const STATUS_LABEL = { active: "Đang hiệu lực", expired: "Hết hạn", revoked: "Đã thu hồi", exhausted: "Hết giờ chơi" };
+const STATUS_LABEL = { active: "Đang hiệu lực", expired: "Hết hạn", revoked: "Đã thu hồi" };
 
-// fmtDuration renders a play-time span (ms) compactly for metered keys.
-function fmtDuration(ms) {
-  const minutes = Math.round((ms ?? 0) / 60000);
-  if (minutes < 60) return `${minutes} phút`;
-  const hours = Math.floor(minutes / 60);
-  return minutes % 60 ? `${hours} giờ ${minutes % 60} phút` : `${hours} giờ`;
-}
 let publisherKey = "";
 try { publisherKey = localStorage.getItem("ant-admin-key") ?? ""; } catch { /* storage unavailable */ }
 
@@ -333,10 +320,7 @@ async function refresh() {
     const cells = [keyCell,
       Object.assign(document.createElement("td"), { textContent: machinesText(entry) }),
       Object.assign(document.createElement("td"), { textContent: entry.note || "—" }),
-      Object.assign(document.createElement("td"), { textContent: (entry.metered
-        ? `Giờ chơi: còn ${fmtDuration((entry.budgetMs ?? 0) - (entry.usedMs ?? 0))} / ${fmtDuration(entry.budgetMs)}`
-        : fmtTime(entry.expiresAt)) + (entry.windowStartMin != null
-          ? ` · Khung giờ ${fmtClock(entry.windowStartMin)}–${fmtClock(entry.windowEndMin)}` : "") }),
+      Object.assign(document.createElement("td"), { textContent: fmtTime(entry.expiresAt) }),
       (() => { const td = document.createElement("td"); td.append(status); return td; })(),
       Object.assign(document.createElement("td"), { textContent: fmtTime(entry.lastUsedAt) }),
       actions];

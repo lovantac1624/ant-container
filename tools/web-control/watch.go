@@ -47,11 +47,6 @@ func (r *relay) claimWatch(w http.ResponseWriter, q *http.Request) {
 		http.Error(w, "region not covered by this key", http.StatusBadRequest)
 		return
 	}
-	if entry.HasWindow && !entry.windowActive(time.Now()) {
-		r.mu.Unlock()
-		http.Error(w, "key outside window", http.StatusForbidden)
-		return
-	}
 	var s *session
 	var id string
 	if r.regions != nil {

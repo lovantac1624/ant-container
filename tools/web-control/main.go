@@ -51,9 +51,6 @@ type session struct {
 	// room-code takeover guard treats a fresh claim as connected even
 	// before the viewer posts its answer.
 	claimedAt time.Time
-	// keySince is when the current controller claim started; metered keys
-	// accrue play time from it, settled on renew/disconnect/removal.
-	keySince time.Time
 	// watchers holds view-only tokens (the peek feature): their holders
 	// may read the session's preview snapshots but never send input.
 	watchers map[string]bool
@@ -135,10 +132,6 @@ type relay struct {
 	// was pending for the region; the open is queued when the host
 	// acknowledges the wipe. Guarded by mu.
 	openAfterWipe map[int]bool
-	// endSeen records when the expiry sweep first saw a metered key
-	// exhausted, so its cleanup wipe waits out the renewal grace
-	// like a wall-clock expiry does. Guarded by mu.
-	endSeen map[string]time.Time
 }
 
 func main() {
@@ -513,7 +506,6 @@ func (r *relay) claimable(s *session) bool {
 
 // All room mutations, including expiration, run under relay.mu.
 func (r *relay) remove(id string, s *session) {
-	r.settleMeterLocked(s)
 	delete(r.sessions, id)
 	if s.code != "" && r.byCode[s.code] == id {
 		delete(r.byCode, s.code)
@@ -718,9 +710,6 @@ func (r *relay) renew(w http.ResponseWriter, q *http.Request) {
 		http.NotFound(w, q)
 		return
 	}
-	// Settle metered play time before the lapse check so an exhausted
-	// budget is reported on this very renewal.
-	r.settleMeterLocked(s)
 	s.expires = time.Now().Add(sessionTTL)
 	s.hostActiveAt = time.Now()
 	expires := s.expires

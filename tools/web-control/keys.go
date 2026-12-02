@@ -39,18 +39,6 @@ type customerKey struct {
 	ExpiresAt  time.Time `json:"expiresAt"`
 	Revoked    bool      `json:"revoked,omitempty"`
 	LastUsedAt time.Time `json:"lastUsedAt,omitempty"`
-	// Metered keys sell play time instead of wall-clock time: the duration
-	// becomes BudgetMs and only accrues (UsedMs) while a buyer actually
-	// holds a controller slot. ExpiresAt stays zero for them.
-	Metered  bool  `json:"metered,omitempty"`
-	BudgetMs int64 `json:"budgetMs,omitempty"`
-	UsedMs   int64 `json:"usedMs,omitempty"`
-	// Windowed keys only work inside a daily window (minutes of day,
-	// server-local; end <= start wraps past midnight), so one machine can
-	// be sold to different buyers at different hours.
-	HasWindow   bool `json:"hasWindow,omitempty"`
-	WindowStart int  `json:"windowStart,omitempty"`
-	WindowEnd   int  `json:"windowEnd,omitempty"`
 	// Floating keys are not bound to machines when sold: the key rents
 	// Slots machines and the relay assigns whichever machine is free
 	// when the buyer claims. Assigned holds the key's machines; the
@@ -66,40 +54,6 @@ type customerKey struct {
 type keyAssignment struct {
 	Region int   `json:"region"`
 	At     int64 `json:"at"` // unix milli, when the reservation was made
-}
-
-// windowBounds resolves the key's daily window against now: whether now
-// is inside it, plus the current window's end (when active) or the next
-// window's start (when not).
-func windowBounds(k customerKey, now time.Time) (bool, time.Time, time.Time) {
-	if !k.HasWindow {
-		return true, time.Time{}, time.Time{}
-	}
-	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	start := day.Add(time.Duration(k.WindowStart) * time.Minute)
-	end := day.Add(time.Duration(k.WindowEnd) * time.Minute)
-	if k.WindowEnd <= k.WindowStart {
-		// The window wraps past midnight (e.g. 22:00-02:00).
-		if now.Before(end) {
-			return true, start.Add(-24 * time.Hour), end
-		}
-		if !now.Before(start) {
-			return true, start, end.Add(24 * time.Hour)
-		}
-		return false, start, end.Add(24 * time.Hour)
-	}
-	if now.Before(start) {
-		return false, start, end
-	}
-	if !now.Before(end) {
-		return false, start.Add(24 * time.Hour), end.Add(24 * time.Hour)
-	}
-	return true, start, end
-}
-
-func (k customerKey) windowActive(now time.Time) bool {
-	active, _, _ := windowBounds(k, now)
-	return active
 }
 
 // regionList is the key's region set: the multi-region field when present,
@@ -139,12 +93,6 @@ func (k customerKey) status(now time.Time) string {
 	if k.Revoked {
 		return "revoked"
 	}
-	if k.Metered {
-		if k.UsedMs >= k.BudgetMs {
-			return "exhausted"
-		}
-		return "active"
-	}
 	if !now.Before(k.ExpiresAt) {
 		return "expired"
 	}
@@ -152,27 +100,19 @@ func (k customerKey) status(now time.Time) string {
 }
 
 // holdsMachines reports whether the key's machine assignments still
-// stand: until the key is revoked or (for non-metered keys) expires.
-// A metered key never expires by the clock, and running out of play
-// budget does not free its machines either — the buyer may top up and
-// return to their own game, untouched.
+// stand: until the key is revoked or expires.
 func (k customerKey) holdsMachines(now time.Time) bool {
 	if k.Revoked {
 		return false
-	}
-	if k.Metered {
-		return true
 	}
 	return now.Before(k.ExpiresAt)
 }
 
 type keyStore struct {
-	mu        sync.Mutex
-	path      string
-	byID      map[string]*customerKey
-	byKey     map[string]*customerKey
-	saveTimer *time.Timer
-	saveDirty bool
+	mu    sync.Mutex
+	path  string
+	byID  map[string]*customerKey
+	byKey map[string]*customerKey
 }
 
 func defaultKeyStorePath() string {
@@ -217,10 +157,7 @@ func loadKeyStore(path string) *keyStore {
 	return store
 }
 
-const meteredFlushDelay = 500 * time.Millisecond
-
 func (s *keyStore) saveLocked() {
-	s.saveDirty = false
 	// Keep the previous file as a .bak before replacing it: the key list is
 	// the shop's sales record and must survive a corrupt write.
 	if previous, err := os.ReadFile(s.path); err == nil && len(previous) > 0 {
@@ -328,27 +265,17 @@ func (s *keyStore) mintLocked() (string, string, error) {
 	}
 }
 
-// finishLocked applies the shared duration/window terms, stores the
-// entry and persists it; caller holds s.mu.
-func (s *keyStore) finishLocked(entry *customerKey, ttl time.Duration, metered bool, windowStart, windowEnd int) customerKey {
-	if metered {
-		entry.Metered = true
-		entry.BudgetMs = ttl.Milliseconds()
-	} else {
-		entry.ExpiresAt = entry.CreatedAt.Add(ttl)
-	}
-	if windowStart >= 0 {
-		entry.HasWindow = true
-		entry.WindowStart = windowStart
-		entry.WindowEnd = windowEnd
-	}
+// finishLocked applies the duration, stores the entry and persists
+// it; caller holds s.mu.
+func (s *keyStore) finishLocked(entry *customerKey, ttl time.Duration) customerKey {
+	entry.ExpiresAt = entry.CreatedAt.Add(ttl)
 	s.byID[entry.ID] = entry
 	s.byKey[entry.Key] = entry
 	s.saveLocked()
 	return *entry
 }
 
-func (s *keyStore) create(regions []int, note string, ttl time.Duration, metered bool, windowStart, windowEnd int) (customerKey, error) {
+func (s *keyStore) create(regions []int, note string, ttl time.Duration) (customerKey, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id, key, err := s.mintLocked()
@@ -360,12 +287,12 @@ func (s *keyStore) create(regions []int, note string, ttl time.Duration, metered
 		Region: regions[0], Regions: append([]int(nil), regions...),
 		Note: note, CreatedAt: time.Now(),
 	}
-	return s.finishLocked(entry, ttl, metered, windowStart, windowEnd), nil
+	return s.finishLocked(entry, ttl), nil
 }
 
 // createFloating mints a key bound to no machine: it rents slots
 // machines, assigned from whichever are free at claim time.
-func (s *keyStore) createFloating(slots int, note string, ttl time.Duration, metered bool, windowStart, windowEnd int) (customerKey, error) {
+func (s *keyStore) createFloating(slots int, note string, ttl time.Duration) (customerKey, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id, key, err := s.mintLocked()
@@ -379,7 +306,7 @@ func (s *keyStore) createFloating(slots int, note string, ttl time.Duration, met
 		ID: id, Key: key, Note: note, CreatedAt: time.Now(),
 		Floating: true, Slots: slots,
 	}
-	return s.finishLocked(entry, ttl, metered, windowStart, windowEnd), nil
+	return s.finishLocked(entry, ttl), nil
 }
 
 // addAssigned appends one reservation to a floating key.
@@ -393,44 +320,6 @@ func (s *keyStore) addAssigned(id string, region int, now time.Time) (customerKe
 	entry.Assigned = append(entry.Assigned, keyAssignment{Region: region, At: now.UnixMilli()})
 	s.saveLocked()
 	return *entry, true
-}
-
-// addUsage settles elapsed play time into a metered key. The update is
-// applied in memory immediately; persistence is debounced (see
-// scheduleSaveLocked), because settling runs under the relay's global
-// lock on every renewal and teardown, and a full store rewrite there
-// stalls all relay traffic behind file I/O. The flush delay is far
-// below the crash-loss bound the metered design already accepts (one
-// renew interval).
-func (s *keyStore) addUsage(id string, elapsedMs int64) {
-	if elapsedMs <= 0 {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if entry, ok := s.byID[id]; ok && entry.Metered {
-		entry.UsedMs += elapsedMs
-		s.scheduleSaveLocked()
-	}
-}
-
-// scheduleSaveLocked marks the store dirty and arms a single coalesced
-// flush. Caller holds s.mu. Synchronous saves (admin mutations) clear
-// the flag, so the timer then writes nothing extra.
-func (s *keyStore) scheduleSaveLocked() {
-	s.saveDirty = true
-	if s.saveTimer != nil {
-		return
-	}
-	s.saveTimer = time.AfterFunc(meteredFlushDelay, func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.saveTimer = nil
-		if s.saveDirty {
-			s.saveDirty = false
-			s.saveLocked()
-		}
-	})
 }
 
 func (s *keyStore) find(normalized string) (customerKey, bool) {
@@ -502,16 +391,11 @@ func (s *keyStore) extend(id string, extra time.Duration) (customerKey, bool) {
 	if !ok {
 		return customerKey{}, false
 	}
-	if entry.Metered {
-		// Extending a metered key tops up its play-time budget.
-		entry.BudgetMs += extra.Milliseconds()
-	} else {
-		base := entry.ExpiresAt
-		if now := time.Now(); now.After(base) {
-			base = now
-		}
-		entry.ExpiresAt = base.Add(extra)
+	base := entry.ExpiresAt
+	if now := time.Now(); now.After(base) {
+		base = now
 	}
+	entry.ExpiresAt = base.Add(extra)
 	s.saveLocked()
 	return *entry, true
 }
@@ -525,13 +409,11 @@ func (s *keyStore) touch(id string) {
 	}
 }
 
-// live reports whether the key may control a session right now: not
-// revoked, not expired/exhausted, and inside its daily window — so a
-// renewal also cuts a session when its window closes.
+// live reports whether the key may control a session right now:
+// not revoked and not expired.
 func (s *keyStore) live(id string) bool {
 	entry, ok := s.get(id)
-	now := time.Now()
-	return ok && entry.status(now) == "active" && entry.windowActive(now)
+	return ok && entry.status(time.Now()) == "active"
 }
 
 func keyInfo(entry customerKey, now time.Time) map[string]any {
@@ -543,15 +425,6 @@ func keyInfo(entry customerKey, now time.Time) map[string]any {
 	}
 	if !entry.LastUsedAt.IsZero() {
 		info["lastUsedAt"] = entry.LastUsedAt.UnixMilli()
-	}
-	if entry.Metered {
-		info["metered"] = true
-		info["budgetMs"] = entry.BudgetMs
-		info["usedMs"] = entry.UsedMs
-	}
-	if entry.HasWindow {
-		info["windowStartMin"] = entry.WindowStart
-		info["windowEndMin"] = entry.WindowEnd
 	}
 	if entry.Floating {
 		info["floating"] = true
@@ -582,7 +455,7 @@ func (r *relay) lookupKey(normalized, ip string) (customerKey, int) {
 		return customerKey{}, http.StatusNotFound
 	}
 	switch entry.status(time.Now()) {
-	case "revoked", "expired", "exhausted":
+	case "revoked", "expired":
 		return entry, http.StatusForbidden
 	}
 	return entry, 0
@@ -593,12 +466,9 @@ func writeKeyLookupError(w http.ResponseWriter, q *http.Request, entry customerK
 	case http.StatusTooManyRequests:
 		http.Error(w, "too many failed attempts, try again later", status)
 	case http.StatusForbidden:
-		switch entry.status(time.Now()) {
-		case "revoked":
+		if entry.status(time.Now()) == "revoked" {
 			http.Error(w, "key revoked", status)
-		case "exhausted":
-			http.Error(w, "key out of play time", status)
-		default:
+		} else {
 			http.Error(w, "key expired", status)
 		}
 	default:
@@ -718,35 +588,15 @@ func (r *relay) cancelCleanupWipesLocked(entry customerKey) {
 // renewal to land and cancel the cleanup, keeping the buyer's data.
 const wipeCleanupGrace = 5 * time.Minute
 
-// sweepEndedKeysLocked queues cleanup wipes for keys whose rental
-// ended at least the grace span ago: wall-clock keys by their
-// expiry, metered keys by when the sweep first saw them exhausted.
-// Revoked keys are handled at revoke time, not here. Caller holds
-// r.mu.
+// sweepEndedKeysLocked queues cleanup wipes for keys that expired
+// at least the grace span ago. Revoked keys are handled at revoke
+// time, not here. Caller holds r.mu.
 func (r *relay) sweepEndedKeysLocked(now time.Time) {
 	if r.keys == nil || r.regions == nil {
 		return
 	}
 	for _, entry := range r.keys.list() {
 		if entry.Revoked {
-			continue
-		}
-		if entry.Metered {
-			if entry.status(now) != "exhausted" {
-				delete(r.endSeen, entry.ID)
-				continue
-			}
-			if r.endSeen == nil {
-				r.endSeen = make(map[string]time.Time)
-			}
-			first, ok := r.endSeen[entry.ID]
-			if !ok {
-				r.endSeen[entry.ID] = now
-				continue
-			}
-			if now.Sub(first) >= wipeCleanupGrace {
-				r.queueCleanupWipesLocked(entry)
-			}
 			continue
 		}
 		if entry.status(now) == "expired" && now.Sub(entry.ExpiresAt) >= wipeCleanupGrace {
@@ -803,9 +653,9 @@ func (r *relay) machineBusyLocked(region int, exceptKeyID string, now time.Time)
 		}
 		if s.keyID != "" && s.keyID != exceptKeyID && r.keys != nil {
 			// The claim stamp blocks only while that key can still
-			// come back for the machine: a deleted, revoked, expired
-			// or exhausted key's stamp is void (its session is cut
-			// at the next renew anyway).
+			// come back for the machine: a deleted, revoked or
+			// expired key's stamp is void (its session is cut at
+			// the next renew anyway).
 			if entry, ok := r.keys.get(s.keyID); ok && entry.status(now) == "active" {
 				return true
 			}
@@ -953,11 +803,6 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 			return
 		}
 	}
-	if entry.HasWindow && !entry.windowActive(time.Now()) {
-		r.mu.Unlock()
-		http.Error(w, "key outside window", http.StatusForbidden)
-		return
-	}
 	if r.wipeGateLocked(target, entry.ID) {
 		// The machine still holds a previous buyer's game data. The
 		// claim answers like an offline machine while the host wipes
@@ -1013,14 +858,9 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 		http.Error(w, "another browser already controls this region", http.StatusConflict)
 		return
 	}
-	// A re-claim in place (the buyer page's retry path) must bank the
-	// outgoing claim's play time first; resetting keySince without
-	// settling silently unbilled up to a renew interval per re-claim.
-	r.settleMeterLocked(s)
 	s.controller = body.Controller
 	s.claimedAt = time.Now()
 	s.keyID = entry.ID
-	s.keySince = time.Now()
 	if r.regions != nil {
 		r.regions.setOwner(target, entry.ID)
 	}
@@ -1028,12 +868,6 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 		s.https.lastViewer = time.Now()
 	}
 	delete(r.codeFails, ip)
-	remaining := int64(-1)
-	if entry.Metered {
-		if fresh, ok := r.keys.find(normalized); ok {
-			remaining = r.meteredRemainingLocked(fresh, time.Now())
-		}
-	}
 	r.mu.Unlock()
 	r.keys.touch(entry.ID)
 	r.recordUsage("claim", map[string]any{
@@ -1043,47 +877,7 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 	info["id"] = id
 	info["region"] = target
 	info["keyExpiresAt"] = entry.ExpiresAt.UnixMilli()
-	if entry.Metered {
-		info["keyMetered"] = true
-		if remaining >= 0 {
-			info["keyRemainingMs"] = remaining
-		}
-	}
-	if entry.HasWindow {
-		_, _, ends := windowBounds(entry, time.Now())
-		info["windowEndsAt"] = ends.UnixMilli()
-	}
 	writeJSON(w, http.StatusOK, info)
-}
-
-// settleMeterLocked banks the current claim's elapsed play time into a
-// metered key and restarts the claim clock, so renewals bound how much
-// play time a server crash can lose. Caller holds r.mu.
-func (r *relay) settleMeterLocked(s *session) {
-	if s == nil || s.keyID == "" || s.keySince.IsZero() || r.keys == nil {
-		return
-	}
-	elapsed := time.Since(s.keySince).Milliseconds()
-	s.keySince = time.Now()
-	if elapsed > 0 {
-		r.keys.addUsage(s.keyID, elapsed)
-	}
-}
-
-// meteredRemainingLocked computes a metered key's unspent play time,
-// including the in-flight accrual of any live claims against it.
-// Caller holds r.mu.
-func (r *relay) meteredRemainingLocked(entry customerKey, now time.Time) int64 {
-	remaining := entry.BudgetMs - entry.UsedMs
-	for _, s := range r.sessions {
-		if s.keyID == entry.ID && !s.keySince.IsZero() {
-			remaining -= now.Sub(s.keySince).Milliseconds()
-		}
-	}
-	if remaining < 0 {
-		remaining = 0
-	}
-	return remaining
 }
 
 // keyInfoByKey backs the buyer page's multi-machine hub: given a live key it
@@ -1146,17 +940,6 @@ func (r *relay) keyInfoByKey(w http.ResponseWriter, q *http.Request) {
 		payload["slots"] = entry.slotCount()
 		payload["freeAvailable"] = freeAvailable
 	}
-	if entry.Metered {
-		payload["metered"] = true
-		payload["keyRemainingMs"] = r.meteredRemainingLocked(entry, time.Now())
-	}
-	if entry.HasWindow {
-		active, starts, ends := windowBounds(entry, time.Now())
-		payload["window"] = map[string]any{
-			"startMin": entry.WindowStart, "endMin": entry.WindowEnd,
-			"active": active, "startsAt": starts.UnixMilli(), "endsAt": ends.UnixMilli(),
-		}
-	}
 	r.mu.Unlock()
 	writeJSON(w, http.StatusOK, payload)
 }
@@ -1197,15 +980,12 @@ func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	var body struct {
-		Region      int     `json:"region"`
-		Regions     []int   `json:"regions"`
-		Note        string  `json:"note"`
-		Days        float64 `json:"days"`
-		Hours       float64 `json:"hours"`
-		Minutes     float64 `json:"minutes"`
-		Metered     bool    `json:"metered"`
-		WindowStart *int    `json:"windowStart"`
-		WindowEnd   *int    `json:"windowEnd"`
+		Region  int     `json:"region"`
+		Regions []int   `json:"regions"`
+		Note    string  `json:"note"`
+		Days    float64 `json:"days"`
+		Hours   float64 `json:"hours"`
+		Minutes float64 `json:"minutes"`
 		// Floating keys rent Slots machines, assigned at claim time.
 		Floating bool `json:"floating"`
 		Slots    int  `json:"slots"`
@@ -1216,18 +996,6 @@ func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 	regions := body.Regions
 	if len(regions) == 0 && body.Region > 0 {
 		regions = []int{body.Region}
-	}
-	windowStart, windowEnd := -1, -1
-	if (body.WindowStart == nil) != (body.WindowEnd == nil) {
-		http.Error(w, "invalid key request", http.StatusBadRequest)
-		return
-	}
-	if body.WindowStart != nil {
-		windowStart, windowEnd = *body.WindowStart, *body.WindowEnd
-		if windowStart < 0 || windowStart > 1439 || windowEnd < 0 || windowEnd > 1439 || windowStart == windowEnd {
-			http.Error(w, "invalid key request", http.StatusBadRequest)
-			return
-		}
 	}
 	duration, valid := keyDuration(body.Days, body.Hours, body.Minutes)
 	if r.keys == nil || !valid {
@@ -1241,13 +1009,13 @@ func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 			http.Error(w, "invalid key request", http.StatusBadRequest)
 			return
 		}
-		entry, err = r.keys.createFloating(body.Slots, strings.TrimSpace(body.Note), duration, body.Metered, windowStart, windowEnd)
+		entry, err = r.keys.createFloating(body.Slots, strings.TrimSpace(body.Note), duration)
 	} else {
 		if !validRegionSet(regions) {
 			http.Error(w, "invalid key request", http.StatusBadRequest)
 			return
 		}
-		entry, err = r.keys.create(regions, strings.TrimSpace(body.Note), duration, body.Metered, windowStart, windowEnd)
+		entry, err = r.keys.create(regions, strings.TrimSpace(body.Note), duration)
 	}
 	if err != nil {
 		http.Error(w, "unable to create key", http.StatusInternalServerError)
