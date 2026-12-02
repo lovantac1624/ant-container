@@ -48,7 +48,7 @@ func resolveAdminKey() string {
 		log.Printf("Admin key: cannot generate one (%v); admin stays on the publisher key", err)
 		return ""
 	}
-	if err := os.WriteFile(path, []byte(key+"\n"), 0o600); err != nil {
+	if err := writeFileSync(path, []byte(key+"\n"), 0o600); err != nil {
 		log.Printf("Admin key: cannot save %s (%v); admin stays on the publisher key for this run", path, err)
 		return ""
 	}

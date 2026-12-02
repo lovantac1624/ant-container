@@ -173,15 +173,15 @@ type orderStore struct {
 
 func loadOrderStore(path string) *orderStore {
 	store := &orderStore{path: path, byID: make(map[string]*shopOrder), byCode: make(map[int64]*shopOrder)}
-	raw, err := os.ReadFile(path)
-	if err != nil {
+	raw := readStoreBytes(path)
+	if raw == nil {
 		return store
 	}
 	var doc struct {
 		Orders []shopOrder `json:"orders"`
 	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		log.Printf("order store %s unreadable (%v); starting empty", path, err)
+	if !unmarshalStore(path, raw, &doc) {
+		log.Printf("order store %s unreadable; starting empty", path)
 		return store
 	}
 	for i := range doc.Orders {
@@ -205,9 +205,8 @@ func (s *orderStore) saveLocked() {
 	if err != nil {
 		return
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err == nil {
-		_ = os.Rename(tmp, s.path)
+	if err := writeFileSync(s.path, raw, 0o600); err != nil {
+		log.Printf("order store: cannot save %s: %v", s.path, err)
 	}
 }
 

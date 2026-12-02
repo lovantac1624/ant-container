@@ -127,18 +127,15 @@ func defaultKeyStorePath() string {
 
 func loadKeyStore(path string) *keyStore {
 	store := &keyStore{path: path, byID: make(map[string]*customerKey), byKey: make(map[string]*customerKey)}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		if !os.IsNotExist(err) {
-			log.Printf("Customer keys: cannot read %s: %v", path, err)
-		}
+	raw := readStoreBytes(path)
+	if raw == nil {
 		return store
 	}
 	var stored struct {
 		Keys []customerKey `json:"keys"`
 	}
-	if err := json.Unmarshal(raw, &stored); err != nil {
-		log.Printf("Customer keys: ignoring corrupt %s: %v", path, err)
+	if !unmarshalStore(path, raw, &stored) {
+		log.Printf("Customer keys: ignoring corrupt %s", path)
 		return store
 	}
 	for i := range stored.Keys {
@@ -172,11 +169,8 @@ func (s *keyStore) saveLocked() {
 	if err != nil {
 		return
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err == nil {
-		if err := os.Rename(tmp, s.path); err != nil {
-			log.Printf("Customer keys: cannot save %s: %v", s.path, err)
-		}
+	if err := writeFileSync(s.path, raw, 0o600); err != nil {
+		log.Printf("Customer keys: cannot save %s: %v", s.path, err)
 	}
 }
 

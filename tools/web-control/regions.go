@@ -35,18 +35,15 @@ type regionCode struct {
 
 func loadRegionRegistry(path string) *regionRegistry {
 	registry := &regionRegistry{path: path, byRegion: make(map[int]*regionCode)}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		if !os.IsNotExist(err) {
-			log.Printf("Region codes: cannot read %s: %v", path, err)
-		}
+	raw := readStoreBytes(path)
+	if raw == nil {
 		return registry
 	}
 	var stored struct {
 		Regions []regionCode `json:"regions"`
 	}
-	if err := json.Unmarshal(raw, &stored); err != nil {
-		log.Printf("Region codes: ignoring corrupt %s: %v", path, err)
+	if !unmarshalStore(path, raw, &stored) {
+		log.Printf("Region codes: ignoring corrupt %s", path)
 		return registry
 	}
 	for i := range stored.Regions {
@@ -68,11 +65,8 @@ func (g *regionRegistry) saveLocked() {
 	if err != nil {
 		return
 	}
-	tmp := g.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err == nil {
-		if err := os.Rename(tmp, g.path); err != nil {
-			log.Printf("Region codes: cannot save %s: %v", g.path, err)
-		}
+	if err := writeFileSync(g.path, raw, 0o600); err != nil {
+		log.Printf("Region codes: cannot save %s: %v", g.path, err)
 	}
 }
 

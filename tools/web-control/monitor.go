@@ -45,7 +45,7 @@ func resolveMonitorToken() string {
 		log.Printf("Monitor token: cannot generate one (%v); log monitoring stays off", err)
 		return ""
 	}
-	if err := os.WriteFile(path, []byte(key+"\n"), 0o600); err != nil {
+	if err := writeFileSync(path, []byte(key+"\n"), 0o600); err != nil {
 		log.Printf("Monitor token: cannot save %s (%v); log monitoring stays off", path, err)
 		return ""
 	}

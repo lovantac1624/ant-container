@@ -112,7 +112,7 @@ func (r *relay) setPublicURL(url string) {
 	r.publicURL = url
 	r.publicURLMu.Unlock()
 	if url != "" {
-		if err := os.WriteFile(publicURLFilePath(), []byte(url+"\n"), 0o600); err != nil {
+		if err := writeFileSync(publicURLFilePath(), []byte(url+"\n"), 0o600); err != nil {
 			log.Printf("public URL: could not persist %s: %v", url, err)
 		}
 	}
