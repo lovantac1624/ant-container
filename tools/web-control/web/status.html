@@ -14,8 +14,7 @@
     <p class="muted">Mua key, mở trang điều khiển, nhập key là chơi ngay trên trình duyệt — không cần cài thêm gì.</p>
   </header>
 
-  <p class="buy-row"><button id="buy-open" type="button" class="buy-button">Mua key</button> <button id="renew-open" type="button" class="buy-button secondary">Gia hạn key</button> <button id="trial-open" type="button" class="buy-button secondary">Chơi thử miễn phí 30 phút</button></p>
-  <div id="trial-result" class="key-result" hidden></div>
+  <p class="buy-row"><button id="buy-open" type="button" class="buy-button">Mua key</button> <button id="renew-open" type="button" class="buy-button secondary">Gia hạn key</button></p>
 
   <div id="buy-modal" hidden>
     <div class="buy-box">
@@ -80,19 +79,18 @@
   </section>
 
   <section class="card">
+    <h2>Danh sách máy</h2>
+    <p id="host-note" class="muted"></p>
+    <ul id="machines" class="machines"></ul>
+    <p id="machines-empty" class="muted" hidden>Chưa có máy nào được mở bán.</p>
+  </section>
+  <section class="card">
     <h2>Câu hỏi thường gặp</h2>
     <p><strong>Chuyển khoản sai số tiền thì sao?</strong><br>Key chỉ tự cấp khi số tiền khớp đúng từng đồng. Nếu chuyển thiếu/thừa, nhắn Zalo cho shop kèm nội dung chuyển khoản để được hoàn tiền hoặc cấp key tay.</p>
     <p><strong>Thanh toán xong mà chưa thấy key?</strong><br>Chờ khoảng 1 phút rồi kiểm tra lại ở mục "Tìm lại key" phía trên bằng mã đơn. Quá 15 phút vẫn chưa có thì nhắn Zalo cho shop.</p>
     <p><strong>Máy của tôi đang có người khác chơi?</strong><br>Mỗi máy chỉ một người điều khiển tại một thời điểm. Bạn vẫn xem được màn hình máy của mình (nút Xem trực tiếp), chờ người kia thoát là vào được.</p>
     <p><strong>Gia hạn có mất dữ liệu game không?</strong><br>Không — gia hạn cộng thêm hạn vào đúng key cũ, máy và dữ liệu game giữ nguyên. Đừng mua key mới thay cho gia hạn, vì key mới vào máy sẽ xóa dữ liệu của key cũ.</p>
     <p><strong>Key hết hạn giữa chừng thì sao?</strong><br>Phiên chơi sẽ dừng. Gia hạn ngay trên trang này (kể cả key vừa hết hạn) là chơi tiếp được, dữ liệu vẫn còn nếu gia hạn sớm.</p>
-  </section>
-
-  <section class="card">
-    <h2>Danh sách máy</h2>
-    <p id="host-note" class="muted"></p>
-    <ul id="machines" class="machines"></ul>
-    <p id="machines-empty" class="muted" hidden>Chưa có máy nào được mở bán.</p>
   </section>
 </main>
 <script src="/status.js"></script>

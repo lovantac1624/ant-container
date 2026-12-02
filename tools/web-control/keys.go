@@ -973,9 +973,9 @@ func (r *relay) adminListKeys(w http.ResponseWriter, q *http.Request) {
 }
 
 // keyDuration resolves an admin-supplied key lifetime: minutes win over
-// hours, hours over days. The finest unit is minutes so short trial keys
-// (15–30 minutes for a new buyer to test) are sellable; the minimum is
-// five minutes and the cap matches the previous days limit.
+// hours, hours over days. The finest unit is minutes so short keys
+// (15–30 minutes) are sellable; the minimum is five minutes and the
+// cap matches the previous days limit.
 func keyDuration(days, hours, minutes float64) (time.Duration, bool) {
 	d := time.Duration(days * float64(24*time.Hour))
 	if hours > 0 {

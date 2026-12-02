@@ -98,7 +98,6 @@ type relay struct {
 	// Self-serve shop: orders + PayOS client + sellable packages.
 	// payos is nil unless all three PayOS credentials are set.
 	orders        *orderStore
-	trials        *trialStore
 	waitlist      *waitlistStore
 	reportGate    *ipGate
 	payos         *payosClient
@@ -165,7 +164,6 @@ func main() {
 	r.monitorToken = resolveMonitorToken()
 	loadShopFile()
 	r.orders = loadOrderStore(defaultOrderStorePath())
-	r.trials = loadTrialStore(defaultTrialPath())
 	r.waitlist = loadWaitlistStore(defaultWaitlistPath())
 	r.reportGate = &ipGate{gap: time.Minute}
 	r.payos = payosFromEnv()
@@ -298,7 +296,6 @@ func (r *relay) handler() http.Handler {
 	mux.HandleFunc("POST /api/shop/order", r.createShopOrder)
 	mux.HandleFunc("POST /api/shop/renew-info", r.shopRenewInfo)
 	mux.HandleFunc("GET /api/shop/order/{id}", r.shopOrderStatus)
-	mux.HandleFunc("POST /api/shop/trial", r.shopTrial)
 	mux.HandleFunc("POST /api/shop/find-key", r.shopFindKey)
 	mux.HandleFunc("POST /api/shop/waitlist", r.shopWaitlist)
 	mux.HandleFunc("POST /api/report", r.shopReport)

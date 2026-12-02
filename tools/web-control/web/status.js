@@ -503,43 +503,6 @@ keyForm.addEventListener("submit", async (event) => {
   }
 });
 
-// --- Free trial: one 30-minute key per visitor per day while a
-// spare machine exists. The server enforces every limit; this
-// only renders the outcome.
-const trialButton = document.getElementById("trial-open");
-const trialResult = document.getElementById("trial-result");
-trialButton.addEventListener("click", async () => {
-  trialButton.disabled = true;
-  trialResult.hidden = false;
-  trialResult.replaceChildren();
-  const note = document.createElement("p");
-  note.textContent = "Đang tạo key dùng thử…";
-  trialResult.append(note);
-  try {
-    const response = await fetch("/api/shop/trial", { method: "POST" });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      note.textContent = response.status === 409
-        ? "Hiện không còn máy trống để chơi thử — quay lại sau hoặc mua key để được ưu tiên nhé."
-        : response.status === 429
-          ? (data.error?.includes("already") ? "Bạn đã dùng thử hôm nay rồi — quay lại ngày mai hoặc mua key chơi tiếp nhé." : "Đang có nhiều người chơi thử — thử lại sau ít phút.")
-          : "Chưa tạo được key dùng thử lúc này — thử lại sau.";
-      trialButton.disabled = false;
-      return;
-    }
-    note.textContent = `Key dùng thử 30 phút của bạn: `;
-    const code = document.createElement("code");
-    code.textContent = data.key;
-    const play = document.createElement("a");
-    play.href = `/#k=${encodeURIComponent(data.key.replace(/-/g, ""))}`;
-    play.textContent = "Vào chơi ngay";
-    trialResult.append(code, document.createElement("br"), play);
-  } catch {
-    note.textContent = "Không tạo được key dùng thử — kiểm tra mạng rồi thử lại.";
-    trialButton.disabled = false;
-  }
-});
-
 // --- Key recovery by order id (the code in the bank transfer
 // note or the PayPal receipt).
 const findKeyForm = document.getElementById("find-key-form");

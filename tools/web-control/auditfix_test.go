@@ -125,26 +125,16 @@ func TestAdminOrdersAndRefund(t *testing.T) {
 	roomRequest(t, h, "GET", "/api/admin/orders", "", "", nil, http.StatusUnauthorized)
 }
 
-// Self-service extras: a trial issues one short floating key per
-// connection per day; key recovery returns a paid order's key by
+// Self-service extras: key recovery returns a paid order's key by
 // order id; the waitlist accepts a contact and surfaces it to the
 // admin orders view; problem reports land in the journal.
 func TestShopExtras(t *testing.T) {
 	r := keyRelay(t)
 	r.orders = loadOrderStore(t.TempDir() + "/ant-orders.json")
-	r.trials = loadTrialStore(t.TempDir() + "/ant-trials.json")
 	r.waitlist = loadWaitlistStore(t.TempDir() + "/ant-waitlist.json")
 	r.reportGate = &ipGate{gap: time.Minute}
 	r.packages = []shopPackage{{ID: "p0", Label: "Gói ngày", Amount: 15000, Value: 1, Unit: "days"}}
 	h := r.handler()
-
-	w := roomRequest(t, h, "POST", "/api/shop/trial", "", "", nil, http.StatusOK)
-	trialKey := decodeBody(t, w)["key"].(string)
-	if len(r.keys.list()) != 1 {
-		t.Fatalf("trial issued %d keys", len(r.keys.list()))
-	}
-	roomRequest(t, h, "POST", "/api/shop/trial", "", "", nil, http.StatusTooManyRequests)
-	_ = trialKey
 
 	order := &shopOrder{ID: "FINDME1234", OrderCode: 313131, PackageLabel: "Gói ngày",
 		Amount: 15000, Machines: 1, Status: orderPaid, Key: "ABCD-EFGH-JKLM",
@@ -154,7 +144,7 @@ func TestShopExtras(t *testing.T) {
 	r.orders.byCode[order.OrderCode] = order
 	r.orders.saveLocked()
 	r.orders.mu.Unlock()
-	w = roomRequest(t, h, "POST", "/api/shop/find-key", "", "",
+	w := roomRequest(t, h, "POST", "/api/shop/find-key", "", "",
 		map[string]any{"code": "ANT FINDME1234"}, http.StatusOK)
 	if got := decodeBody(t, w)["key"]; got != "ABCD-EFGH-JKLM" {
 		t.Fatalf("find-key returned %v", got)

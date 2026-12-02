@@ -146,7 +146,7 @@ function describeUsage(entry) {
     case "order_paid_late": return `Đơn ${entry.orderId} trả trễ nhưng còn trong hạn ân — vẫn cấp key`;
     case "paid_unfulfilled": return `Đơn ${entry.orderId} có tiền vào nhưng KHÔNG cấp key (${entry.reason === "amount_mismatch" ? `sai số tiền: nhận ${entry.amount}, đúng ${entry.expected}` : "quá trễ"}) — cần hoàn tiền`;
     case "order_refund_marked": return `Đơn ${entry.orderId} ${entry.refunded ? "đã đánh dấu ĐÃ hoàn tiền" : "bỏ đánh dấu hoàn tiền"}`;
-    case "trial_granted": return `Cấp key dùng thử ${entry.key}`;
+    case "trial_granted": return `Cấp key dùng thử ${entry.key}`; // historical entries only; the trial feature was removed 2026-12-02
     case "waitlist_joined": return `Khách đăng ký chờ máy: ${entry.contact}`;
     case "buyer_report": return `Khách báo lỗi${entry.key ? ` (key ${entry.key}` : ""}${entry.region ? `, máy ${entry.region}` : ""}${entry.key || entry.region ? ")" : ""}: ${entry.text}`;
     default: return entry.event;
