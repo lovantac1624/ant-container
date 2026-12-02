@@ -96,17 +96,24 @@ func (r *relay) publicStatus(w http.ResponseWriter, q *http.Request) {
 	sort.Slice(regions, func(i, j int) bool {
 		return regions[i]["region"].(int) < regions[j]["region"].(int)
 	})
+	shop := map[string]any{
+		"title":   os.Getenv("ANT_WEB_SHOP_TITLE"),
+		"contact": os.Getenv("ANT_WEB_SHOP_CONTACT"),
+		// Environment files are single-line, so a price list
+		// separates its lines with a literal \n.
+		"prices":       strings.ReplaceAll(os.Getenv("ANT_WEB_SHOP_PRICES"), `\n`, "\n"),
+		"packages":     r.packages,
+		"online":       r.shopEnabled(),
+		"paypalOnline": r.paypalEnabled(),
+	}
+	// How many machines a buyer may still rent: the buy modal caps
+	// its machine-count picker at this, and order creation refuses
+	// anything beyond it. Omitted while the pool is unknown.
+	if left := r.machinesLeft(); left >= 0 {
+		shop["machinesLeft"] = left
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"regions": regions, "hostOnline": r.hostOnline(),
-		"shop": map[string]any{
-			"title":   os.Getenv("ANT_WEB_SHOP_TITLE"),
-			"contact": os.Getenv("ANT_WEB_SHOP_CONTACT"),
-			// Environment files are single-line, so a price list
-			// separates its lines with a literal \n.
-			"prices":       strings.ReplaceAll(os.Getenv("ANT_WEB_SHOP_PRICES"), `\n`, "\n"),
-			"packages":     r.packages,
-			"online":       r.shopEnabled(),
-			"paypalOnline": r.paypalEnabled(),
-		},
+		"shop": shop,
 	})
 }

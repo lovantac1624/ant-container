@@ -8,6 +8,7 @@ const shopPackages = document.getElementById("shop-packages");
 const shopPackagesLabel = document.getElementById("shop-packages-label");
 const shopMachinesWrap = document.getElementById("shop-machines-wrap");
 const shopMachines = document.getElementById("shop-machines");
+const shopMachinesLeft = document.getElementById("shop-machines-left");
 const shopContact = document.getElementById("shop-contact");
 const shopPay = document.getElementById("shop-pay");
 const shopPayButton = document.getElementById("shop-pay-button");
@@ -85,10 +86,15 @@ function renderBuyChoices(shop) {
     }
   }
   // Machine-count chips exist only for real packages (an order is
-  // what carries the count; free-text price lines cannot).
+  // what carries the count; free-text price lines cannot). The
+  // count is capped at the machines still unrented — the shop never
+  // sells a machine another live key already holds.
+  const machinesLeft = shop.machinesLeft ?? null;
   shopMachines.replaceChildren();
   if (shop.packages?.length) {
-    for (const count of [1, 2, 3, 4, 5]) {
+    const cap = machinesLeft == null ? 5 : Math.min(5, machinesLeft);
+    if (buyMachines > cap && cap > 0) buyMachines = cap;
+    for (let count = 1; count <= cap; count++) {
       const chip = document.createElement("button");
       chip.type = "button";
       chip.className = "chip";
@@ -101,9 +107,17 @@ function renderBuyChoices(shop) {
       shopMachines.append(chip);
     }
   }
-  shopMachinesWrap.hidden = !shopMachines.children.length;
+  shopMachinesWrap.hidden = !shopMachines.children.length && machinesLeft !== 0;
+  shopMachinesLeft.textContent = machinesLeft == null ? ""
+    : machinesLeft > 0
+      ? `Còn ${machinesLeft} máy chưa có người thuê`
+      : "Đã hết máy chưa có người thuê — quay lại sau hoặc liên hệ shop nhé.";
   shopPackagesLabel.hidden = !shopPackages.children.length;
   shopPay.hidden = !(shop.online || shop.paypalOnline);
+  // Sold out of unrented machines: payment stays visible (the
+  // section explains why) but cannot start a checkout.
+  shopPayButton.disabled = machinesLeft === 0;
+  shopPaypalButton.disabled = machinesLeft === 0;
   shopPayButton.hidden = !shop.online;
   shopPayButton.textContent = buyPkg
     ? `Thanh toán VietQR — ${fmtVND(scaledVND(buyPkg))}`
@@ -173,7 +187,21 @@ async function payWith(gateway) {
       body: JSON.stringify({ packageId: buyPkg.id, gateway, machines: buyMachines }),
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error ?? "order failed");
+    if (!response.ok) {
+      // The capacity refusal carries how many machines remain:
+      // explain it in the buyer's words and refresh the picker.
+      if (data.machinesLeft != null) {
+        shopPayHint.textContent = data.machinesLeft > 0
+          ? `Chỉ còn ${data.machinesLeft} máy chưa có người thuê — giảm số máy rồi thử lại.`
+          : "Đã hết máy chưa có người thuê — quay lại sau hoặc liên hệ shop nhé.";
+        refresh();
+      } else {
+        shopPayHint.textContent = "Không tạo được đơn, thử lại sau.";
+      }
+      shopPayButton.disabled = false;
+      shopPaypalButton.disabled = false;
+      return;
+    }
     localStorage.setItem("ant-order", data.id);
     showOrder(data.id, data.checkoutUrl);
     window.open(data.checkoutUrl, "_blank");

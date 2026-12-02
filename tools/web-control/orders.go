@@ -243,6 +243,75 @@ func (r *relay) shopEnabled() bool {
 	return r.payos != nil && len(r.packages) > 0 && r.publicURLGet() != ""
 }
 
+// machinesLeftBase counts the machines that exist minus those an
+// active key already covers (bound) or holds (floating): the pool
+// new sales may draw from, before pending orders are subtracted.
+// The machine universe mirrors the public status page: once the
+// phone has reported, only its real machines count (registry codes
+// are pre-created for a whole range); before any report, the
+// registry stands in. It returns -1 when no machine is known at
+// all, in which case capacity is not enforced.
+func (r *relay) machinesLeftBase() int {
+	universe := map[int]bool{}
+	r.hostMu.Lock()
+	for region := range r.hostReport {
+		universe[region] = true
+	}
+	reported := len(r.hostReport) > 0
+	r.hostMu.Unlock()
+	if !reported && r.regions != nil {
+		for _, rc := range r.regions.list() {
+			universe[rc.Region] = true
+		}
+	}
+	if len(universe) == 0 {
+		return -1
+	}
+	left := len(universe)
+	if r.keys != nil {
+		now := time.Now()
+		committed := map[int]bool{}
+		for _, entry := range r.keys.list() {
+			if entry.status(now) != "active" {
+				continue
+			}
+			for _, region := range keyRegions(entry) {
+				if universe[region] {
+					committed[region] = true
+				}
+			}
+		}
+		left -= len(committed)
+	}
+	if left < 0 {
+		left = 0
+	}
+	return left
+}
+
+// machinesLeft is how many more machines the shop may sell right
+// now: the unrented pool minus the machines live pending orders
+// are about to take. -1 means the pool is unknown (not enforced).
+func (r *relay) machinesLeft() int {
+	base := r.machinesLeftBase()
+	if base < 0 || r.orders == nil {
+		return base
+	}
+	r.orders.mu.Lock()
+	defer r.orders.mu.Unlock()
+	now := time.Now()
+	left := base
+	for _, entry := range r.orders.byID {
+		if entry.Status == orderPending && now.Sub(entry.CreatedAt) <= orderLifetime {
+			left -= entry.Machines
+		}
+	}
+	if left < 0 {
+		left = 0
+	}
+	return left
+}
+
 func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 	var body struct {
 		PackageID string `json:"packageId"`
@@ -314,10 +383,11 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 	if swept {
 		r.orders.saveLocked()
 	}
-	pendingForIP, pendingTotal := 0, 0
+	pendingForIP, pendingTotal, pendingMachines := 0, 0, 0
 	for _, entry := range r.orders.byID {
 		if entry.Status == orderPending {
 			pendingTotal++
+			pendingMachines += entry.Machines
 			if entry.ClientIP == ip {
 				pendingForIP++
 			}
@@ -328,6 +398,24 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 		log.Printf("shop order create refused: too many pending orders (ip %s has %d, total %d)", ip, pendingForIP, pendingTotal)
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "too many pending orders"})
 		return
+	}
+	// Capacity: never sell more machines than remain unrented, so a
+	// paid key can always be assigned its machines at once — a buyer
+	// must not pay for a machine that may never free up before the
+	// key expires. Pending orders (including this buyer's own
+	// earlier checkouts) reserve their machines while they await
+	// payment. Checked under orders.mu so concurrent checkouts
+	// cannot oversell between the count and the insert.
+	if base := r.machinesLeftBase(); base >= 0 {
+		if left := base - pendingMachines; machines > left {
+			r.orders.mu.Unlock()
+			if left < 0 {
+				left = 0
+			}
+			log.Printf("shop order create refused: %d machines wanted, %d unrented left", machines, left)
+			writeJSON(w, http.StatusConflict, map[string]any{"error": "not enough unrented machines", "machinesLeft": left})
+			return
+		}
 	}
 	order := &shopOrder{
 		ID: r.orders.newOrderIDLocked(), OrderCode: r.orders.newOrderCode(),
