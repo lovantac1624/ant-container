@@ -14,6 +14,12 @@ import (
 // Region codes, keys and session details never leave through here.
 func (r *relay) publicStatus(w http.ResponseWriter, q *http.Request) {
 	regions := []map[string]any{}
+	// Display truth follows the host link: once a phone that was
+	// polling has gone silent past the online window, every machine
+	// reads as off — leftover standing sessions exist to survive
+	// brief app restarts for claiming, but a dead phone must not
+	// advertise free machines.
+	gone := r.hostGone()
 	r.hostMu.Lock()
 	report := r.hostReport
 	r.hostMu.Unlock()
@@ -31,11 +37,13 @@ func (r *relay) publicStatus(w http.ResponseWriter, q *http.Request) {
 				}
 			}
 			state := "off"
-			if liveID, ok := r.byCode[entry.Code]; ok {
-				if s := r.find(liveID); r.claimable(s) {
-					state = "free"
-					if s.controller != "" {
-						state = "busy"
+			if !gone {
+				if liveID, ok := r.byCode[entry.Code]; ok {
+					if s := r.find(liveID); r.claimable(s) {
+						state = "free"
+						if s.controller != "" {
+							state = "busy"
+						}
 					}
 				}
 			}

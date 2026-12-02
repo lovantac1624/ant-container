@@ -60,6 +60,17 @@ func (r *relay) hostOnline() bool {
 // phone off) and its rooms would pair a buyer with a dead peer.
 const hostStaleWindow = 3 * time.Minute
 
+// hostGone reports whether a host that was polling has gone silent
+// past the online window: it was there and disappeared. The status
+// boards use it to stop advertising the dead phone's machines. A
+// host that has never polled gates nothing — its standing sessions
+// speak for themselves.
+func (r *relay) hostGone() bool {
+	r.hostMu.Lock()
+	defer r.hostMu.Unlock()
+	return !r.hostSeen.IsZero() && time.Since(r.hostSeen) >= hostOnlineWindow
+}
+
 // hostDeadWindow is how long a standing session's own host activity
 // (creation or renewal, on the signaling path) may be silent before
 // the session counts as a corpse. It is deliberately much longer
@@ -383,6 +394,7 @@ func (r *relay) adminRegions(w http.ResponseWriter, q *http.Request) {
 	r.hostMu.Lock()
 	report := r.hostReport
 	online := !r.hostSeen.IsZero() && time.Since(r.hostSeen) < hostOnlineWindow
+	gone := !r.hostSeen.IsZero() && time.Since(r.hostSeen) >= hostOnlineWindow
 	r.hostMu.Unlock()
 
 	type regionState struct {
@@ -419,8 +431,15 @@ func (r *relay) adminRegions(w http.ResponseWriter, q *http.Request) {
 			if entry.Name != "" {
 				s.Name = entry.Name
 			}
-			if id, ok := r.byCode[entry.Code]; ok && r.claimable(r.find(id)) {
-				s.State = "live"
+			// Once a polling host has gone silent past the online
+			// window the phone is gone, whatever its leftover
+			// sessions still claim: the board shows every machine
+			// off instead of haunting the operator with stale
+			// "live" machines for minutes.
+			if !gone {
+				if id, ok := r.byCode[entry.Code]; ok && r.claimable(r.find(id)) {
+					s.State = "live"
+				}
 			}
 		}
 	}
@@ -430,7 +449,7 @@ func (r *relay) adminRegions(w http.ResponseWriter, q *http.Request) {
 		if reported.Name != "" {
 			s.Name = reported.Name
 		}
-		if reported.Open && s.State != "live" {
+		if !gone && reported.Open && s.State != "live" {
 			s.State = "open"
 		}
 	}
