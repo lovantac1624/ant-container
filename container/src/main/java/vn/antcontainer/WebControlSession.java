@@ -59,6 +59,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 import vn.antcontainer.virtualdisplay.VirtualDisplayManager;
+import vn.antcontainer.virtualdisplay.VirtualDisplayOverlayWindow;
 import vn.antcontainer.virtualdisplay.VirtualDisplayTouchBridge;
 import vn.antcontainer.virtualdisplay.WebControlDisplay;
 
@@ -1014,6 +1015,12 @@ final class WebControlSession {
     private void setInputEnabled(boolean enabled) {
         if (inputEnabled != enabled) {
             inputEnabled = enabled;
+            // While the web drives this region its text arrives
+            // injected, so the VD window's inline keyboard must
+            // never pop over the game (see WebControlInputGate);
+            // one already open is closed as control takes over.
+            WebControlInputGate.setWebDriven(regionId, enabled);
+            if (enabled) VirtualDisplayOverlayWindow.hideInput(regionId);
             if (!enabled) main.post(this::cancelGesture);
         }
     }

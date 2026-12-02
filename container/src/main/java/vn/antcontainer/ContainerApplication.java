@@ -298,6 +298,17 @@ public final class ContainerApplication extends Application {
                                     }
                                 }
                                 if (r > 0) {
+                                    if (WebControlInputGate.isWebDriven(r)) {
+                                        // A web viewer is driving this
+                                        // region and injects its text
+                                        // directly; the inline keyboard
+                                        // would only cover the game.
+                                        LaunchDiagnostics.recordThrottled(
+                                                "show_input_web_driven_" + r,
+                                                "SHOW_INPUT suppressed: region=" + r + " is web-driven",
+                                                10_000L);
+                                        return;
+                                    }
                                     vn.antcontainer.virtualdisplay.VirtualDisplayOverlayWindow.showInput(getApplicationContext(), r);
                                 }
                                 return;
