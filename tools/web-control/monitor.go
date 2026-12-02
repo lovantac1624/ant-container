@@ -178,3 +178,39 @@ func pruneOldLogs(dir string) {
 		}
 	}
 }
+
+// monitorBackup returns the shop's whole sales record — keys,
+// orders and the tail of the usage journal — as one JSON bundle,
+// so an outside monitor can keep an off-site copy. The state
+// files live on a home PC; this endpoint is the cheap insurance
+// against losing the disk they sit on. Read-only, like every
+// monitor endpoint.
+func (r *relay) monitorBackup(w http.ResponseWriter, q *http.Request) {
+	if !r.monitorAuthorized(q) {
+		http.Error(w, "monitor token rejected", http.StatusUnauthorized)
+		return
+	}
+	read := func(path string) string {
+		if path == "" {
+			return ""
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return ""
+		}
+		return string(raw)
+	}
+	bundle := map[string]any{"at": time.Now().UnixMilli()}
+	if r.keys != nil {
+		bundle["keys"] = read(r.keys.path)
+	}
+	if r.orders != nil {
+		bundle["orders"] = read(r.orders.path)
+	}
+	usage := read(r.usagePath)
+	if lines := strings.Split(strings.TrimRight(usage, "\n"), "\n"); len(lines) > 4000 {
+		usage = strings.Join(lines[len(lines)-4000:], "\n") + "\n"
+	}
+	bundle["usage"] = usage
+	writeJSON(w, http.StatusOK, bundle)
+}

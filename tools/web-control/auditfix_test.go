@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -173,4 +174,33 @@ func TestShopExtras(t *testing.T) {
 		map[string]any{"text": "máy lag quá"}, http.StatusOK)
 	roomRequest(t, h, "POST", "/api/report", "", "",
 		map[string]any{"text": ""}, http.StatusBadRequest)
+}
+
+// The monitor backup bundle carries the whole sales record for
+// off-site keeping, and stays behind the monitor token.
+func TestMonitorBackup(t *testing.T) {
+	r := keyRelay(t)
+	r.orders = loadOrderStore(t.TempDir() + "/ant-orders.json")
+	r.monitorToken = "monitor-token-0123456789abcdef"
+	h := r.handler()
+	if _, err := r.keys.create([]int{1}, "khach", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/monitor/backup", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("backup without token: HTTP %d", w.Code)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/monitor/backup", nil)
+	req.Header.Set("Authorization", "Bearer monitor-token-0123456789abcdef")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("backup with token: HTTP %d", w.Code)
+	}
+	bundle := decodeBody(t, w)
+	if keys, _ := bundle["keys"].(string); !strings.Contains(keys, "khach") {
+		t.Fatalf("backup keys payload missing the key: %q", keys)
+	}
 }
