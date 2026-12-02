@@ -9,6 +9,19 @@ import (
 // Sticky floating holds: an assigned machine stays the key's for its
 // whole lifetime — far past the old 3-minute reservation grace — and
 // is released only when the key itself lapses.
+// secondKeyForRegion mints the next renter's key straight from the
+// store. The admin endpoint refuses a second live key for a machine
+// that already has one, but the handover flow itself starts from two
+// existing keys, so these tests create the second one directly.
+func secondKeyForRegion(t *testing.T, r *relay, region int) string {
+	t.Helper()
+	entry, err := r.keys.create([]int{region}, "B", 24*time.Hour)
+	if err != nil {
+		t.Fatalf("create second key: %v", err)
+	}
+	return formatKey(entry.Key)
+}
+
 func TestFloatingHoldIsStickyForKeyLifetime(t *testing.T) {
 	r := keyRelay(t)
 	key, err := r.keys.createFloating(1, "", time.Hour)
@@ -70,9 +83,7 @@ func TestHandoverWipeGatesClaimUntilAck(t *testing.T) {
 	w := roomRequest(t, h, "POST", "/api/admin/keys", r.publisherKey, "",
 		map[string]any{"region": 3, "days": 1, "note": "A"}, http.StatusCreated)
 	keyA := decodeBody(t, w)["key"].(string)
-	w = roomRequest(t, h, "POST", "/api/admin/keys", r.publisherKey, "",
-		map[string]any{"region": 3, "days": 1, "note": "B"}, http.StatusCreated)
-	keyB := decodeBody(t, w)["key"].(string)
+	keyB := secondKeyForRegion(t, r, 3)
 
 	// A plays, then leaves. The machine's data is now A's.
 	roomRequest(t, h, "POST", "/api/keys/"+keyA+"/claim", "", "",
@@ -134,9 +145,7 @@ func TestHandoverWipeNeverStartsUnderActivePlayer(t *testing.T) {
 	w := roomRequest(t, h, "POST", "/api/admin/keys", r.publisherKey, "",
 		map[string]any{"region": 3, "days": 1}, http.StatusCreated)
 	keyA := decodeBody(t, w)["key"].(string)
-	w = roomRequest(t, h, "POST", "/api/admin/keys", r.publisherKey, "",
-		map[string]any{"region": 3, "days": 1}, http.StatusCreated)
-	keyB := decodeBody(t, w)["key"].(string)
+	keyB := secondKeyForRegion(t, r, 3)
 
 	roomRequest(t, h, "POST", "/api/keys/"+keyA+"/claim", "", "",
 		map[string]any{"controller": controllerA}, http.StatusOK)
@@ -164,9 +173,7 @@ func TestOpenDuringWipeIsQueuedAfterAck(t *testing.T) {
 	w := roomRequest(t, h, "POST", "/api/admin/keys", r.publisherKey, "",
 		map[string]any{"region": 3, "days": 1}, http.StatusCreated)
 	keyA := decodeBody(t, w)["key"].(string)
-	w = roomRequest(t, h, "POST", "/api/admin/keys", r.publisherKey, "",
-		map[string]any{"region": 3, "days": 1}, http.StatusCreated)
-	keyB := decodeBody(t, w)["key"].(string)
+	keyB := secondKeyForRegion(t, r, 3)
 
 	roomRequest(t, h, "POST", "/api/keys/"+keyA+"/claim", "", "",
 		map[string]any{"controller": controllerA}, http.StatusOK)

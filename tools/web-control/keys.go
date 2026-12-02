@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -987,6 +988,42 @@ func keyDuration(days, hours, minutes float64) (time.Duration, bool) {
 	return d, d >= 5*time.Minute && d <= 3660*24*time.Hour
 }
 
+// keyRegionConflict reports why a new bound key must not be created:
+// one of the machines already belongs to a still-valid key. A second
+// live key for the same machine leaves its buyer locked out (one
+// controller per machine) and, when they do get in, triggers a
+// handover wipe of the current renter's game data — so the admin has
+// to revoke or delete the old key first. Returns "" when every
+// requested machine is free.
+func (r *relay) keyRegionConflict(regions []int, now time.Time) string {
+	if r.keys == nil {
+		return ""
+	}
+	ict := time.FixedZone("ICT", 7*60*60)
+	for _, entry := range r.keys.list() {
+		if entry.status(now) != "active" {
+			continue
+		}
+		held := map[int]bool{}
+		for _, region := range keyRegions(entry) {
+			held[region] = true
+		}
+		for _, region := range regions {
+			if !held[region] {
+				continue
+			}
+			msg := fmt.Sprintf("Máy %d đang có key %s còn hiệu lực", region, formatKey(entry.Key))
+			if entry.Note != "" {
+				msg += fmt.Sprintf(" (khách: %s)", entry.Note)
+			}
+			msg += fmt.Sprintf(", hết hạn %s — hãy thu hồi hoặc xóa key đó trước khi tạo key mới cho máy này.",
+				entry.ExpiresAt.In(ict).Format("15:04 02/01/2006"))
+			return msg
+		}
+	}
+	return ""
+}
+
 func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 	if !r.adminAuthorized(q) {
 		http.Error(w, "publisher key rejected", http.StatusUnauthorized)
@@ -1026,6 +1063,10 @@ func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 	} else {
 		if !validRegionSet(regions) {
 			http.Error(w, "invalid key request", http.StatusBadRequest)
+			return
+		}
+		if conflict := r.keyRegionConflict(regions, time.Now()); conflict != "" {
+			http.Error(w, conflict, http.StatusConflict)
 			return
 		}
 		entry, err = r.keys.create(regions, strings.TrimSpace(body.Note), duration)

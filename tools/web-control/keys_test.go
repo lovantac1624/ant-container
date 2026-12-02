@@ -211,9 +211,11 @@ func TestAdminKeysByTheHour(t *testing.T) {
 	}
 	roomRequest(t, h, "POST", "/api/admin/keys", r.publisherKey, "",
 		map[string]any{"region": 9, "minutes": 2}, http.StatusBadRequest)
-	// Trial keys are sold by the minute (30 here); the floor is five.
+	// Short keys are sold by the minute (30 here); the floor is five.
+	// A different machine: region 9 already has a live key, and the
+	// admin endpoint refuses a second one for the same machine.
 	w = roomRequest(t, h, "POST", "/api/admin/keys", r.publisherKey, "",
-		map[string]any{"region": 9, "minutes": 30, "note": "dung thu"}, http.StatusCreated)
+		map[string]any{"region": 10, "minutes": 30, "note": "dung thu"}, http.StatusCreated)
 	trial := decodeBody(t, w)
 	trialExpires := time.UnixMilli(int64(trial["expiresAt"].(float64)))
 	if trialExpires.Before(before.Add(25*time.Minute)) || trialExpires.After(before.Add(35*time.Minute)) {
@@ -287,4 +289,24 @@ func TestMultiRegionKeyInfoAndClaims(t *testing.T) {
 		map[string]any{"regions": []int{}, "days": 1}, http.StatusBadRequest)
 	roomRequest(t, h, "POST", "/api/admin/keys", r.publisherKey, "",
 		map[string]any{"regions": []int{65}, "days": 1}, http.StatusBadRequest)
+}
+
+// A machine with a still-valid key cannot be sold again from the
+// admin page: the second create is refused until the old key is
+// revoked, deleted or expired.
+func TestAdminCreateRefusedWhileMachineRented(t *testing.T) {
+	r := keyRelay(t)
+	h := r.handler()
+	w := roomRequest(t, h, "POST", "/api/admin/keys", r.publisherKey, "",
+		map[string]any{"region": 7, "days": 1, "note": "khach dang thue"}, http.StatusCreated)
+	id := decodeBody(t, w)["id"].(string)
+	roomRequest(t, h, "POST", "/api/admin/keys", r.publisherKey, "",
+		map[string]any{"region": 7, "days": 1}, http.StatusConflict)
+	// A different machine is unaffected.
+	roomRequest(t, h, "POST", "/api/admin/keys", r.publisherKey, "",
+		map[string]any{"region": 8, "days": 1}, http.StatusCreated)
+	// Revoking the renter frees the machine for a new key.
+	roomRequest(t, h, "POST", "/api/admin/keys/"+id+"/revoke", r.publisherKey, "", nil, http.StatusOK)
+	roomRequest(t, h, "POST", "/api/admin/keys", r.publisherKey, "",
+		map[string]any{"region": 7, "days": 1}, http.StatusCreated)
 }
