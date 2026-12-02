@@ -149,6 +149,7 @@ function describeUsage(entry) {
       ? `Tạo key ${entry.key} — máy bất kỳ ×${entry.slots ?? 1}`
       : `Tạo key ${entry.key} — máy ${(entry.regions ?? []).join(", ")}`;
     case "key_revoked": return `Thu hồi key ${entry.key}`;
+    case "key_deleted": return `Xóa key ${entry.key}`;
     case "key_extended": return `Gia hạn key ${entry.key} đến ${fmtTime(entry.expiresAt)}`;
     default: return entry.event;
   }
@@ -323,9 +324,21 @@ async function refresh() {
         await refresh();
       } catch { revokeButton.disabled = false; }
     });
+    const deleteButton = document.createElement("button");
+    deleteButton.type = "button";
+    deleteButton.className = "danger";
+    deleteButton.textContent = "Xóa";
+    deleteButton.addEventListener("click", async () => {
+      if (!confirm(`Xóa hẳn key ${entry.key} (${machinesText(entry)})? Key biến mất khỏi danh sách, không khôi phục được. Khách đang chơi sẽ bị ngắt, máy của key này được thả ra ngay.`)) return;
+      deleteButton.disabled = true;
+      try {
+        await api(`/api/admin/keys/${encodeURIComponent(entry.id)}/delete`, { method: "POST", body: "{}" });
+        await refresh();
+      } catch { deleteButton.disabled = false; }
+    });
     const actions = document.createElement("td");
     actions.className = "actions";
-    actions.append(extendDays, extendUnit, extendButton, revokeButton);
+    actions.append(extendDays, extendUnit, extendButton, revokeButton, deleteButton);
     const status = document.createElement("span");
     status.className = `status-${entry.status}`;
     status.textContent = STATUS_LABEL[entry.status] ?? entry.status;

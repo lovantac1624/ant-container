@@ -476,6 +476,23 @@ func (s *keyStore) revoke(id string) (customerKey, bool) {
 	return *entry, true
 }
 
+// delete hard-removes a key: unlike revoke it leaves the list
+// entirely. A buyer mid-session is cut at the next renew (the key
+// no longer resolves as live), and a floating key's machines are
+// freed at once because holds only exist for keys in the store.
+func (s *keyStore) delete(id string) (customerKey, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry, ok := s.byID[id]
+	if !ok {
+		return customerKey{}, false
+	}
+	delete(s.byID, id)
+	delete(s.byKey, entry.Key)
+	s.saveLocked()
+	return *entry, true
+}
+
 // extend adds time on top of the later of now and the current expiry, so
 // renewing an already-lapsed key revives it for the full added span.
 func (s *keyStore) extend(id string, extra time.Duration) (customerKey, bool) {
@@ -668,8 +685,14 @@ func (r *relay) machineBusyLocked(region int, exceptKeyID string, now time.Time)
 		if s.controller != "" {
 			return true
 		}
-		if s.keyID != "" && s.keyID != exceptKeyID {
-			return true
+		if s.keyID != "" && s.keyID != exceptKeyID && r.keys != nil {
+			// The claim stamp blocks only while that key can still
+			// come back for the machine: a deleted, revoked, expired
+			// or exhausted key's stamp is void (its session is cut
+			// at the next renew anyway).
+			if entry, ok := r.keys.get(s.keyID); ok && entry.status(now) == "active" {
+				return true
+			}
 		}
 	}
 	if r.keys != nil {
@@ -1137,6 +1160,24 @@ func (r *relay) adminRevokeKey(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	r.recordUsage("key_revoked", map[string]any{"key": formatKey(entry.Key), "keyId": entry.ID})
+	writeJSON(w, http.StatusOK, keyInfo(entry, time.Now()))
+}
+
+func (r *relay) adminDeleteKey(w http.ResponseWriter, q *http.Request) {
+	if !r.adminAuthorized(q) {
+		http.Error(w, "publisher key rejected", http.StatusUnauthorized)
+		return
+	}
+	if r.keys == nil {
+		http.NotFound(w, q)
+		return
+	}
+	entry, ok := r.keys.delete(q.PathValue("id"))
+	if !ok {
+		http.NotFound(w, q)
+		return
+	}
+	r.recordUsage("key_deleted", map[string]any{"key": formatKey(entry.Key), "keyId": entry.ID})
 	writeJSON(w, http.StatusOK, keyInfo(entry, time.Now()))
 }
 
