@@ -8,14 +8,6 @@ const loginKey = document.getElementById("login-key");
 const loginError = document.getElementById("login-error");
 const createForm = document.getElementById("create-form");
 const createRegions = document.getElementById("create-regions");
-const createFloating = document.getElementById("create-floating");
-const createSlots = document.getElementById("create-slots");
-
-createFloating.addEventListener("change", () => {
-  createRegions.disabled = createFloating.checked;
-  createRegions.required = !createFloating.checked;
-  createSlots.disabled = !createFloating.checked;
-});
 
 // machinesText is how a key's machines read everywhere in admin:
 // the bound list, or the floating summary with its live holds.
@@ -29,20 +21,12 @@ function machinesText(entry) {
 const createDays = document.getElementById("create-days");
 const createUnit = document.getElementById("create-unit");
 const createNote = document.getElementById("create-note");
-const createMetered = document.getElementById("create-metered");
-const createWindowStart = document.getElementById("create-window-start");
-const createWindowEnd = document.getElementById("create-window-end");
 
 // fmtClock renders minutes-of-day as HH:MM for window displays.
 function fmtClock(minutes) {
   const hh = String(Math.floor(minutes / 60)).padStart(2, "0");
   const mm = String(minutes % 60).padStart(2, "0");
   return `${hh}:${mm}`;
-}
-
-function timeToMinutes(value) {
-  const match = /^(\d{1,2}):(\d{2})$/.exec(value ?? "");
-  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
 }
 const createError = document.getElementById("create-error");
 const createdBox = document.getElementById("created");
@@ -397,37 +381,20 @@ logoutButton.addEventListener("click", () => {
 createForm.addEventListener("submit", async event => {
   event.preventDefault();
   createError.textContent = "";
-  const floating = createFloating.checked;
-  const regions = floating ? [] : [...new Set(createRegions.value.split(/[,\s]+/).filter(Boolean).map(Number))];
-  if (!floating && (!regions.length || regions.some(region => !Number.isInteger(region) || region < 1 || region > 64))) {
+  const regions = [...new Set(createRegions.value.split(/[,\s]+/).filter(Boolean).map(Number))];
+  if (!regions.length || regions.some(region => !Number.isInteger(region) || region < 1 || region > 64)) {
     createError.textContent = "Nhập các máy cách nhau dấu phẩy, mỗi máy từ 1 đến 64. Ví dụ: 20, 21, 22";
     return;
   }
-  const slots = Number(createSlots.value);
-  if (floating && (!Number.isInteger(slots) || slots < 1 || slots > 64)) {
-    createError.textContent = "Số máy phải từ 1 đến 64.";
-    return;
-  }
-  const windowStart = timeToMinutes(createWindowStart.value);
-  const windowEnd = timeToMinutes(createWindowEnd.value);
-  if ((windowStart === null) !== (windowEnd === null) || (windowStart !== null && windowStart === windowEnd)) {
-    createError.textContent = "Khung giờ phải có cả giờ bắt đầu và giờ kết thúc, và hai giờ phải khác nhau (để trống cả hai = dùng cả ngày).";
-    return;
-  }
-  const windowPayload = windowStart === null ? {} : { windowStart, windowEnd };
   try {
     const entry = await api("/api/admin/keys", {
       method: "POST",
-      body: JSON.stringify({ regions, floating, slots: floating ? slots : 0,
-        note: createNote.value.trim(), metered: createMetered.checked,
-        ...windowPayload,
+      body: JSON.stringify({ regions,
+        note: createNote.value.trim(),
         ...durationPayload(createUnit.value, Number(createDays.value)) }),
     });
     createdKey.textContent = entry.key;
-    createdInfo.textContent = (entry.metered
-      ? `${machinesText(entry)} — ${fmtDuration(entry.budgetMs)} giờ chơi thực tế`
-      : `${machinesText(entry)} — hết hạn ${fmtTime(entry.expiresAt)}`)
-      + (entry.windowStartMin != null ? ` — chỉ dùng ${fmtClock(entry.windowStartMin)}–${fmtClock(entry.windowEndMin)} mỗi ngày` : "")
+    createdInfo.textContent = `${machinesText(entry)} — hết hạn ${fmtTime(entry.expiresAt)}`
       + ` — Link vào thẳng: ${location.origin}/#k=${entry.key}`;
     createdBox.hidden = false;
     await refresh();

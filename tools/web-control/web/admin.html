@@ -13,9 +13,9 @@
 </header>
 
 <section id="login">
-  <p>Nhập khóa tạo phiên (publisher key) để vào trang quản lý.</p>
+  <p>Nhập khóa quản trị để vào trang quản lý.</p>
   <form id="login-form">
-    <input id="login-key" type="password" autocomplete="off" placeholder="Khóa tạo phiên">
+    <input id="login-key" type="password" autocomplete="off" placeholder="Khóa quản trị">
     <button type="submit">Đăng nhập</button>
   </form>
   <p id="login-error" class="error"></p>
@@ -40,14 +40,6 @@
       <label><span>Máy <span class="hint">— nhiều máy cách nhau dấu phẩy</span></span>
         <input id="create-regions" type="text" inputmode="numeric" placeholder="vd: 20, 21, 22" required>
       </label>
-      <label class="check">
-        <input id="create-floating" type="checkbox">
-        <span><strong>Máy bất kỳ — tự tìm máy trống</strong><br>
-        <span class="hint">Bật: key không gắn máy cụ thể; khách nhập key là hệ thống tự gán máy đang trống cho khách.</span></span>
-      </label>
-      <label><span>Số máy <span class="hint">— dùng cùng lúc</span></span>
-        <input id="create-slots" type="number" min="1" max="64" step="1" value="1" disabled>
-      </label>
       <label>Thời hạn
         <span class="row">
           <input id="create-days" type="number" min="0.05" max="87840" step="any" value="30" required>
@@ -60,18 +52,6 @@
       </label>
       <label>Khách / ghi chú
         <input id="create-note" type="text" maxlength="120" placeholder="Tên khách">
-      </label>
-      <label class="check">
-        <input id="create-metered" type="checkbox">
-        <span><strong>Tính theo giờ chơi thực tế</strong><br>
-        <span class="hint">Bật: thời hạn ở trên là tổng giờ chơi — đồng hồ chỉ chạy khi khách đang điều khiển máy, thoát ra là dừng. Tắt: key hết hạn theo giờ thật.</span></span>
-      </label>
-      <label><span>Khung giờ mỗi ngày <span class="hint">— trống = cả ngày</span></span>
-        <span class="row">
-          <input id="create-window-start" type="time">
-          <span>đến</span>
-          <input id="create-window-end" type="time">
-        </span>
       </label>
       <button type="submit">Tạo key</button>
     </form>
