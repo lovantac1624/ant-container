@@ -537,7 +537,7 @@ async function claimByCode(code) {
     throw offline;
   }
   if (response.status === 429) throw new Error("Bạn đã nhập sai quá nhiều lần. Đợi ít phút rồi thử lại.");
-  if (response.status === 409) throw new Error("Máy này đang có người khác điều khiển.");
+  if (response.status === 409) throw new Error("Máy đang bận: key này đang được mở ở một phiên khác.");
   if (!response.ok) throw new Error("Không kết nối được tới máy chủ.");
   const session = await response.json();
   id = session.id;
@@ -593,7 +593,7 @@ async function claimByKey(keyValue, regionId = 0, opts = {}) {
       full.slotsFull = true;
       throw full;
     }
-    const conflict = new Error("Máy này đang có người khác điều khiển.");
+    const conflict = new Error("Máy đang bận: key này đang được mở ở một phiên khác.");
     conflict.conflict = true;
     throw conflict;
   }
@@ -814,7 +814,7 @@ function showWatchPrompt(keyValue, entry) {
   pendingOpen = null;
   try { localStorage.setItem("ant-customer-key", keyValue); } catch { /* storage unavailable */ }
   join.hidden = true;
-  openText.textContent = `${regionLabel(entry)} đang có người khác điều khiển. Bạn có thể xem trực tiếp (chỉ xem) trong lúc chờ họ thoát ra.`;
+  openText.textContent = `${regionLabel(entry)} đang bận vì key đang được mở ở một phiên khác. Bạn có thể xem trực tiếp (chỉ xem) trong lúc chờ phiên đó đóng.`;
   openError.textContent = "";
   openButton.disabled = false;
   openButton.textContent = "Xem máy (chỉ xem)";
@@ -1624,7 +1624,7 @@ function hubTile(entry) {
   tile.append(label);
   if (entry.live) { // live but held by another viewer
     tile.dataset.kind = "busy";
-    label.textContent = `${regionLabel(entry)} đang có người khác điều khiển. Đợi họ thoát ra rồi quay lại.`;
+    label.textContent = `${regionLabel(entry)} đang bận vì key đang được mở ở một phiên khác. Đóng phiên đó rồi quay lại.`;
     const watchButton = document.createElement("button");
     watchButton.type = "button";
     watchButton.textContent = "Xem trực tiếp (chỉ xem)";
