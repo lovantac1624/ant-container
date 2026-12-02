@@ -218,6 +218,7 @@ func (r *relay) disconnectViewer(w http.ResponseWriter, q *http.Request) {
 	} else {
 		r.remove(id, s)
 	}
+	r.socketEvent("viewer_disconnect", id, s, nil)
 	r.mu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
 }

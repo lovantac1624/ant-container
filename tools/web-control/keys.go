@@ -775,6 +775,10 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 	if entry.Floating {
 		resolved, failStatus, failText := r.resolveFloatingTargetLocked(entry, target, body.AssignNew, time.Now())
 		if failStatus != 0 {
+			r.recordUsage("claim_fail", map[string]any{
+				"key": formatKey(entry.Key), "keyId": entry.ID, "region": target,
+				"status": failStatus, "reason": failText, "floating": true,
+			})
 			r.mu.Unlock()
 			http.Error(w, failText, failStatus)
 			return
@@ -812,6 +816,10 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 		id = ""
 	}
 	if s == nil {
+		r.recordUsage("claim_fail", map[string]any{
+			"key": formatKey(entry.Key), "keyId": entry.ID, "region": target,
+			"status": http.StatusNotFound, "reason": "offline", "floating": entry.Floating,
+		})
 		r.mu.Unlock()
 		if entry.Floating {
 			// The assignment stands; the page needs the region so it
@@ -823,6 +831,10 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	if s.controller != "" && subtle.ConstantTimeCompare([]byte(s.controller), []byte(body.Controller)) != 1 {
+		r.recordUsage("claim_fail", map[string]any{
+			"key": formatKey(entry.Key), "keyId": entry.ID, "region": target,
+			"status": http.StatusConflict, "reason": "controller_conflict", "floating": entry.Floating,
+		})
 		r.mu.Unlock()
 		http.Error(w, "another browser already controls this region", http.StatusConflict)
 		return

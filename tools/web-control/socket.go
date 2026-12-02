@@ -35,12 +35,52 @@ func hasControllerProtocol(q *http.Request, controller string) bool {
 	return false
 }
 
+// socketEvent journals a stream-socket lifecycle event so a viewer
+// failure can be reconstructed after the fact: the phone log shows
+// the host publishing, the usage journal shows claims, and these
+// events show what the relay did with each socket in between.
+func (r *relay) socketEvent(event string, id string, s *session, fields map[string]any) {
+	if fields == nil {
+		fields = map[string]any{}
+	}
+	if len(id) > 8 {
+		id = id[:8]
+	}
+	fields["session"] = id
+	if s != nil && s.code != "" && r.regions != nil {
+		for _, rc := range r.regions.list() {
+			if rc.Code == s.code {
+				fields["region"] = rc.Region
+				break
+			}
+		}
+	}
+	r.recordUsage(event, fields)
+}
+
 func (r *relay) openSocket(w http.ResponseWriter, q *http.Request, publisher bool) {
 	id := q.PathValue("id")
+	role := "viewer"
+	if publisher {
+		role = "publisher"
+	}
 	r.mu.Lock()
 	s := r.find(id)
-	if s == nil || s.https == nil || !s.https.stream || s.controller == "" ||
-		(publisher && !tokenMatches(s.host, q)) || (!publisher && !hasControllerProtocol(q, s.controller)) {
+	reject := ""
+	switch {
+	case s == nil:
+		reject = "no_session"
+	case s.https == nil || !s.https.stream:
+		reject = "not_stream"
+	case s.controller == "":
+		reject = "no_controller"
+	case publisher && !tokenMatches(s.host, q):
+		reject = "bad_host_token"
+	case !publisher && !hasControllerProtocol(q, s.controller):
+		reject = "bad_controller"
+	}
+	if reject != "" {
+		r.socketEvent("socket_reject", id, s, map[string]any{"role": role, "reason": reject})
 		r.mu.Unlock()
 		http.NotFound(w, q)
 		return
@@ -51,24 +91,31 @@ func (r *relay) openSocket(w http.ResponseWriter, q *http.Request, publisher boo
 		connected = &h.hostSocket
 	}
 	if *connected {
+		r.socketEvent("socket_reject", id, s, map[string]any{"role": role, "reason": "already_open"})
 		r.mu.Unlock()
 		http.Error(w, "socket already open", http.StatusConflict)
 		return
 	}
 	*connected = true
 	controller := s.controller
+	r.socketEvent("socket_open", id, s, map[string]any{"role": role})
 	r.mu.Unlock()
 
 	conn, err := websocket.Accept(w, q, &websocket.AcceptOptions{Subprotocols: []string{streamProtocol}})
 	if err != nil {
 		r.mu.Lock()
+		r.socketEvent("socket_reject", id, s, map[string]any{"role": role, "reason": "accept_failed"})
 		*connected = false
 		r.mu.Unlock()
 		return
 	}
 	defer conn.CloseNow()
+	openedAt := time.Now()
 	defer func() {
 		r.mu.Lock()
+		r.socketEvent("socket_close", id, s, map[string]any{
+			"role": role, "openMs": time.Since(openedAt).Milliseconds(),
+		})
 		*connected = false
 		if r.sessions[id] == s {
 			switch {
@@ -109,6 +156,7 @@ func (r *relay) openSocket(w http.ResponseWriter, q *http.Request, publisher boo
 	defer ping.Stop()
 
 	var sequence uint64
+	firstFrame := true
 	for {
 		r.mu.Lock()
 		if r.find(id) != s {
@@ -133,7 +181,20 @@ func (r *relay) openSocket(w http.ResponseWriter, q *http.Request, publisher boo
 			err := conn.Write(writeCtx, websocket.MessageBinary, payload)
 			stop()
 			if err != nil {
+				if !publisher {
+					r.mu.Lock()
+					r.socketEvent("socket_write_fail", id, s, map[string]any{"role": role})
+					r.mu.Unlock()
+				}
 				return
+			}
+			if !publisher && firstFrame {
+				firstFrame = false
+				r.mu.Lock()
+				r.socketEvent("viewer_first_frame", id, s, map[string]any{
+					"openMs": time.Since(openedAt).Milliseconds(),
+				})
+				r.mu.Unlock()
 			}
 			continue
 		}
