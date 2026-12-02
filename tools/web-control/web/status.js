@@ -174,6 +174,14 @@ shopKeyCopy.addEventListener("click", async () => {
 // Coming back from the PayOS page (or reloading mid-payment)
 // resumes watching the order.
 const resumeOrder = new URLSearchParams(location.search).get("order") ?? localStorage.getItem("ant-order");
+if (location.search) {
+  // The return URL carries the order id plus the gateway's own
+  // token/PayerID params. Once read, scrub them from the address
+  // bar so a refresh starts clean instead of resurrecting the
+  // finished order on every F5. A still-pending order keeps
+  // resuming through localStorage until it is paid or expired.
+  history.replaceState(null, "", location.pathname + location.hash);
+}
 if (resumeOrder) {
   buyModal.hidden = false;
   showOrder(resumeOrder);
