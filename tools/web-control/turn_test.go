@@ -35,7 +35,9 @@ func TestTurnServersSelectTLSEndpoint(t *testing.T) {
 	if !ok || len(servers) != 1 {
 		t.Fatalf("servers = %v, ok = %v", servers, ok)
 	}
-	if len(servers[0].URLs) != 1 || servers[0].URLs[0] != turnTLSEndpoint {
+	// The TLS endpoint is offered first, but every other returned URL is
+	// kept as an additional ICE path instead of being thrown away.
+	if len(servers[0].URLs) != 3 || servers[0].URLs[0] != turnTLSEndpoint {
 		t.Fatalf("urls = %v", servers[0].URLs)
 	}
 	if servers[0].Username != "user" || servers[0].Credential != "secret" {

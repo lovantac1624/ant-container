@@ -148,22 +148,36 @@ func parseTurnResponse(raw []byte) ([]iceServer, error) {
 
 const turnTLSEndpoint = "turns:turn.cloudflare.com:443?transport=tcp"
 
-// selectTurnServers prefers the TURN-over-TLS endpoint, the path most likely
-// to survive the firewalls between a cloud phone and a home browser. Without
-// it, the credentialed servers are handed back as received.
+// selectTurnServers orders the credentialed servers so the TURN-over-TLS
+// endpoint is offered first, the path most likely to survive the firewalls
+// between a cloud phone and a home browser, while keeping every other
+// endpoint Cloudflare returned as additional ICE paths. It used to hand
+// out ONLY the TLS endpoint; when that single path failed, viewers had
+// no other candidate to try and every connection died in ICE CHECKING
+// (seen live 2026-12-02: five attempts in a row, FAILED at +15 s, zero
+// frames, while the same setup had streamed fine hours earlier).
 func selectTurnServers(servers []iceServer) []iceServer {
-	var fallback []iceServer
+	var first []iceServer
+	var rest []iceServer
 	for _, server := range servers {
 		if server.Username == "" || server.Credential == "" {
 			continue
 		}
-		fallback = append(fallback, server)
+		urls := make([]string, 0, len(server.URLs))
+		hasTLS := false
 		for _, url := range server.URLs {
 			if url == turnTLSEndpoint {
-				return []iceServer{{URLs: []string{turnTLSEndpoint},
-					Username: server.Username, Credential: server.Credential}}
+				hasTLS = true
+				continue
 			}
+			urls = append(urls, url)
+		}
+		if hasTLS {
+			server.URLs = append([]string{turnTLSEndpoint}, urls...)
+			first = append(first, server)
+		} else {
+			rest = append(rest, server)
 		}
 	}
-	return fallback
+	return append(first, rest...)
 }
