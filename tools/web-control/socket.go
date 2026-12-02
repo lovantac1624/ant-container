@@ -217,9 +217,32 @@ func (r *relay) openSocket(w http.ResponseWriter, q *http.Request, publisher boo
 
 func (r *relay) readSocket(ctx context.Context, cancel context.CancelFunc, conn *websocket.Conn, id string, s *session, publisher bool) {
 	defer cancel()
+	role := "viewer"
+	if publisher {
+		role = "publisher"
+	}
 	for {
 		kind, payload, err := conn.Read(ctx)
-		if err != nil || kind != websocket.MessageBinary {
+		if err != nil {
+			errText := err.Error()
+			if len(errText) > 160 {
+				errText = errText[:160]
+			}
+			r.mu.Lock()
+			r.socketEvent("socket_read_end", id, s, map[string]any{
+				"role": role, "reason": "read_error",
+				"closeStatus": int(websocket.CloseStatus(err)),
+				"error":       errText,
+			})
+			r.mu.Unlock()
+			return
+		}
+		if kind != websocket.MessageBinary {
+			r.mu.Lock()
+			r.socketEvent("socket_read_end", id, s, map[string]any{
+				"role": role, "reason": "non_binary", "kind": int(kind),
+			})
+			r.mu.Unlock()
 			return
 		}
 		r.mu.Lock()
@@ -233,9 +256,18 @@ func (r *relay) readSocket(ctx context.Context, cancel context.CancelFunc, conn 
 		} else {
 			accepted = s.https.sequence != 0 && validInput(payload) && r.storeInput(id, s, payload)
 		}
-		r.mu.Unlock()
 		if !accepted {
+			fields := map[string]any{"role": role, "reason": "rejected", "bytes": len(payload)}
+			if len(payload) > 0 {
+				fields["type"] = int(payload[0])
+			}
+			if !publisher {
+				fields["sequence"] = s.https.sequence
+			}
+			r.socketEvent("socket_read_end", id, s, fields)
+			r.mu.Unlock()
 			return
 		}
+		r.mu.Unlock()
 	}
 }

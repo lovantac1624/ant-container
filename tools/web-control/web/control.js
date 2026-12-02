@@ -155,7 +155,7 @@ function end(message) {
     const delay = Math.min(30_000, 2_500 * 2 ** reconnectAttempts);
     reconnectAttempts++;
     setStatus("waiting", "Đang nối lại…");
-    notice.textContent = customerKey ? "Mất kết nối. Đang tự kết nối lại bằng key…" : "Mất kết nối. Đang tự kết nối lại bằng mã máy…";
+    notice.textContent = `${message} Đang tự kết nối lại…`;
     disconnect.disabled = false;
     reconnectTimer = setTimeout(() => {
       if (userEnded || !ended) return;
