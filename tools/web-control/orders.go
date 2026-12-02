@@ -134,6 +134,10 @@ const (
 	// A pending order is payable for this long (the PayOS link's own
 	// expiry matches); afterwards the buyer starts a fresh order.
 	orderLifetime = 15 * time.Minute
+	// A bank transfer that lands after the order aged out still
+	// fulfills inside this grace when the amount matches exactly:
+	// the buyer did everything right, just slowly.
+	latePaymentGrace = 60 * time.Minute
 	// The most machines a single shop order (and its key) may carry.
 	maxOrderMachines = 16
 )
@@ -305,7 +309,9 @@ func (r *relay) machinesLeft() int {
 	now := time.Now()
 	left := base
 	for _, entry := range r.orders.byID {
-		if entry.Status == orderPending && now.Sub(entry.CreatedAt) <= orderLifetime {
+		// Renewal orders hold no new machines (the key already owns
+		// them), so they never shrink the sellable pool.
+		if entry.Status == orderPending && entry.RenewKeyID == "" && now.Sub(entry.CreatedAt) <= orderLifetime {
 			left -= entry.Machines
 		}
 	}
@@ -324,8 +330,7 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 		// key: fulfillment extends that key instead of issuing one.
 		RenewKey string `json:"renewKey"`
 	}
-	if err := json.NewDecoder(q.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid request"})
+	if !decodeJSON(w, q, &body) {
 		return
 	}
 	gateway := body.Gateway
@@ -418,7 +423,9 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 	for _, entry := range r.orders.byID {
 		if entry.Status == orderPending {
 			pendingTotal++
-			pendingMachines += entry.Machines
+			if entry.RenewKeyID == "" {
+				pendingMachines += entry.Machines
+			}
 			if entry.ClientIP == ip {
 				pendingForIP++
 			}
@@ -574,8 +581,7 @@ func (r *relay) shopRenewInfo(w http.ResponseWriter, q *http.Request) {
 	var body struct {
 		Key string `json:"key"`
 	}
-	if err := json.NewDecoder(q.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid request"})
+	if !decodeJSON(w, q, &body) {
 		return
 	}
 	ip := clientIP(q)
@@ -663,9 +669,36 @@ func (r *relay) fulfillFromWebhook(data map[string]any) error {
 	if !found || order.Status == orderPaid {
 		return nil
 	}
-	if order.Status != orderPending || amount != order.Amount {
-		log.Printf("payos webhook: order %s not payable (status %s, amount %d vs %d)",
-			order.ID, order.Status, amount, order.Amount)
+	if amount != order.Amount {
+		// Real money moved but not the ordered amount (a buyer can
+		// edit the amount in their banking app): never fulfills,
+		// but it must not vanish into a log line either — the
+		// journal entry is how the owner finds it for a refund.
+		log.Printf("payos webhook: order %s amount mismatch (%d vs %d)", order.ID, amount, order.Amount)
+		r.recordUsage("paid_unfulfilled", map[string]any{
+			"orderId": order.ID, "gateway": "payos", "reason": "amount_mismatch",
+			"amount": amount, "expected": order.Amount,
+		})
+		return nil
+	}
+	if order.Status != orderPending {
+		// The order aged out before the transfer landed. Inside a
+		// grace window the exact-amount payment still earns its
+		// key — the buyer did everything right, just slowly.
+		// Beyond it, journal the payment for a manual refund.
+		if time.Since(order.CreatedAt) <= orderLifetime+latePaymentGrace {
+			order.Status = orderPending
+			if err := r.fulfillOrderLocked(order, "PayOS "+order.ID+" (late)"); err != nil {
+				return err
+			}
+			r.recordUsage("order_paid_late", map[string]any{"orderId": order.ID, "gateway": "payos"})
+			return nil
+		}
+		log.Printf("payos webhook: order %s paid too late (status %s)", order.ID, order.Status)
+		r.recordUsage("paid_unfulfilled", map[string]any{
+			"orderId": order.ID, "gateway": "payos", "reason": "too_late",
+			"amount": amount, "expected": order.Amount,
+		})
 		return nil
 	}
 	return r.fulfillOrderLocked(order, "PayOS "+order.ID)

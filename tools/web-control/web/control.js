@@ -1300,7 +1300,8 @@ function sendTextPacket(deleteBefore, insert, enter) {
 }
 
 // One delta may need several packets: each carries at most 240
-// UTF-8 bytes, split on character boundaries.
+// UTF-8 bytes, split on character boundaries. Reports whether
+// every packet was accepted by the channel.
 function sendTextDelta(deleteBefore, insert, enter = false) {
   const encoder = new TextEncoder();
   let rest = insert;
@@ -1315,9 +1316,9 @@ function sendTextDelta(deleteBefore, insert, enter = false) {
     }
     rest = rest.slice(chunk.length);
     const last = rest === "";
-    if (!sendTextPacket(del, chunk, last && enter)) return;
+    if (!sendTextPacket(del, chunk, last && enter)) return false;
     del = 0;
-    if (last) return;
+    if (last) return true;
   }
 }
 
@@ -1332,17 +1333,33 @@ function sendKeyCode(code) {
 // The catcher mirrors what this page believes the game field
 // holds; every edit becomes a suffix delta (delete the changed
 // tail, insert the new one), which stays correct for appends,
-// backspaces and mid-text fixes alike.
+// backspaces and mid-text fixes alike. The mirror advances chunk
+// by chunk over what the channel actually accepted — a packet
+// dropped to a full buffer leaves the mirror behind, so the next
+// sync re-derives the unsent remainder instead of desyncing the
+// game field for the rest of the session.
 function kbSync() {
   if (kbComposing) return;
   const value = kbCatcher.value;
   if (value === kbSent) return;
   let prefix = 0;
   while (prefix < value.length && prefix < kbSent.length && value[prefix] === kbSent[prefix]) prefix++;
-  const insert = value.slice(prefix);
-  const deleteBefore = kbSent.length - prefix;
-  kbSent = value;
-  if (deleteBefore || insert) sendTextDelta(deleteBefore, insert);
+  let deleteBefore = kbSent.length - prefix;
+  let insert = value.slice(prefix);
+  const encoder = new TextEncoder();
+  while (deleteBefore > 0 || insert) {
+    let chunk = "", bytes = 0;
+    for (const ch of insert) {
+      const size = encoder.encode(ch).length;
+      if (bytes + size > 240) break;
+      chunk += ch;
+      bytes += size;
+    }
+    if (!sendTextPacket(deleteBefore, chunk, false)) return;
+    kbSent = kbSent.slice(0, kbSent.length - deleteBefore) + chunk;
+    deleteBefore = 0;
+    insert = insert.slice(chunk.length);
+  }
 }
 
 function focusCatcher() {
@@ -1386,11 +1403,19 @@ window.addEventListener("keydown", event => {
   if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
   if (event.key.length === 1) {
     event.preventDefault();
-    sendTextDelta(0, event.key);
+    // Seed the catcher with the keystroke too, so its mirror of
+    // the game field stays truthful for later edits.
+    if (sendTextDelta(0, event.key)) {
+      kbCatcher.value += event.key;
+      kbSent = kbCatcher.value;
+    }
     focusCatcher();
   } else if (event.key === "Backspace") {
     event.preventDefault();
-    sendTextDelta(1, "");
+    if (sendTextDelta(1, "") && kbSent) {
+      kbCatcher.value = kbCatcher.value.slice(0, -1);
+      kbSent = kbCatcher.value;
+    }
     focusCatcher();
   } else if (event.key === "Enter") {
     event.preventDefault();

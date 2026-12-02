@@ -1,0 +1,92 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"testing"
+	"time"
+)
+
+// Peek must work for the keys the shop actually sells: a floating
+// key covers the machines it holds, so its holder can watch a busy
+// machine of theirs. (claimWatch used to consult only bound
+// regions and always refused floating keys.)
+func TestWatchFloatingKey(t *testing.T) {
+	r := keyRelay(t)
+	h := r.handler()
+	liveRoom(t, r, h, 1)
+	entry, err := r.keys.createFloating(1, "khach shop", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.keys.addAssigned(entry.ID, 1, time.Now()); !ok {
+		t.Fatal("assign")
+	}
+	roomRequest(t, h, "POST", "/api/keys/"+formatKey(entry.Key)+"/watch", "", "",
+		map[string]any{"region": 1}, http.StatusOK)
+	// A machine the key does not hold stays refused.
+	roomRequest(t, h, "POST", "/api/keys/"+formatKey(entry.Key)+"/watch", "", "",
+		map[string]any{"region": 2}, http.StatusBadRequest)
+}
+
+// A PayOS webhook that lands after the order aged out still
+// fulfills inside the grace window when the amount matches — the
+// buyer did everything right, just slowly. Past the grace it does
+// not fulfill (the payment is journaled for a manual refund
+// instead, covered by the paid_unfulfilled record).
+func TestPayOSLateWebhookGrace(t *testing.T) {
+	r := keyRelay(t)
+	r.orders = loadOrderStore(t.TempDir() + "/ant-orders.json")
+	r.payos = &payosClient{checksumKey: "test-checksum"}
+	r.packages = []shopPackage{{ID: "p0", Label: "Gói ngày", Amount: 50000, Value: 1, Unit: "days"}}
+	h := r.handler()
+
+	insert := func(id string, code int64, age time.Duration) {
+		order := &shopOrder{ID: id, OrderCode: code, PackageLabel: "Gói ngày",
+			Amount: 50000, Machines: 1, Status: orderExpired, DurValue: 1, DurUnit: "days",
+			CreatedAt: time.Now().Add(-age)}
+		r.orders.mu.Lock()
+		r.orders.byID[order.ID] = order
+		r.orders.byCode[order.OrderCode] = order
+		r.orders.saveLocked()
+		r.orders.mu.Unlock()
+	}
+	sendWebhook := func(code int64) {
+		data := map[string]any{
+			"orderCode":     json.Number(strconv.FormatInt(code, 10)),
+			"amount":        json.Number("50000"),
+			"description":   "ANT X",
+			"accountNumber": "12345678",
+			"reference":     "TF1",
+			"paymentLinkId": "link1",
+		}
+		envelope := map[string]any{"code": "00", "desc": "success", "success": true,
+			"data": data, "signature": payosSignature("test-checksum", data)}
+		raw, _ := json.Marshal(envelope)
+		req := httptest.NewRequest(http.MethodPost, "/api/payos/webhook", bytes.NewReader(raw))
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("webhook: HTTP %d", w.Code)
+		}
+	}
+	statusOf := func(id string) string {
+		r.orders.mu.Lock()
+		defer r.orders.mu.Unlock()
+		return r.orders.byID[id].Status
+	}
+
+	insert("LATEOK1234", 515151, orderLifetime+10*time.Minute)
+	sendWebhook(515151)
+	if got := statusOf("LATEOK1234"); got != orderPaid {
+		t.Fatalf("late-but-in-grace order = %s, want paid", got)
+	}
+	insert("TOOLATE123", 626262, orderLifetime+latePaymentGrace+time.Minute)
+	sendWebhook(626262)
+	if got := statusOf("TOOLATE123"); got == orderPaid {
+		t.Fatal("order past the grace window was fulfilled")
+	}
+}

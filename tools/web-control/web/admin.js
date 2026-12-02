@@ -72,7 +72,20 @@ const exportButton = document.getElementById("export-keys");
 const STATUS_LABEL = { active: "Đang hiệu lực", expired: "Hết hạn", revoked: "Đã thu hồi" };
 
 let publisherKey = "";
-try { publisherKey = localStorage.getItem("ant-admin-key") ?? ""; } catch { /* storage unavailable */ }
+// The admin key lives in sessionStorage, not localStorage: it is
+// the shop's master key and should die with the tab. A key saved
+// by an older version is migrated once and removed from
+// localStorage.
+try {
+  publisherKey = sessionStorage.getItem("ant-admin-key") ?? "";
+  if (!publisherKey) {
+    publisherKey = localStorage.getItem("ant-admin-key") ?? "";
+    if (publisherKey) {
+      sessionStorage.setItem("ant-admin-key", publisherKey);
+      localStorage.removeItem("ant-admin-key");
+    }
+  }
+} catch { /* storage unavailable */ }
 
 async function api(path, options = {}) {
   const response = await fetch(path, {
@@ -272,9 +285,16 @@ async function refresh() {
     extendButton.className = "secondary";
     extendButton.textContent = "Gia hạn";
     extendButton.addEventListener("click", async () => {
+      const amount = Number(extendDays.value);
+      if (!(amount > 0)) {
+        // An emptied field must not silently become 30 days.
+        extendDays.focus();
+        extendDays.style.borderColor = "#e05a5a";
+        return;
+      }
+      extendDays.style.borderColor = "";
       extendButton.disabled = true;
       try {
-        const amount = Number(extendDays.value) || 30;
         await api(`/api/admin/keys/${encodeURIComponent(entry.id)}/extend`, {
           method: "POST", body: JSON.stringify(durationPayload(extendUnit.value, amount)),
         });
@@ -350,7 +370,7 @@ loginForm.addEventListener("submit", async event => {
   if (!publisherKey) return;
   try {
     await api("/api/admin/keys");
-    try { localStorage.setItem("ant-admin-key", publisherKey); } catch { /* storage unavailable */ }
+    try { sessionStorage.setItem("ant-admin-key", publisherKey); } catch { /* storage unavailable */ }
     showApp();
     await refresh();
   } catch { /* api already showed the login error */ }
@@ -358,7 +378,10 @@ loginForm.addEventListener("submit", async event => {
 
 logoutButton.addEventListener("click", () => {
   publisherKey = "";
-  try { localStorage.removeItem("ant-admin-key"); } catch { /* storage unavailable */ }
+  try {
+    sessionStorage.removeItem("ant-admin-key");
+    localStorage.removeItem("ant-admin-key");
+  } catch { /* storage unavailable */ }
   showLogin();
 });
 

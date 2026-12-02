@@ -272,6 +272,11 @@ async function payWith(gateway) {
   shopPayHint.textContent = "";
   shopPayButton.disabled = true;
   shopPaypalButton.disabled = true;
+  // Open the payment tab NOW, inside the click gesture: opening it
+  // after the order fetch returns is treated as a popup and blocked
+  // on mobile browsers. It is navigated once the checkout URL
+  // exists and closed again if the order fails.
+  const payTab = window.open("", "_blank");
   try {
     const response = await fetch("/api/shop/order", {
       method: "POST",
@@ -282,6 +287,7 @@ async function payWith(gateway) {
     });
     const data = await response.json();
     if (!response.ok) {
+      payTab?.close();
       // The capacity refusal carries how many machines remain:
       // explain it in the buyer's words and refresh the picker.
       if (data.machinesLeft != null) {
@@ -298,8 +304,9 @@ async function payWith(gateway) {
     }
     localStorage.setItem("ant-order", data.id);
     showOrder(data.id, data.checkoutUrl);
-    window.open(data.checkoutUrl, "_blank");
+    if (payTab) payTab.location = data.checkoutUrl;
   } catch {
+    payTab?.close();
     shopPayHint.textContent = "Không tạo được đơn, thử lại sau.";
   }
   shopPayButton.disabled = false;

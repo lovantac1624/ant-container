@@ -343,6 +343,11 @@ func (r *relay) advancePayPalOrder(orderID string) {
 	}
 	r.orders.mu.Unlock()
 	if paypalID == "" {
+		// Not a live PayPal order: drop its throttle entry so the
+		// map cannot grow with every order ever created.
+		r.paypalMu.Lock()
+		delete(r.paypalChecked, orderID)
+		r.paypalMu.Unlock()
 		return
 	}
 	state, err := r.paypal.getOrder(paypalID)

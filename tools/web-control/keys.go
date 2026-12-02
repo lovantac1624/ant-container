@@ -109,10 +109,29 @@ func (k customerKey) holdsMachines(now time.Time) bool {
 }
 
 type keyStore struct {
-	mu    sync.Mutex
-	path  string
-	byID  map[string]*customerKey
-	byKey map[string]*customerKey
+	mu        sync.Mutex
+	path      string
+	byID      map[string]*customerKey
+	byKey     map[string]*customerKey
+	saveTimer *time.Timer
+}
+
+// scheduleSaveLocked persists the store a moment after a burst of
+// low-stakes mutations (claim touches, floating assignments)
+// instead of rewriting the whole file inside the relay lock on
+// every claim. Money-path mutations (create, extend, revoke,
+// delete, order fulfillment) keep saving synchronously. Caller
+// holds s.mu.
+func (s *keyStore) scheduleSaveLocked() {
+	if s.saveTimer != nil {
+		return
+	}
+	s.saveTimer = time.AfterFunc(time.Second, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.saveTimer = nil
+		s.saveLocked()
+	})
 }
 
 func defaultKeyStorePath() string {
@@ -312,7 +331,7 @@ func (s *keyStore) addAssigned(id string, region int, now time.Time) (customerKe
 		return customerKey{}, false
 	}
 	entry.Assigned = append(entry.Assigned, keyAssignment{Region: region, At: now.UnixMilli()})
-	s.saveLocked()
+	s.scheduleSaveLocked()
 	return *entry, true
 }
 
@@ -399,7 +418,7 @@ func (s *keyStore) touch(id string) {
 	defer s.mu.Unlock()
 	if entry, ok := s.byID[id]; ok {
 		entry.LastUsedAt = time.Now()
-		s.saveLocked()
+		s.scheduleSaveLocked()
 	}
 }
 

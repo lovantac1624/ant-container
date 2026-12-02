@@ -36,13 +36,23 @@ func (r *relay) claimWatch(w http.ResponseWriter, q *http.Request) {
 		writeKeyLookupError(w, q, entry, lookupStatus)
 		return
 	}
+	// A floating key covers the machines it currently holds (its
+	// Assigned set), a bound key its region list — keyRegions is
+	// the union, so shop-bought floating keys can peek at their
+	// own busy machines like bound keys always could.
+	covered := keyRegions(entry)
 	target := body.Region
-	if target == 0 {
-		if regions := entry.regionList(); len(regions) == 1 {
-			target = regions[0]
+	if target == 0 && len(covered) == 1 {
+		target = covered[0]
+	}
+	found := false
+	for _, region := range covered {
+		if region == target {
+			found = true
+			break
 		}
 	}
-	if target == 0 || !entry.covers(target) {
+	if target == 0 || !found {
 		r.mu.Unlock()
 		http.Error(w, "region not covered by this key", http.StatusBadRequest)
 		return
