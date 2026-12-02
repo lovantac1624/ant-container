@@ -51,6 +51,11 @@ final class WebControlHostLink {
     private static final String KEY_PENDING_WIPES = "pending";
     private static final String KEY_WIPED_ACK = "wiped_ack";
     private static final Object wipeLock = new Object();
+
+    /** Last wipe attempt per region (guarded by wipeLock); drives
+     * the round-robin in drainWipes so one stuck region cannot
+     * starve the rest of the queue. */
+    private static final java.util.Map<Integer, Long> wipeAttempts = new java.util.HashMap<>();
     private static boolean wipeWorkerRunning;
 
     private WebControlHostLink() {}
@@ -309,6 +314,7 @@ final class WebControlHostLink {
         LaunchDiagnostics.record("WebControl: remote open region=" + regionId);
         Intent intent = new Intent(appContext, MainActivity.class);
         intent.putExtra(EXTRA_LAUNCH_REGION, regionId);
+        intent.putExtra(MainActivity.EXTRA_LAUNCH_TOKEN, MainActivity.armLaunchToken());
         // Regions opened from the web open in windowed mode: the launch
         // extra routes the region to a floating window instead of a
         // fullscreen takeover, and the activity steps back so the
@@ -393,9 +399,30 @@ final class WebControlHostLink {
                 if (!sleepSeconds(15)) return;
                 continue;
             }
-            int regionId = pending.iterator().next();
+            // Round-robin by oldest attempt: a region whose display
+            // refuses to close used to sit at the head of the set
+            // and starve every other region's wipe forever. It now
+            // cools down while the others proceed.
+            int regionId = -1;
+            long oldest = Long.MAX_VALUE;
+            synchronized (wipeLock) {
+                for (int candidate : pending) {
+                    long last = wipeAttempts.getOrDefault(candidate, 0L);
+                    if (last < oldest) {
+                        oldest = last;
+                        regionId = candidate;
+                    }
+                }
+            }
+            if (System.currentTimeMillis() - oldest < 20_000L) {
+                // Every pending region failed within the cooldown;
+                // back off like before.
+                if (!sleepSeconds(20)) return;
+                continue;
+            }
             if (wipeRegion(appContext, regionId)) {
                 synchronized (wipeLock) {
+                    wipeAttempts.remove(regionId);
                     java.util.Set<Integer> left = loadWipeRegions(appContext, KEY_PENDING_WIPES);
                     left.remove(regionId);
                     saveWipeRegions(appContext, KEY_PENDING_WIPES, left);
@@ -405,9 +432,12 @@ final class WebControlHostLink {
                 }
                 LaunchDiagnostics.record("WebControl: handover wipe done region=" + regionId);
             } else {
-                // Leave it pending and back off; the next drain (or a
-                // re-sent command) retries.
-                if (!sleepSeconds(20)) return;
+                // Stamp the attempt and move on to the next region;
+                // this one is retried after its cooldown.
+                synchronized (wipeLock) {
+                    wipeAttempts.put(regionId, System.currentTimeMillis());
+                }
+                if (!sleepSeconds(2)) return;
             }
         }
     }

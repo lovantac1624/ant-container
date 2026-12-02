@@ -200,7 +200,7 @@ public final class WebControlDisplay {
         } catch (ExecutionException error) {
             throw new IllegalStateException("Không đọc được khung hình màn ảo", error.getCause());
         } catch (TimeoutException error) {
-            throw new IllegalStateException("Màn ảo phản hồi quá chậm", error);
+            return slowFrame();
         } finally {
             prepare.cancel(false);
         }
@@ -210,20 +210,41 @@ public final class WebControlDisplay {
         // size its result is unambiguous, while getBitmap() defines the scaled result.
         Surface surface = session.surface;
         if (captureWidth() == session.width && captureHeight() == session.height
-                && surface != null && surface.isValid() && copyWithPixelCopy(surface)) return scratch;
+                && surface != null && surface.isValid() && copyWithPixelCopy(surface)) {
+            slowFrameStreak = 0;
+            return scratch;
+        }
 
         FutureTask<Boolean> copy = new FutureTask<>(() ->
                 isCurrent() && texture.getBitmap(scratch) != null);
         if (!main.post(copy)) return null;
         try {
-            return copy.get(700, TimeUnit.MILLISECONDS) ? scratch : null;
+            boolean copied = copy.get(700, TimeUnit.MILLISECONDS);
+            if (copied) slowFrameStreak = 0;
+            return copied ? scratch : null;
         } catch (ExecutionException error) {
             throw new IllegalStateException("Không đọc được khung hình màn ảo", error.getCause());
         } catch (TimeoutException error) {
-            throw new IllegalStateException("Màn ảo phản hồi quá chậm", error);
+            return slowFrame();
         } finally {
             copy.cancel(false);
         }
+    }
+
+    // A busy main thread (GC, a heavy game moment, a weak phone) is
+    // not a dead display: a capture timeout used to throw and kill
+    // the whole streaming attempt, so the buyer saw a disconnect
+    // on a healthy network. A timeout now just skips this frame;
+    // only a long unbroken streak of them — a genuinely wedged
+    // main thread — ends the attempt as before.
+    private int slowFrameStreak;
+
+    private Bitmap slowFrame() {
+        if (++slowFrameStreak >= 15) {
+            slowFrameStreak = 0;
+            throw new IllegalStateException("Màn ảo phản hồi quá chậm");
+        }
+        return null;
     }
 
     private boolean copyWithPixelCopy(Surface surface) throws InterruptedException {

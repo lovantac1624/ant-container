@@ -1479,6 +1479,20 @@ public final class VirtualDisplayTouchBridge {
     // ====================
 
     public static final class Client {
+
+        /** Runs a send task unless the client is already shut
+         * down: a send racing close() used to throw
+         * RejectedExecutionException onto the caller's thread —
+         * for Web Control that is the main thread, crashing the
+         * whole app while a buyer is playing. A rejected packet
+         * simply goes nowhere. */
+        private void executeSend(Runnable task) {
+            try {
+                sendExecutor.execute(task);
+            } catch (java.util.concurrent.RejectedExecutionException ignored) {
+                // Already closed.
+            }
+        }
         private static final java.util.concurrent.atomic.AtomicBoolean sClientFirstSendLogged =
                 new java.util.concurrent.atomic.AtomicBoolean(false);
         private final int regionId;
@@ -1509,7 +1523,7 @@ public final class VirtualDisplayTouchBridge {
             targetSocketName = newSocketName;
             LaunchDiagnostics.record("VDTouchBridge switching target: region=" + regionId
                     + "; socket=" + newSocketName);
-            sendExecutor.execute(() -> {
+            executeSend(() -> {
                 if (closed) {
                     return;
                 }
@@ -1534,7 +1548,7 @@ public final class VirtualDisplayTouchBridge {
                 return;
             lastConnectAttemptMs = now;
 
-            sendExecutor.execute(() -> ensureConnected(false));
+            executeSend(() -> ensureConnected(false));
         }
 
         private boolean ensureConnected() {
@@ -1622,7 +1636,7 @@ public final class VirtualDisplayTouchBridge {
             }
 
             final int fIndex = actionIndex;
-            sendExecutor.execute(() -> {
+            executeSend(() -> {
                 if (closed)
                     return;
                 if (!ensureConnected())
@@ -1706,7 +1720,7 @@ public final class VirtualDisplayTouchBridge {
             if (closed) {
                 return false;
             }
-            sendExecutor.execute(() -> {
+            executeSend(() -> {
                 if (closed)
                     return;
                 if (!ensureConnected())
@@ -1732,7 +1746,7 @@ public final class VirtualDisplayTouchBridge {
                 return false;
             }
             final byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            sendExecutor.execute(() -> {
+            executeSend(() -> {
                 if (closed || !ensureConnected()) {
                     return;
                 }
@@ -1762,7 +1776,7 @@ public final class VirtualDisplayTouchBridge {
             if (safeDelete == 0 && bytes.length == 0) {
                 return false;
             }
-            sendExecutor.execute(() -> {
+            executeSend(() -> {
                 if (closed || !ensureConnected()) {
                     return;
                 }
@@ -1787,7 +1801,7 @@ public final class VirtualDisplayTouchBridge {
             if (closed) {
                 return false;
             }
-            sendExecutor.execute(() -> {
+            executeSend(() -> {
                 if (closed || !ensureConnected()) {
                     return;
                 }
@@ -1806,7 +1820,7 @@ public final class VirtualDisplayTouchBridge {
         }
 
         private void sendSinglePacket(int actionMasked, float rx, float ry) {
-            sendExecutor.execute(() -> {
+            executeSend(() -> {
                 if (closed)
                     return;
                 if (!ensureConnected())
@@ -1840,7 +1854,7 @@ public final class VirtualDisplayTouchBridge {
             if (clients != null) {
                 clients.remove(this);
             }
-            sendExecutor.execute(() -> {
+            executeSend(() -> {
                 closeQuietly();
                 sendExecutor.shutdown();
             });

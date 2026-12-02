@@ -53,6 +53,23 @@ public final class MainActivity extends Activity {
     private static WeakReference<MainActivity> currentActivity = new WeakReference<>(null);
     public static MainActivity getCurrentActivity() { return currentActivity.get(); }
     private static final String EXTRA_LAUNCH_REGION = "launch_region";
+    static final String EXTRA_LAUNCH_TOKEN = "launch_token";
+    // One-shot tokens armed by this app's own launch senders.
+    // MainActivity is exported (it is the launcher), so without
+    // this any installed app could send launch_region and pop a
+    // game window open. A small set (not a single slot) so a burst
+    // of legitimate opens does not invalidate each other.
+    private static final java.util.Set<String> pendingLaunchTokens =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+
+    static String armLaunchToken() {
+        String token = UUID.randomUUID().toString();
+        synchronized (pendingLaunchTokens) {
+            if (pendingLaunchTokens.size() >= 8) pendingLaunchTokens.clear();
+            pendingLaunchTokens.add(token);
+        }
+        return token;
+    }
     private static final String EXTRA_SWITCH_TOKEN = "region_switch_token";
     private static String pendingSwitchToken;
     private static int pendingSourceRegion;
@@ -202,6 +219,7 @@ public final class MainActivity extends Activity {
         return new Intent(context, MainActivity.class)
                 .setAction(Intent.ACTION_VIEW)
                 .putExtra(EXTRA_LAUNCH_REGION, regionId)
+                .putExtra(EXTRA_LAUNCH_TOKEN, armLaunchToken())
                 .putExtra("launch_windowed", false)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
     }
@@ -294,6 +312,14 @@ public final class MainActivity extends Activity {
             return;
         }
         if (!intent.hasExtra(EXTRA_LAUNCH_REGION)) { showBubble(); return; }
+        String launchToken = intent.getStringExtra(EXTRA_LAUNCH_TOKEN);
+        intent.removeExtra(EXTRA_LAUNCH_TOKEN);
+        if (launchToken == null || !pendingLaunchTokens.remove(launchToken)) {
+            // A launch_region extra without one of our one-shot
+            // tokens came from another app: do not open anything.
+            showBubble();
+            return;
+        }
         int regionId = intent.getIntExtra(EXTRA_LAUNCH_REGION, -1);
         String token = intent.getStringExtra(EXTRA_SWITCH_TOKEN);
         int sourceRegion = -1;

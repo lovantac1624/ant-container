@@ -146,9 +146,11 @@ final class WebControlSession {
     private volatile long sessionStartedAt;
     private volatile long iceReadyMs = -1;
     private volatile String capturePath = "none";
-    // Written by the active transport's receiver. A session uses only one transport.
+    // Guarded by inputGateLock: input arrives on several threads.
+    private final Object inputGateLock = new Object();
     private long inputWindow;
     private int inputCount;
+    private long lastTextClipLogMs;
     private volatile String stopReason = "Đã dừng chia sẻ.";
     volatile String status = "Đang tạo phiên điều khiển…";
     volatile String link;
@@ -789,14 +791,19 @@ final class WebControlSession {
                     }
                     // The HTTPS path already produces JPEGs: reuse one as
                     // the watcher preview every few seconds while watched.
-                    if (now - lastPreviewAt >= 5_000 && WebControlHostLink.isWatchWanted(regionId)) {
+                    // The shared previewBusy flag keeps a slow upload
+                    // (up to ~11 s of timeouts) from stacking threads.
+                    if (!previewBusy && now - lastPreviewAt >= 5_000 && WebControlHostLink.isWatchWanted(regionId)) {
                         lastPreviewAt = now;
+                        previewBusy = true;
                         byte[] snapshot = packet;
                         Thread previewThread = new Thread(() -> {
                             try {
                                 signaling.uploadPreview(room, snapshot);
                             } catch (Exception ignored) {
                                 // Best-effort, like the WebRTC preview tap.
+                            } finally {
+                                previewBusy = false;
                             }
                         }, "AntWebPreview");
                         previewThread.setDaemon(true);
@@ -1079,12 +1086,21 @@ final class WebControlSession {
     // thread, where the apply step re-checks the session state.
     private void enqueueControl(Runnable apply) {
         if (!inputEnabled || stopped.get()) return;
-        long now = SystemClock.elapsedRealtime();
-        if (now - inputWindow >= 1_000) {
-            inputWindow = now;
-            inputCount = 0;
+        // The counters are touched by every input thread (the
+        // HTTPS reader, both WebRTC channels); unsynchronized they
+        // raced and could stop a healthy session or weaken the
+        // flood cap. The verdict is computed under the lock, the
+        // stop itself runs outside it.
+        boolean overLimit;
+        synchronized (inputGateLock) {
+            long now = SystemClock.elapsedRealtime();
+            if (now - inputWindow >= 1_000) {
+                inputWindow = now;
+                inputCount = 0;
+            }
+            overLimit = ++inputCount > MAX_INPUT_PER_SECOND;
         }
-        if (++inputCount > MAX_INPUT_PER_SECOND) {
+        if (overLimit) {
             stop("Đã ngắt vì trình duyệt gửi quá nhiều thao tác.");
             return;
         }
@@ -1099,10 +1115,26 @@ final class WebControlSession {
     }
 
     private void enqueueTextInput(int flags, int deleteBefore, String text) {
-        if (deleteBefore > 4096 || text.length() > 1024) return;
+        // Over-long input is clipped, not dropped whole: losing a
+        // pasted paragraph silently is worse than delivering its
+        // first part, and the clip is on the record.
+        if (deleteBefore > 4096) deleteBefore = 4096;
+        if (text.length() > 1024) {
+            text = text.substring(0, 1024);
+            if (Character.isHighSurrogate(text.charAt(text.length() - 1))) {
+                text = text.substring(0, text.length() - 1);
+            }
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastTextClipLogMs >= 60_000) {
+                lastTextClipLogMs = now;
+                LaunchDiagnostics.record("WebControl: text input clipped to 1024 chars region=" + regionId);
+            }
+        }
         boolean enter = (flags & 1) != 0;
         if (deleteBefore == 0 && text.isEmpty() && !enter) return;
-        enqueueControl(() -> applyTextInput(enter, deleteBefore, text));
+        int del = deleteBefore;
+        String insert = text;
+        enqueueControl(() -> applyTextInput(enter, del, insert));
     }
 
     private void enqueueKeyInput(int keyCode) {

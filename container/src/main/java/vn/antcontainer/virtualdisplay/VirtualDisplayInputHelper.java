@@ -152,7 +152,9 @@ public final class VirtualDisplayInputHelper {
                         input.append(clipText);
                     }
                 }
-            } catch (Throwable ignored) {}
+            } catch (Throwable error) {
+                recordHelperFailure("paste-read", error);
+            }
         });
         bottomRow.addView(btnPaste);
 
@@ -255,7 +257,21 @@ public final class VirtualDisplayInputHelper {
             if (wm != null && sCurrentInputView.isAttachedToWindow()) {
                 wm.removeViewImmediate(sCurrentInputView);
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable error) {
+            recordHelperFailure("dismiss", error);
+        }
         sCurrentInputView = null;
+    }
+
+    // These two spots used to swallow failures whole, leaving touch
+    // problems with no trace in the diagnostics log (the project
+    // rule everywhere else). Throttled to one line a minute.
+    private static long sLastFailureLogMs;
+
+    private static void recordHelperFailure(String what, Throwable error) {
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - sLastFailureLogMs < 60_000L) return;
+        sLastFailureLogMs = now;
+        LaunchDiagnostics.record("InputHelper " + what + " failed: " + error);
     }
 }

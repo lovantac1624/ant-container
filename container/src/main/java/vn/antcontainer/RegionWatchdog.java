@@ -127,7 +127,12 @@ final class RegionWatchdog {
         if (DataBackupManager.areRegionsSuspended()) {
             return;
         }
-        long now = System.currentTimeMillis();
+        // Monotonic clock for all watchdog state: a wall-clock jump
+        // (NTP sync, the user changing the time) must not compress
+        // or stretch the grace/sustain windows. The state is
+        // in-memory only, and the game-activity signal it is
+        // compared against already runs on uptimeMillis.
+        long now = SystemClock.uptimeMillis();
         processPendingReopens(appCtx, now);
         List<Integer> active = VirtualDisplayManager.getActiveRegionIds();
         sStates.keySet().retainAll(new HashSet<>(active));
