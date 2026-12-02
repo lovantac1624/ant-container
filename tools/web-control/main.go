@@ -162,6 +162,12 @@ func main() {
 	if initial := strings.TrimSuffix(os.Getenv("ANT_WEB_PUBLIC_URL"), "/"); initial != "" {
 		r.setPublicURL(initial)
 	}
+	if r.publicURLGet() == "" {
+		if saved := loadPersistedPublicURL(); saved != "" {
+			r.setPublicURL(saved)
+			log.Printf("public URL: restored %s (saved from an earlier run)", saved)
+		}
+	}
 	if raw := os.Getenv("ANT_WEB_ICE_SERVERS"); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &r.ice); err != nil || !validICE(r.ice) {
 			log.Fatal("ANT_WEB_ICE_SERVERS must be a JSON array of STUN/TURN configurations")

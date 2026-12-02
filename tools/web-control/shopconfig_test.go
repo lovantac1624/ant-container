@@ -62,3 +62,22 @@ func TestAdminSetPublicURL(t *testing.T) {
 		t.Fatal("shop not online after the URL arrived")
 	}
 }
+
+// The public URL survives an exe restart: setPublicURL persists it
+// and a fresh start restores it, because the status board only posts
+// when the tunnel address changes and the named tunnel's never does.
+func TestPublicURLPersistsAcrossRestart(t *testing.T) {
+	t.Setenv("ANT_WEB_PUBLIC_URL_FILE", filepath.Join(t.TempDir(), "ant-public-url.txt"))
+	r := &relay{}
+	r.setPublicURL("https://ant.example.online")
+	if got := loadPersistedPublicURL(); got != "https://ant.example.online" {
+		t.Fatalf("persisted URL = %q", got)
+	}
+	fresh := &relay{}
+	if saved := loadPersistedPublicURL(); saved != "" {
+		fresh.setPublicURL(saved)
+	}
+	if got := fresh.publicURLGet(); got != "https://ant.example.online" {
+		t.Fatalf("restored URL = %q", got)
+	}
+}

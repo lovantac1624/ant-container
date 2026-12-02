@@ -78,10 +78,44 @@ func (r *relay) publicURLGet() string {
 	return r.publicURL
 }
 
+func publicURLFilePath() string {
+	if configured := os.Getenv("ANT_WEB_PUBLIC_URL_FILE"); configured != "" {
+		return configured
+	}
+	if exe, err := os.Executable(); err == nil {
+		return filepath.Join(filepath.Dir(exe), "ant-public-url.txt")
+	}
+	return "ant-public-url.txt"
+}
+
+// loadPersistedPublicURL returns the last public URL the status
+// board told this relay, saved by setPublicURL. The board only
+// posts when the tunnel address changes, and the named tunnel's
+// address never changes — so without this, every exe restart lost
+// the URL and silently disabled online payment (paypalEnabled
+// requires it) until the board happened to post again.
+func loadPersistedPublicURL() string {
+	raw, err := os.ReadFile(publicURLFilePath())
+	if err != nil {
+		return ""
+	}
+	url := strings.TrimSuffix(strings.TrimSpace(string(raw)), "/")
+	if !strings.HasPrefix(url, "https://") || len(url) <= len("https://") ||
+		strings.ContainsAny(url, " \t\"'<>") {
+		return ""
+	}
+	return url
+}
+
 func (r *relay) setPublicURL(url string) {
 	r.publicURLMu.Lock()
 	r.publicURL = url
 	r.publicURLMu.Unlock()
+	if url != "" {
+		if err := os.WriteFile(publicURLFilePath(), []byte(url+"\n"), 0o600); err != nil {
+			log.Printf("public URL: could not persist %s: %v", url, err)
+		}
+	}
 	if r.payos != nil && url != "" {
 		go func() {
 			webhook := url + "/api/payos/webhook"
