@@ -48,6 +48,32 @@ interface OverlayHostProvider {
      * preserved.
      */
     fun densityFactorFor(regionId: Int, widthPx: Int): Float?
+
+    /**
+     * Registers [listener] to be invoked whenever the hosted overlay
+     * for [regionId] starts or stops needing its host window to be
+     * FOCUSABLE (see [onFocusNeededChanged]). The current need is
+     * replayed to the listener as soon as it registers, so a window
+     * created while a panel is already open grants focus immediately.
+     */
+    fun addFocusNeededListener(regionId: Int, listener: (Boolean) -> Unit)
+
+    /** Removes a listener previously added with [addFocusNeededListener]. */
+    fun removeFocusNeededListener(regionId: Int, listener: (Boolean) -> Unit)
+
+    /**
+     * Called by the hosted overlay (via [OverlayWindowManager]) when
+     * its need for a focusable host window changes: true while an
+     * expanded panel with text fields (the runtime variable panel) is
+     * presented — the host window must then accept key/IME focus so the
+     * soft keyboard can open — and false when the panel collapses or
+     * the hosting session ends, so the host restores its previous focus
+     * behaviour. The provider forwards the value to the listeners
+     * registered for [regionId] and remembers it for late registrants.
+     * System-WindowManager overlays never call this: their own window
+     * params already carry focus.
+     */
+    fun onFocusNeededChanged(regionId: Int, needed: Boolean)
 }
 
 /**

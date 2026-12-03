@@ -25,11 +25,21 @@ import java.util.concurrent.ConcurrentHashMap
  * can never leak, and its stale container simply stops being returned
  * once collected. Listeners are notified synchronously on the calling
  * (main) thread.
+ *
+ * The registry also forwards the hosted overlay's focus need (the
+ * variable panel asking for a focusable window so its text fields can
+ * open the soft keyboard) to the window that registered the region's
+ * container, remembering the last value so a recreated window replays
+ * it on subscription.
  */
 object AutoMateOverlayHostRegistry : OverlayHostProvider {
 
     private val containers = ConcurrentHashMap<Int, WeakReference<FrameLayout>>()
     private val listeners = ConcurrentHashMap<Int, MutableSet<() -> Unit>>()
+    private val focusListeners = ConcurrentHashMap<Int, MutableSet<(Boolean) -> Unit>>()
+
+    /** Last focus need published per region, replayed to late-registering windows. */
+    private val focusNeededStates = ConcurrentHashMap<Int, Boolean>()
 
     /** Called by the per-window controller when its window hands over its overlay container. */
     fun register(regionId: Int, container: FrameLayout) {
@@ -74,6 +84,36 @@ object AutoMateOverlayHostRegistry : OverlayHostProvider {
     override fun densityFactorFor(regionId: Int, widthPx: Int): Float? {
         if (widthPx <= 0) return null
         return studioVdDensity(widthPx, Density(1f, 1f)).density
+    }
+
+    /**
+     * Subscribes [listener] to the focus need of [regionId]'s hosted
+     * overlay and immediately replays the last published need (false
+     * when none was ever published): a window created while a run's
+     * variable panel is already open must grant focus right away, not
+     * wait for the next expand/collapse transition.
+     */
+    override fun addFocusNeededListener(regionId: Int, listener: (Boolean) -> Unit) {
+        focusListeners.computeIfAbsent(regionId) {
+            ConcurrentHashMap.newKeySet()
+        }.add(listener)
+        listener(focusNeededStates[regionId] ?: false)
+    }
+
+    override fun removeFocusNeededListener(regionId: Int, listener: (Boolean) -> Unit) {
+        focusListeners[regionId]?.remove(listener)
+    }
+
+    /**
+     * Records and forwards a focus-need change from the hosted
+     * overlay. The value is remembered even while no window is
+     * listening (its window was closed mid-run), so the successor
+     * window picks it up on registration via [addFocusNeededListener].
+     */
+    override fun onFocusNeededChanged(regionId: Int, needed: Boolean) {
+        focusNeededStates[regionId] = needed
+        // Copy: a listener may unregister itself while being notified.
+        focusListeners[regionId]?.toList()?.forEach { it(needed) }
     }
 
     private fun notifyListeners(regionId: Int) {

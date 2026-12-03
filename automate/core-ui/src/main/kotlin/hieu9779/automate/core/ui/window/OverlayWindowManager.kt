@@ -2,9 +2,7 @@ package hieu9779.automate.core.ui.window
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -33,6 +31,11 @@ import kotlin.math.abs
  * container's own proportional scale. If the region's container goes
  * away (window closed / host recreated) the view detaches and hides;
  * it re-attaches when a container for the region registers again.
+ * While the view is expanded in-app (the variable panel with its text
+ * fields), the manager additionally asks the host — through
+ * [OverlayHostProvider.onFocusNeededChanged] — to make its window
+ * focusable, so the soft keyboard can open; collapsing the panel, removing
+ * the view or switching hosts revokes the ask (see [OverlayFocusNeed]).
  *
  * All methods are main-thread, like the service / Compose call sites
  * that drive this class.
@@ -68,6 +71,14 @@ class OverlayWindowManager(
     /** Guards the one-shot "execution control hosted" log per attach. */
     private var hostLogPending = false
 
+    /**
+     * Tracks whether the host window must currently be focusable for
+     * this overlay (its expanded variable panel is presented). Only
+     * meaningful in-app; system overlays carry focus in their own
+     * window params and never publish.
+     */
+    private val focusNeed = OverlayFocusNeed()
+
     private val _inAppDensityFactor = MutableStateFlow<Float?>(null)
 
     /**
@@ -100,6 +111,10 @@ class OverlayWindowManager(
      */
     fun setHostRegion(regionId: Int?) {
         if (hostRegionId == regionId) return
+        // Leaving a region (or in-app hosting altogether) ends that
+        // region's focus grant: the panel that asked for it no longer
+        // lives in that window.
+        endFocusNeedSession(hostRegionId)
         val view = overlayView
         if (view != null) detachView(view)
         unregisterHostListener()
@@ -126,6 +141,32 @@ class OverlayWindowManager(
         val region = hostListenerRegion ?: return
         hostListenerRegion = null
         OverlayHosts.provider?.removeListener(region, hostChangeListener)
+    }
+
+    /**
+     * Publishes the focus need implied by the current expanded state
+     * to the host of the current region. A no-op while system-hosted:
+     * the system overlay's EXPANDED window params already allow focus.
+     */
+    private fun syncFocusNeed() {
+        val region = hostRegionId ?: return
+        focusNeed.onExpandedChanged(expandedMode)?.let {
+            OverlayHosts.provider?.onFocusNeededChanged(region, it)
+        }
+    }
+
+    /**
+     * Revokes any outstanding focus grant for [region] (the overlay is
+     * going away or moving to a different host). Deliberately NOT
+     * called when the region's container is merely replaced (window
+     * close / recreate): the need survives and the provider replays it
+     * to the successor window's listener.
+     */
+    private fun endFocusNeedSession(region: Int?) {
+        if (region == null) return
+        focusNeed.onSessionEnded()?.let {
+            OverlayHosts.provider?.onFocusNeededChanged(region, it)
+        }
     }
 
     /** The region's container was registered / replaced / removed: follow it. */
@@ -195,9 +236,28 @@ class OverlayWindowManager(
      * size plus translation, clamped to the container's bounds (the
      * collapsed position is also written back into the params, so a
      * drag that hits an edge responds immediately when it reverses and
-     * a container shrink pulls the view back inside). In expanded mode
-     * the view fills the container and gets a dim scrim behind the
-     * panel, mirroring the system overlay's FLAG_DIM_BEHIND.
+     * a container shrink pulls the view back inside).
+     *
+     * Expanded mode is a floating CARD, mirroring the system overlay:
+     * the view takes the container's width, wraps its height and is
+     * positioned by the expanded params' gravity (see
+     * [expandedCardTranslationY]). It never fills the container and
+     * carries no scrim background, so it occupies only the card's own
+     * bounds — touches outside the card reach the VD below, like the
+     * system overlay's FLAG_NOT_TOUCH_MODAL, and the collapsed button
+     * underneath is never covered by a container-wide layer.
+     *
+     * Collapsed mode restores the button exactly: its own frame size
+     * from the params, its translation from the params, no background.
+     * One subtlety: on the expand→collapse transition pass the view is
+     * still MEASURED at its expanded size, so the write-back clamp
+     * (which derives the allowed range from the measured size) must
+     * not run until a layout pass measures the view at its collapsed
+     * size — otherwise it would clamp the saved position against the
+     * card's width and destroy it (the button "reappearing" at the
+     * left edge). [setFrameSize] reports whether it just changed the
+     * frame; the write-back is deferred to the layout pass that
+     * follows the change.
      */
     private fun applyInAppLayout() {
         val view = overlayView ?: return
@@ -207,15 +267,22 @@ class OverlayWindowManager(
         val containerHeight = container.height
 
         if (expandedMode) {
-            setFrameSize(view, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setFrameSize(
+                view,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            if (view.background != null) view.background = null
             if (view.translationX != 0f) view.translationX = 0f
-            if (view.translationY != 0f) view.translationY = 0f
-            setScrim(view, true)
+            val ty = expandedCardTranslationY(
+                params.gravity, params.y, containerHeight, view.height
+            )
+            if (view.translationY != ty) view.translationY = ty
         } else {
-            setFrameSize(view, params.width, params.height)
-            setScrim(view, false)
+            val frameChanged = setFrameSize(view, params.width, params.height)
+            if (view.background != null) view.background = null
             if (containerWidth > 0 && containerHeight > 0) {
-                if (view.width > 0 && view.height > 0) {
+                if (!frameChanged && view.width > 0 && view.height > 0) {
                     params.x = params.x.coerceIn(0, (containerWidth - view.width).coerceAtLeast(0))
                     params.y = params.y.coerceIn(0, (containerHeight - view.height).coerceAtLeast(0))
                 }
@@ -243,28 +310,14 @@ class OverlayWindowManager(
         }
     }
 
-    private fun setFrameSize(view: View, width: Int, height: Int) {
+    /** Resizes the in-app view's frame; returns true when the size actually changed. */
+    private fun setFrameSize(view: View, width: Int, height: Int): Boolean {
         val current = view.layoutParams as? FrameLayout.LayoutParams
-        if (current != null && current.width == width && current.height == height) return
+        if (current != null && current.width == width && current.height == height) return false
         view.layoutParams = FrameLayout.LayoutParams(width, height, Gravity.TOP or Gravity.START)
+        return true
     }
 
-    private fun setScrim(view: View, on: Boolean) {
-        val current = view.background
-        if (on) {
-            if (current !is ColorDrawable || current.color != SCRIM_COLOR) {
-                view.background = ColorDrawable(SCRIM_COLOR)
-            }
-        } else if (current != null) {
-            view.background = null
-        }
-    }
-
-    private companion object {
-        /** Dim behind the expanded panel, matching the system overlay's 0.5 dim. */
-        val SCRIM_COLOR: Int = Color.argb(128, 0, 0, 0)
-    }
-    
     // Trash View
     private var trashView: View? = null
     private var trashIconView: View? = null
@@ -351,6 +404,10 @@ class OverlayWindowManager(
     }
 
     fun removeView() {
+        // The overlay (and with it the variable panel) is gone: the
+        // host window's focus grant ends here, whatever state the
+        // panel was left in.
+        endFocusNeedSession(hostRegionId)
         overlayView?.let {
             if (isInApp() || attachedContainer != null) {
                 unregisterHostListener()
@@ -404,6 +461,7 @@ class OverlayWindowManager(
             }
             updateViewLayout()
         }
+        syncFocusNeed()
     }
 
     fun setInputMode(enableInput: Boolean) {
@@ -637,5 +695,8 @@ class OverlayWindowManager(
             }
             updateViewLayout()
         }
+        // EXPANDED is the runtime variable panel (its text fields need
+        // a focusable host window); COLLAPSED hands focus back.
+        syncFocusNeed()
     }
 }

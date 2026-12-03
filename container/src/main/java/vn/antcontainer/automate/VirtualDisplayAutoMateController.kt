@@ -37,7 +37,11 @@ import vn.antcontainer.WebControlLiveGate
  * window's overlay container, so a run started from the embedded Studio
  * can host the macro's floating control inside THIS window (the control
  * follows the region across window close / recreate through the
- * registry, independently of this controller's lifetime).
+ * registry, independently of this controller's lifetime). While that
+ * control shows its variable panel, the controller forwards the
+ * registry's focus need to the hosting window ([PanelFocusListener]),
+ * which lends the window focus so the panel's text fields can open
+ * the soft keyboard.
  *
  * Lifecycle note: [destroy] cancels ONLY the status observation and
  * removes the Studio view. It must never stop the runner — a
@@ -45,14 +49,27 @@ import vn.antcontainer.WebControlLiveGate
  * macro should keep running; the runner's session watchdog stops the
  * instance when the VD session truly dies.
  */
-class VirtualDisplayAutoMateController(
+class VirtualDisplayAutoMateController @JvmOverloads constructor(
     private val context: Context,
     private val regionId: Int,
-    private val stateListener: StateListener?
+    private val stateListener: StateListener?,
+    private val panelFocusListener: PanelFocusListener? = null
 ) {
 
     fun interface StateListener {
         fun onStateChanged(running: Boolean, queued: Boolean)
+    }
+
+    /**
+     * Receives the hosted execution overlay's focus need for this
+     * window: true while a run's variable panel is presented inside
+     * this window (its text fields need a focusable window so the soft
+     * keyboard can open), false when the panel goes away. Only the
+     * windowed host passes one — the fullscreen activity's window is
+     * focusable already and needs no loan.
+     */
+    fun interface PanelFocusListener {
+        fun onPanelFocusNeeded(needed: Boolean)
     }
 
     companion object {
@@ -96,6 +113,18 @@ class VirtualDisplayAutoMateController(
 
     /** The overlay container this window last handed over (for registry bookkeeping). */
     private var panelContainer: FrameLayout? = null
+
+    /**
+     * Stable registry subscription forwarding the hosted overlay's
+     * focus need to this window's [PanelFocusListener]. Registered
+     * alongside the overlay container in [setPanelContainer] (the
+     * registry replays the current need on registration, so a window
+     * recreated while a variable panel is open grants focus at once)
+     * and removed in [destroy].
+     */
+    private val focusNeededListener: (Boolean) -> Unit = { needed ->
+        panelFocusListener?.onPanelFocusNeeded(needed)
+    }
 
     init {
         // Notify the initial state right away, then follow status changes.
@@ -153,9 +182,17 @@ class VirtualDisplayAutoMateController(
     /** The hosting window hands over the overlay container the Studio lives in. */
     fun setPanelContainer(container: FrameLayout?) {
         if (panelContainer !== container) {
-            panelContainer?.let { AutoMateOverlayHostRegistry.unregister(regionId, it) }
+            panelContainer?.let {
+                AutoMateOverlayHostRegistry.unregister(regionId, it)
+                AutoMateOverlayHostRegistry.removeFocusNeededListener(regionId, focusNeededListener)
+            }
             panelContainer = container
-            container?.let { AutoMateOverlayHostRegistry.register(regionId, it) }
+            container?.let {
+                AutoMateOverlayHostRegistry.register(regionId, it)
+                if (panelFocusListener != null) {
+                    AutoMateOverlayHostRegistry.addFocusNeededListener(regionId, focusNeededListener)
+                }
+            }
         }
         studioWindow.setContainer(container)
     }
@@ -201,6 +238,7 @@ class VirtualDisplayAutoMateController(
     fun destroy() {
         hideStudioWindow()
         studioWindow.destroy()
+        AutoMateOverlayHostRegistry.removeFocusNeededListener(regionId, focusNeededListener)
         // Instance-checked: a successor window for this region may
         // already have registered its own container — never remove that.
         panelContainer?.let { AutoMateOverlayHostRegistry.unregister(regionId, it) }

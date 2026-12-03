@@ -92,6 +92,14 @@ public class VirtualDisplayOverlayWindow {
     // unreachable for the game. A texture touch grants key focus;
     // losing window focus returns the flag.
     private boolean keyFocusGranted = false;
+    // True while the AutoMate variable panel hosted inside this
+    // window holds a focus loan: the panel's text fields need a
+    // focusable window to open the soft keyboard. A sibling loan to
+    // keyFocusGranted, driven by the execution overlay through the
+    // AutoMate controller (grant on panel expand, revoke on collapse /
+    // run end); the flag is restored on revoke unless another loan
+    // (key focus, inline IME) currently owns the window's focus.
+    private boolean panelFocusGranted = false;
     private boolean inlineSyncedViaBridge = false;
     private long inlineKeyboardOpenedAtMs = 0L;
     private boolean isReordering = false;
@@ -690,7 +698,8 @@ public class VirtualDisplayOverlayWindow {
         autoMateController = new VirtualDisplayAutoMateController(
                 context,
                 regionId,
-                this::updateAutoMateUi);
+                this::updateAutoMateUi,
+                this::setAutoMatePanelFocusNeeded);
         autoMateController.setPanelContainer(binding.vdAutoMateOverlay);
         xepGachController = new VirtualDisplayXepGachController(
                 context,
@@ -905,7 +914,8 @@ public class VirtualDisplayOverlayWindow {
     }
 
     private void releaseKeyFocus() {
-        if (!keyFocusGranted || windowState.isMaximized || inlineKeyboardActive) {
+        if (!keyFocusGranted || windowState.isMaximized || inlineKeyboardActive
+                || panelFocusGranted) {
             return;
         }
         keyFocusGranted = false;
@@ -918,6 +928,95 @@ public class VirtualDisplayOverlayWindow {
             windowManager.updateViewLayout(rootLayout, lp);
             LaunchDiagnostics.recordThrottled("vd_key_focus_rel_" + regionId,
                     "VD key focus released: region=" + regionId, 10_000L);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // Entry point for the AutoMate controller: the execution overlay
+    // hosted inside this window asks for a focusable window while its
+    // variable panel (with text fields) is presented, and hands the
+    // loan back when the panel collapses or the run's control is
+    // dismissed. Same loan pattern as grantKeyFocus/releaseKeyFocus —
+    // the windowed window's FLAG_NOT_FOCUSABLE is cleared for the
+    // duration and restored on revoke, unless another loan (key focus
+    // or the inline IME) owns the window's focus at that moment.
+    // Maximized windows are focusable already and stay untouched.
+    public void setAutoMatePanelFocusNeeded(boolean needed) {
+        if (needed) {
+            grantPanelFocus();
+        } else {
+            revokePanelFocus();
+        }
+    }
+
+    private void grantPanelFocus() {
+        if (panelFocusGranted) {
+            return;
+        }
+        panelFocusGranted = true;
+        LaunchDiagnostics.record(
+                "AutoMateVD window focus granted for variable panel: region=" + regionId);
+        if (windowState.isMaximized || inlineKeyboardActive) {
+            return;
+        }
+        WindowManager.LayoutParams lp = windowState.windowParams;
+        if (lp == null) {
+            return;
+        }
+        // Note: rootLayout may still be null / detached here — the
+        // controller is created inside buildLayout(), before the
+        // window is added, and the registry replays an already-open
+        // panel's need at that moment. The params object is the very
+        // one createAndAttach passes to addView, so mutating its
+        // flags is enough for the window to come up focusable; only
+        // the live-update calls below need an attached root.
+        boolean attached = rootLayout != null && rootLayout.isAttachedToWindow();
+        if ((lp.flags & WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) == 0) {
+            // Another loan (key focus) already keeps the window
+            // focusable; the panel simply shares it.
+            if (attached) {
+                rootLayout.requestFocus();
+            }
+            return;
+        }
+        lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        if (!attached) {
+            return;
+        }
+        try {
+            windowManager.updateViewLayout(rootLayout, lp);
+            rootLayout.requestFocus();
+        } catch (Throwable t) {
+            LaunchDiagnostics.record("AutoMateVD window focus grant failed: region="
+                    + regionId + " (" + t.getClass().getSimpleName() + ")");
+        }
+    }
+
+    private void revokePanelFocus() {
+        if (!panelFocusGranted) {
+            return;
+        }
+        panelFocusGranted = false;
+        LaunchDiagnostics.record(
+                "AutoMateVD window focus revoked for variable panel: region=" + regionId);
+        if (windowState.isMaximized || inlineKeyboardActive || keyFocusGranted) {
+            // Another loan still owns the window's focus (or the
+            // window needs none); the pre-grant flag state is whatever
+            // that loan dictates, so there is nothing to restore.
+            return;
+        }
+        WindowManager.LayoutParams lp = windowState.windowParams;
+        if (lp == null) {
+            return;
+        }
+        // Restore exactly the pre-grant state: a windowed window sits
+        // at FLAG_NOT_FOCUSABLE whenever no loan is active.
+        lp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        if (rootLayout == null || !rootLayout.isAttachedToWindow()) {
+            return;
+        }
+        try {
+            windowManager.updateViewLayout(rootLayout, lp);
         } catch (Throwable ignored) {
         }
     }
@@ -950,7 +1049,7 @@ public class VirtualDisplayOverlayWindow {
         }
         WindowManager.LayoutParams lp = windowState.windowParams;
         if (lp != null && rootLayout != null && rootLayout.isAttachedToWindow()) {
-            if (!windowState.isMaximized) {
+            if (!windowState.isMaximized && !panelFocusGranted) {
                 lp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
             }
             lp.flags &= ~WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
