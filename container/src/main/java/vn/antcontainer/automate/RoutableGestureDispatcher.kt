@@ -15,10 +15,11 @@ class RoutableGestureDispatcher(
     private fun active(): GestureDispatcher {
         // A region-bound (multi-instance) execution always goes to the VD
         // dispatcher for its own region, even if the Studio selection is on
-        // the Main Display at that moment.
-        return if (hieu9779.automate.core.domain.executor.RegionBinding.current() != null ||
-            VirtualDisplayTargetManager.isTargetingVirtualDisplay()
-        ) {
+        // the Main Display at that moment. The same holds for a pinned Studio
+        // session: its gestures route to the VD dispatcher for the pinned
+        // region. effectiveRegionId() covers all three cases (binding >
+        // Studio pin > global selection).
+        return if (VirtualDisplayTargetManager.effectiveRegionId() != null) {
             vdDispatcher
         } else {
             fallback

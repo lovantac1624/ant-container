@@ -35,6 +35,45 @@ object VirtualDisplayTargetManager {
     private val _selectedRegionId = MutableStateFlow<Int?>(null)
     val selectedRegionId: StateFlow<Int?> = _selectedRegionId.asStateFlow()
 
+    /**
+     * Region a pinned AutoMate Studio session is hard-bound to (see
+     * AutoMateStudioActivity's pinned launch). While a pin is installed it
+     * outranks the global [selectedRegionId] for every Studio/legacy
+     * resolution: changing the global selection afterwards (another window,
+     * another Studio launch) must NOT move the pinned Studio. Per-execution
+     * [RegionBinding]s (multi-instance runs) still outrank the pin.
+     * Volatile: written by the Studio activity, read from engine/overlay
+     * threads.
+     */
+    @Volatile
+    private var studioPinnedRegionId: Int? = null
+
+    /** Installs (or clears, with null) the pinned Studio region. */
+    fun setStudioPin(regionId: Int?) {
+        studioPinnedRegionId = regionId?.takeIf { it > 0 }
+    }
+
+    /** The pinned Studio region, or null when no Studio session is pinned. */
+    fun studioPinnedRegionId(): Int? = studioPinnedRegionId
+
+    /**
+     * Pure region-resolution precedence shared by every AutoMate layer:
+     * per-execution binding first, then the pinned Studio region, then the
+     * globally selected region. Kept side-effect free for JVM unit tests.
+     */
+    fun resolveEffectiveRegionId(
+        boundRegionId: Int?,
+        pinnedRegionId: Int?,
+        selectedRegionId: Int?
+    ): Int? = boundRegionId ?: pinnedRegionId ?: selectedRegionId
+
+    /**
+     * Region targeted by the legacy single-target flows (Studio UI state,
+     * overlay builder/capture, single-run capture pin): the pinned Studio
+     * region when a pinned session is active, otherwise the global selection.
+     */
+    fun legacyTargetRegionId(): Int? = studioPinnedRegionId ?: _selectedRegionId.value
+
     private val _activeRegions = MutableStateFlow<List<TargetRegionInfo>>(emptyList())
     val activeRegions: StateFlow<List<TargetRegionInfo>> = _activeRegions.asStateFlow()
 
@@ -134,10 +173,10 @@ object VirtualDisplayTargetManager {
         }
     }
 
-    fun isTargetingVirtualDisplay(): Boolean = _selectedRegionId.value != null
+    fun isTargetingVirtualDisplay(): Boolean = legacyTargetRegionId() != null
 
     fun getActiveSession(): VirtualDisplayManager.Session? {
-        val regionId = _selectedRegionId.value ?: return null
+        val regionId = legacyTargetRegionId() ?: return null
         return sessionForRegion(regionId)
     }
 
@@ -152,9 +191,15 @@ object VirtualDisplayTargetManager {
 
     /**
      * Region the calling execution belongs to: the per-instance binding when
-     * present (multi-instance runs), otherwise the Studio's selected region.
+     * present (multi-instance runs), otherwise the pinned Studio region when
+     * a pinned Studio session is active, otherwise the Studio's globally
+     * selected region.
      */
-    fun effectiveRegionId(): Int? = RegionBinding.current() ?: _selectedRegionId.value
+    fun effectiveRegionId(): Int? = resolveEffectiveRegionId(
+        RegionBinding.current(),
+        studioPinnedRegionId,
+        _selectedRegionId.value
+    )
 
     /** Session for [effectiveRegionId]; capture/gesture layers must use this. */
     fun effectiveSession(): VirtualDisplayManager.Session? {
@@ -166,14 +211,14 @@ object VirtualDisplayTargetManager {
 
     fun hasLiveEffectiveTarget(): Boolean = effectiveSession() != null
 
-    /** Legacy single-run pin: pins the currently selected region. */
+    /** Legacy single-run pin: pins the legacy target (pinned Studio region, else selection). */
     fun acquireOffscreenCapture() {
-        val regionId = _selectedRegionId.value ?: return
+        val regionId = legacyTargetRegionId() ?: return
         acquireCaptureForRegion(regionId)
     }
 
     fun releaseOffscreenCapture() {
-        val regionId = _selectedRegionId.value ?: return
+        val regionId = legacyTargetRegionId() ?: return
         releaseCaptureForRegion(regionId)
     }
 

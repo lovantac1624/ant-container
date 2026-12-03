@@ -73,6 +73,7 @@ import hieu9779.automate.feature.template.library.TemplateLibraryScreen
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import vn.antcontainer.WebControlLiveGate
 
 /**
  * Embedded Compose Studio for creating, managing, and running AutoMate macros and
@@ -83,15 +84,32 @@ class AutoMateStudioActivity : ComponentActivity() {
     companion object {
         const val EXTRA_TARGET_REGION_ID = "extra_target_region_id"
 
+        /**
+         * When present (> 0) the Studio session is PINNED to this region:
+         * every Studio operation resolves this region only, the target bar
+         * shows a fixed "Máy N" indicator instead of switchable chips, and
+         * later changes to the global selection do not move this session.
+         */
+        const val EXTRA_PINNED_REGION_ID = "extra_pinned_region_id"
+
+        /**
+         * Opens the Studio pinned to [regionId] — the entry used by a
+         * machine's Virtual Display window (long-press on its 🤖 button) and
+         * by the fullscreen/floating-menu equivalents.
+         */
         @JvmStatic
         fun startForRegion(context: Context, regionId: Int) {
             val intent = Intent(context, AutoMateStudioActivity::class.java).apply {
                 putExtra(EXTRA_TARGET_REGION_ID, regionId)
+                putExtra(EXTRA_PINNED_REGION_ID, regionId)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
         }
     }
+
+    /** Region this activity instance is pinned to, or null for the legacy global Studio. */
+    private val pinnedRegionState = mutableStateOf<Int?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -100,9 +118,23 @@ class AutoMateStudioActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             AutoMateTheme {
-                AutoMateStudioContent(onExitStudio = { finish() })
+                val pinnedRegionId by pinnedRegionState
+                AutoMateStudioContent(
+                    onExitStudio = { finish() },
+                    pinnedRegionId = pinnedRegionId
+                )
             }
         }
+    }
+
+    override fun onDestroy() {
+        // The pin belongs to this Studio session: drop it when the session
+        // truly ends so a later unpinned launch (or another app component)
+        // never inherits a stale pin. Config-change recreations keep it.
+        if (isFinishing) {
+            VirtualDisplayTargetManager.setStudioPin(null)
+        }
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -118,6 +150,20 @@ class AutoMateStudioActivity : ComponentActivity() {
 
     private fun syncTargetFromIntent(intent: Intent?) {
         VirtualDisplayTargetManager.refreshActiveRegions(this)
+        val pinned = intent?.getIntExtra(EXTRA_PINNED_REGION_ID, -1) ?: -1
+        if (pinned > 0) {
+            // Pinned session: install the pin FIRST so every layer resolves
+            // this region even if the global selection moves later; also
+            // select it globally for coherence with legacy observers.
+            pinnedRegionState.value = pinned
+            VirtualDisplayTargetManager.setStudioPin(pinned)
+            VirtualDisplayTargetManager.selectRegion(pinned)
+            return
+        }
+        // Unpinned launch: this session follows the global selection, so any
+        // pin left over from a previous session must go.
+        pinnedRegionState.value = null
+        VirtualDisplayTargetManager.setStudioPin(null)
         val requested = intent?.getIntExtra(EXTRA_TARGET_REGION_ID, -1) ?: -1
         if (requested > 0) {
             VirtualDisplayTargetManager.selectRegion(requested)
@@ -228,6 +274,58 @@ private fun TargetDisplayBar(
 }
 
 /**
+ * Fixed target indicator for a PINNED Studio session: the session was opened
+ * from one machine's window and works against that machine only, so instead
+ * of switchable region chips it shows a single locked "Máy N" label.
+ */
+@Composable
+private fun PinnedTargetBar(
+    regionId: Int,
+    regionInfo: VirtualDisplayTargetManager.TargetRegionInfo?,
+    onRefresh: () -> Unit
+) {
+    Surface(
+        tonalElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onRefresh,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = "Làm mới màn hình ảo",
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Icon(
+                imageVector = Icons.Filled.Tv,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = if (regionInfo != null) {
+                    "Máy $regionId — ${regionInfo.label} " +
+                        "(${regionInfo.width}×${regionInfo.height}) · đã ghim"
+                } else {
+                    "Máy $regionId · đã ghim"
+                },
+                style = MaterialTheme.typography.labelLarge
+            )
+        }
+    }
+}
+
+/**
  * Parallel-run bar (per-region macros): shows the macro assigned to the
  * selected region with an assign action, a "Chạy tất cả máy" action that
  * starts every region's OWN assigned macro in parallel (see
@@ -244,8 +342,16 @@ private fun MultiInstanceBar(
     onRunRegion: () -> Unit,
     onRunAll: () -> Unit,
     onStopAll: () -> Unit,
-    onStopRegion: (Int) -> Unit
+    onStopRegion: (Int) -> Unit,
+    pinnedRegionId: Int? = null
 ) {
+    // In a pinned session the bar speaks for the pinned machine only: the
+    // run-all/stop-all row and other machines' status chips are hidden.
+    val visibleStatuses = if (pinnedRegionId != null) {
+        statuses.filterKeys { it == pinnedRegionId }
+    } else {
+        statuses
+    }
     Surface(tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
             if (selectedRegionId != null) {
@@ -264,21 +370,23 @@ private fun MultiInstanceBar(
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onRunAll) {
-                    Text("Chạy tất cả máy")
-                }
-                if (statuses.values.any {
-                        it.state == AutoMateInstanceRegistry.State.RUNNING ||
-                            it.state == AutoMateInstanceRegistry.State.QUEUED
+            if (pinnedRegionId == null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onRunAll) {
+                        Text("Chạy tất cả máy")
                     }
-                ) {
-                    TextButton(onClick = onStopAll) {
-                        Text("Dừng tất cả")
+                    if (statuses.values.any {
+                            it.state == AutoMateInstanceRegistry.State.RUNNING ||
+                                it.state == AutoMateInstanceRegistry.State.QUEUED
+                        }
+                    ) {
+                        TextButton(onClick = onStopAll) {
+                            Text("Dừng tất cả")
+                        }
                     }
                 }
             }
-            if (statuses.isNotEmpty()) {
+            if (visibleStatuses.isNotEmpty()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -287,7 +395,7 @@ private fun MultiInstanceBar(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    statuses.entries.sortedBy { it.key }.forEach { (regionId, status) ->
+                    visibleStatuses.entries.sortedBy { it.key }.forEach { (regionId, status) ->
                         val active = status.state == AutoMateInstanceRegistry.State.RUNNING ||
                             status.state == AutoMateInstanceRegistry.State.QUEUED
                         FilterChip(
@@ -309,7 +417,10 @@ private fun MultiInstanceBar(
 }
 
 @Composable
-private fun AutoMateStudioContent(onExitStudio: () -> Unit) {
+private fun AutoMateStudioContent(
+    onExitStudio: () -> Unit,
+    pinnedRegionId: Int? = null
+) {
     val context = LocalContext.current
     val activity = context as? Activity
     val navController = rememberNavController()
@@ -317,7 +428,10 @@ private fun AutoMateStudioContent(onExitStudio: () -> Unit) {
     val scope = rememberCoroutineScope()
     var pendingAction by remember { mutableStateOf<PendingProjectionAction?>(null) }
 
-    val selectedRegionId by VirtualDisplayTargetManager.selectedRegionId.collectAsState()
+    val globalSelectedRegionId by VirtualDisplayTargetManager.selectedRegionId.collectAsState()
+    // In a pinned session EVERYTHING in this content resolves the pinned
+    // region; the global selection is only the fallback for unpinned Studio.
+    val selectedRegionId = pinnedRegionId ?: globalSelectedRegionId
     val activeRegions by VirtualDisplayTargetManager.activeRegions.collectAsState()
     val multiStatuses by AutoMateMultiRunner.statuses.collectAsState()
     var showAssignPicker by remember { mutableStateOf(false) }
@@ -396,6 +510,28 @@ private fun AutoMateStudioContent(onExitStudio: () -> Unit) {
         return true
     }
 
+    /**
+     * Web Control interlock for Studio-initiated runs (single-run, builder
+     * test, capture overlay): the same rule as the per-window 🤖 toggle and
+     * the multi-runner — a region is blocked only while a customer is
+     * ACTUALLY connected to it (WebControlLiveGate.isRegionViewerActive).
+     * The region checked is the session's effective target: the pinned
+     * region in a pinned session, the selected region otherwise.
+     */
+    fun checkWebControlInterlockOrWarn(): Boolean {
+        val regionId = VirtualDisplayTargetManager.legacyTargetRegionId() ?: return true
+        if (WebControlLiveGate.isRegionViewerActive(regionId)) {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    message = "Máy $regionId đang có khách Web Control — không chạy AutoMate được",
+                    duration = SnackbarDuration.Short
+                )
+            }
+            return false
+        }
+        return true
+    }
+
     fun launchWithAccessibilityAndProjection(
         macroId: String,
         groupThreshold: Float? = null,
@@ -409,6 +545,9 @@ private fun AutoMateStudioContent(onExitStudio: () -> Unit) {
         }
         if (VirtualDisplayTargetManager.isTargetingVirtualDisplay()) {
             if (!checkLiveVirtualDisplayOrWarn()) {
+                return
+            }
+            if (!checkWebControlInterlockOrWarn()) {
                 return
             }
             if (groupThreshold != null || sourceWidth != null || extraPostDelay > 0L) {
@@ -459,7 +598,7 @@ private fun AutoMateStudioContent(onExitStudio: () -> Unit) {
         if (!Settings.canDrawOverlays(context)) {
             AutoMateHostBridge.openOverlaySettings(context)
         } else if (VirtualDisplayTargetManager.isTargetingVirtualDisplay()) {
-            if (checkLiveVirtualDisplayOrWarn()) {
+            if (checkLiveVirtualDisplayOrWarn() && checkWebControlInterlockOrWarn()) {
                 FloatingOverlayService.start(context)
                 activity?.moveTaskToBack(true)
             }
@@ -476,7 +615,7 @@ private fun AutoMateStudioContent(onExitStudio: () -> Unit) {
         if (!Settings.canDrawOverlays(context)) {
             AutoMateHostBridge.openOverlaySettings(context)
         } else if (VirtualDisplayTargetManager.isTargetingVirtualDisplay()) {
-            if (checkLiveVirtualDisplayOrWarn()) {
+            if (checkLiveVirtualDisplayOrWarn() && checkWebControlInterlockOrWarn()) {
                 FloatingOverlayService.startBuilder(context, macroId)
                 activity?.moveTaskToBack(true)
             }
@@ -567,12 +706,24 @@ private fun AutoMateStudioContent(onExitStudio: () -> Unit) {
         topBar = {
             if (isMainTab) {
                 Column {
-                    TargetDisplayBar(
-                        activeRegions = activeRegions,
-                        selectedRegionId = selectedRegionId,
-                        onSelectRegion = { VirtualDisplayTargetManager.selectRegion(it) },
-                        onRefresh = { VirtualDisplayTargetManager.refreshActiveRegions(context) }
-                    )
+                    if (pinnedRegionId != null) {
+                        PinnedTargetBar(
+                            regionId = pinnedRegionId,
+                            regionInfo = activeRegions.firstOrNull {
+                                it.regionId == pinnedRegionId
+                            },
+                            onRefresh = {
+                                VirtualDisplayTargetManager.refreshActiveRegions(context)
+                            }
+                        )
+                    } else {
+                        TargetDisplayBar(
+                            activeRegions = activeRegions,
+                            selectedRegionId = selectedRegionId,
+                            onSelectRegion = { VirtualDisplayTargetManager.selectRegion(it) },
+                            onRefresh = { VirtualDisplayTargetManager.refreshActiveRegions(context) }
+                        )
+                    }
                     val selectedRegion = selectedRegionId
                     if (selectedRegion != null) {
                         val assignedId = assignmentSnapshot[selectedRegion]
@@ -590,7 +741,8 @@ private fun AutoMateStudioContent(onExitStudio: () -> Unit) {
                             },
                             onRunAll = { launchAllAssigned() },
                             onStopAll = { AutoMateMultiRunner.stopAll() },
-                            onStopRegion = { AutoMateMultiRunner.stop(it) }
+                            onStopRegion = { AutoMateMultiRunner.stop(it) },
+                            pinnedRegionId = pinnedRegionId
                         )
                     }
                 }

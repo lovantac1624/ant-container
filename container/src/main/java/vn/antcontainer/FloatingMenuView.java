@@ -313,6 +313,20 @@ final class FloatingMenuView {
             }
         });
 
+        // Long-press (the fullscreen surface's route to a per-machine
+        // Studio): pin the Studio to the region currently on screen instead
+        // of the preferred region. With no active region, fall through to
+        // the plain tap behaviour above.
+        b.btnAutoMate.setOnLongClickListener(v -> {
+            int activeRegion = host.getActiveRegion();
+            if (activeRegion <= 0) {
+                return false;
+            }
+            host.dismissMenu(context);
+            VirtualDisplayOverlayWindow.openAutoMateStudio(activeRegion);
+            return true;
+        });
+
         styleKeepAliveButton(b.btnKeepAlive, AntKeepAliveService.isKeepAliveEnabled(context));
         b.btnKeepAlive.setOnClickListener(v -> {
             boolean next = !AntKeepAliveService.isKeepAliveEnabled(context);

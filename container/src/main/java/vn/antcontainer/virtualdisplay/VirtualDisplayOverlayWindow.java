@@ -640,6 +640,13 @@ public class VirtualDisplayOverlayWindow {
         btnAutoClick.setOnClickListener(v -> toggleAutoClick());
         btnAutoMate = binding.vdBtnAutoMate;
         btnAutoMate.setOnClickListener(v -> toggleAutoMate());
+        // Long-press opens the AutoMate Studio pinned to THIS window's
+        // region; a plain tap keeps the run/stop toggle.
+        btnAutoMate.setOnLongClickListener(v -> {
+            openAutoMateStudio();
+            return true;
+        });
+        btnAutoMate.setTooltipText("Chạm: chạy/dừng AutoMate · Nhấn giữ: mở Studio của máy này");
         btnXepGach = binding.vdBtnXepGach;
         btnXepGach.setOnClickListener(v -> toggleXepGach());
         binding.vdBtnMinimize.setOnClickListener(v -> doMinimize());
@@ -1054,6 +1061,36 @@ public class VirtualDisplayOverlayWindow {
         if (autoMateController != null) {
             autoMateController.toggle();
         }
+    }
+
+    private void openAutoMateStudio() {
+        if (autoMateController != null) {
+            autoMateController.openStudio();
+        }
+    }
+
+    /**
+     * Opens the AutoMate Studio pinned to {@code regionId} — the fullscreen
+     * activity answers when it is the active surface for the region,
+     * otherwise the region's windowed overlay does (mirrors toggleAutoMate).
+     */
+    public static void openAutoMateStudio(int regionId) {
+        LaunchDiagnostics.record("VirtualDisplayOverlayWindow.openAutoMateStudio: region=" + regionId);
+        new Handler(Looper.getMainLooper()).post(() -> {
+            if (RegionFullscreenActivity.isRunning(regionId)) {
+                RegionFullscreenActivity.openAutoMateStudio(regionId);
+                return;
+            }
+            VirtualDisplayOverlayWindow win = sActiveWindows.get(regionId);
+            if (win != null) {
+                if (win.windowState.isMinimized) {
+                    win.doRestore();
+                }
+                win.openAutoMateStudio();
+            } else {
+                LaunchDiagnostics.record("openAutoMateStudio ignored: no active window for region=" + regionId);
+            }
+        });
     }
 
     private void toggleXepGach() {

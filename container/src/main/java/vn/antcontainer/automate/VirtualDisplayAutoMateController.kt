@@ -98,6 +98,16 @@ class VirtualDisplayAutoMateController(
     }
 
     /**
+     * Opens the AutoMate Studio PINNED to this window's region (long-press
+     * on the header button): the whole Studio session — macro list, template
+     * library, builder — works against this machine only.
+     */
+    fun openStudio() {
+        LaunchDiagnostics.record("AutoMateVD openStudio pinned: region=$regionId")
+        AutoMateStudioActivity.startForRegion(context, regionId)
+    }
+
+    /**
      * Cancels the status observation ONLY. Deliberately does not stop the
      * runner instance for this region (see class doc).
      */

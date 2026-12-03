@@ -192,6 +192,15 @@ public final class RegionFullscreenActivity extends Activity
         }
     }
 
+    /** Opens the AutoMate Studio pinned to {@code regionId} from fullscreen. */
+    public static void openAutoMateStudio(int regionId) {
+        WeakReference<RegionFullscreenActivity> ref = sActiveActivities.get(regionId);
+        RegionFullscreenActivity act = (ref != null) ? ref.get() : null;
+        if (act != null && !act.isFinishing() && !act.isDestroyed()) {
+            act.openAutoMateStudio();
+        }
+    }
+
     public static void showInput(Context context, int regionId) {
         WeakReference<RegionFullscreenActivity> ref = sActiveActivities.get(regionId);
         RegionFullscreenActivity act = (ref != null) ? ref.get() : null;
@@ -526,6 +535,11 @@ public final class RegionFullscreenActivity extends Activity
 
     public void toggleAutoMate() {
         if (autoMateController != null) autoMateController.toggle();
+    }
+
+    /** Opens the AutoMate Studio pinned to this activity's region. */
+    public void openAutoMateStudio() {
+        if (autoMateController != null) autoMateController.openStudio();
     }
 
     VirtualDisplayXepGachController getXepGachController() {
