@@ -19,10 +19,12 @@ import vn.antcontainer.WebControlLiveGate
  * that window's own regionId — but unlike Xep Gach it owns NO engine:
  * [AutoMateMultiRunner] owns the per-region instances. This controller
  * is a thin UI adapter: it observes the runner's statuses for its region
- * (to tint the header button), hosts the floating 🤖 button
- * ([AutoMateStudioButton]) and the in-window full Studio
+ * (to tint the header button), hosts the in-window full Studio
  * ([AutoMateStudioWindow]) inside the window's overlay container, and
- * owns the Studio pin while the in-window Studio is open.
+ * owns the Studio pin while the in-window Studio is open. The Studio is
+ * opened from the window header 🤖 (windowed) or the fullscreen floating
+ * menu's AutoMate entry — there is deliberately NO floating button
+ * inside the VD area: touches there belong to the guest.
  *
  * Pin ownership: opening the in-window Studio installs this region as
  * the Studio pin (so capture/template/builder inside the Studio resolve
@@ -32,7 +34,7 @@ import vn.antcontainer.WebControlLiveGate
  * (see afce6e2), so a second Studio opening moves the pin.
  *
  * Lifecycle note: [destroy] cancels ONLY the status observation and
- * removes the button/Studio views. It must never stop the runner — a
+ * removes the Studio view. It must never stop the runner — a
  * windowed view is destroyed during fullscreen transitions while its
  * macro should keep running; the runner's session watchdog stops the
  * instance when the VD session truly dies.
@@ -81,11 +83,6 @@ class VirtualDisplayAutoMateController(
     @Volatile
     private var pinHeldByMe = false
 
-    /** Floating 🤖 button: the in-window Studio's entry point. */
-    private val studioButton = AutoMateStudioButton(context, regionId) {
-        toggleStudioWindow()
-    }
-
     /** The full Studio hosted as a floating window inside this VD window. */
     private val studioWindow = AutoMateStudioWindow(regionId) {
         hideStudioWindow()
@@ -94,11 +91,9 @@ class VirtualDisplayAutoMateController(
     init {
         // Notify the initial state right away, then follow status changes.
         notifyIfChanged(uiStateFor(AutoMateMultiRunner.statuses.value[regionId]))
-        studioButton.render(AutoMateMultiRunner.statuses.value[regionId])
         scope.launch {
             AutoMateMultiRunner.statuses.collect { statuses ->
                 notifyIfChanged(uiStateFor(statuses[regionId]))
-                studioButton.render(statuses[regionId])
             }
         }
     }
@@ -149,10 +144,9 @@ class VirtualDisplayAutoMateController(
     /** The hosting window hands over the overlay container the Studio lives in. */
     fun setPanelContainer(container: FrameLayout?) {
         studioWindow.setContainer(container)
-        studioButton.setContainer(container)
     }
 
-    /** 🤖 tap (header button or floating button): opens/closes the in-window Studio. */
+    /** 🤖 tap (window header button or fullscreen floating-menu entry): opens/closes the in-window Studio. */
     fun toggleStudioWindow() {
         if (studioWindow.isShowing()) {
             hideStudioWindow()
@@ -172,12 +166,10 @@ class VirtualDisplayAutoMateController(
         // The window itself records "AutoMateVD studio window shown"
         // once it is actually attached and visible.
         studioWindow.show()
-        studioButton.setStudioOpen(true)
     }
 
     fun hideStudioWindow() {
         studioWindow.hide()
-        studioButton.setStudioOpen(false)
         if (pinHeldByMe &&
             shouldClearPinOnClose(VirtualDisplayTargetManager.studioPinnedRegionId(), regionId)
         ) {
@@ -188,14 +180,13 @@ class VirtualDisplayAutoMateController(
     }
 
     /**
-     * Cancels the status observation and removes the button/Studio views
-     * ONLY. Deliberately does not stop the runner instance for this
-     * region (see class doc).
+     * Cancels the status observation and removes the Studio view ONLY.
+     * Deliberately does not stop the runner instance for this region
+     * (see class doc).
      */
     fun destroy() {
         hideStudioWindow()
         studioWindow.destroy()
-        studioButton.destroy()
         scope.cancel()
     }
 

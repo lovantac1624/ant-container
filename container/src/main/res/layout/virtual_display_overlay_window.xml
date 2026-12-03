@@ -50,7 +50,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:clickable="true"
-                android:contentDescription="AutoMate — chạm để mở bảng macro của máy này, nhấn giữ để mở Studio của máy này"
+                android:contentDescription="AutoMate — chạm để mở Studio AutoMate trong máy này, nhấn giữ để mở Studio toàn màn hình"
                 android:focusable="false"
                 android:gravity="center"
                 android:paddingStart="6dp"

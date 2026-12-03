@@ -595,7 +595,8 @@ internal fun AutoMateStudioContent(
      * instances and are dropped in this mode. On success the Studio
      * window closes (via onExitStudio) so the user watches the macro run
      * inside the machine; pause/resume/stop then live in the Studio's
-     * MultiInstanceBar and on the floating 🤖 button's state ring.
+     * MultiInstanceBar, and the window header 🤖 tint mirrors the
+     * region's run state.
      */
     fun launchEmbeddedRun(macroId: String) {
         val regionId = pinnedRegionId ?: return
