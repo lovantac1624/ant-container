@@ -17,5 +17,15 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:excludeFromRecents="true"
             android:noHistory="true" />
+        <!-- M1 phase A entry point: read-only daily-panel scan and
+             calibration frame dump. Started by explicit component intent
+             (extras: mode = scan|dump, region = int, default 1).
+             It never taps Claim or quest Go buttons. -->
+        <activity
+            android:name="vn.antcontainer.auto.AntAutoScanActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:noHistory="true" />
     </application>
 </manifest>
