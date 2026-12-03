@@ -49,5 +49,3 @@ local.properties
 __pycache__/
 *.py[cod]
 
-# In-app auto templates/glyphs are runtime assets, not screenshots.
-!container/src/owner/assets/**
