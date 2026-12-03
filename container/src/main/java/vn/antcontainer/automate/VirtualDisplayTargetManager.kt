@@ -5,6 +5,7 @@ import android.graphics.Point
 import android.os.Build
 import android.util.DisplayMetrics
 import android.view.WindowManager
+import hieu9779.automate.core.domain.executor.RegionBinding
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,11 +39,31 @@ object VirtualDisplayTargetManager {
     val activeRegions: StateFlow<List<TargetRegionInfo>> = _activeRegions.asStateFlow()
 
     private val lock = Any()
-    private var pinnedRefCount = 0
-    private var captureSession: VirtualDisplayManager.Session? = null
-    private var pulseReleaseFuture: ScheduledFuture<*>? = null
+
+    /**
+     * Per-region offscreen-capture pinning (multi-instance): each running
+     * instance pins ONLY its own region's session, so one instance finishing
+     * can never switch off another region's capture. The legacy single-run
+     * path uses the same map, keyed by the selected region.
+     */
+    private class CapturePin {
+        var refCount = 0
+        var session: VirtualDisplayManager.Session? = null
+        var pulseReleaseFuture: ScheduledFuture<*>? = null
+    }
+
+    private val capturePins = mutableMapOf<Int, CapturePin>()
     private val scheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "AutoMate-VDCaptureTimer").apply { isDaemon = true }
+    }
+
+    private fun pinFor(regionId: Int): CapturePin = capturePins.getOrPut(regionId) { CapturePin() }
+
+    private fun unpinLocked(pin: CapturePin) {
+        pin.pulseReleaseFuture?.cancel(false)
+        pin.pulseReleaseFuture = null
+        pin.session?.let { VirtualDisplayAutoMateAccess.setAutoMateCaptureRequired(it, false) }
+        pin.session = null
     }
 
     fun refreshActiveRegions(context: Context): List<TargetRegionInfo> {
@@ -87,17 +108,28 @@ object VirtualDisplayTargetManager {
             if (_selectedRegionId.value == normalized) {
                 return
             }
+            val oldRegionId = _selectedRegionId.value
             _selectedRegionId.value = normalized
-            val newSession = normalized?.let { VirtualDisplayManager.getSession(it) }?.takeIf { it.isValid }
-            if (captureSession != null && captureSession !== newSession) {
-                pulseReleaseFuture?.cancel(false)
-                pulseReleaseFuture = null
-                VirtualDisplayAutoMateAccess.setAutoMateCaptureRequired(captureSession, false)
-                captureSession = null
-            }
-            if (pinnedRefCount > 0 && newSession != null) {
-                VirtualDisplayAutoMateAccess.setAutoMateCaptureRequired(newSession, true)
-                captureSession = newSession
+            // If the previously selected region was pinned only by the legacy
+            // single-run selection (refCount carried over), move its pin to the
+            // new selection. Per-instance pins (multi-runner) are keyed by
+            // their own region and are NOT touched here.
+            if (oldRegionId != null && oldRegionId != normalized) {
+                val oldPin = capturePins[oldRegionId]
+                if (oldPin != null && oldPin.refCount > 0 && oldPin.session != null) {
+                    val carried = oldPin.refCount
+                    unpinLocked(oldPin)
+                    oldPin.refCount = 0
+                    if (normalized != null) {
+                        val newSession = sessionForRegion(normalized)
+                        if (newSession != null) {
+                            val newPin = pinFor(normalized)
+                            newPin.refCount += carried
+                            VirtualDisplayAutoMateAccess.setAutoMateCaptureRequired(newSession, true)
+                            newPin.session = newSession
+                        }
+                    }
+                }
             }
         }
     }
@@ -106,58 +138,93 @@ object VirtualDisplayTargetManager {
 
     fun getActiveSession(): VirtualDisplayManager.Session? {
         val regionId = _selectedRegionId.value ?: return null
+        return sessionForRegion(regionId)
+    }
+
+    /** Live session for an explicit region, or null if closed/invalid. */
+    fun sessionForRegion(regionId: Int): VirtualDisplayManager.Session? {
+        if (regionId <= 0) return null
         val session = VirtualDisplayManager.getSession(regionId)
         return if (session != null && session.isValid) session else null
     }
 
+    fun hasLiveSession(regionId: Int): Boolean = sessionForRegion(regionId) != null
+
+    /**
+     * Region the calling execution belongs to: the per-instance binding when
+     * present (multi-instance runs), otherwise the Studio's selected region.
+     */
+    fun effectiveRegionId(): Int? = RegionBinding.current() ?: _selectedRegionId.value
+
+    /** Session for [effectiveRegionId]; capture/gesture layers must use this. */
+    fun effectiveSession(): VirtualDisplayManager.Session? {
+        val regionId = effectiveRegionId() ?: return null
+        return sessionForRegion(regionId)
+    }
+
     fun hasLiveVirtualDisplayTarget(): Boolean = getActiveSession() != null
 
+    fun hasLiveEffectiveTarget(): Boolean = effectiveSession() != null
+
+    /** Legacy single-run pin: pins the currently selected region. */
     fun acquireOffscreenCapture() {
+        val regionId = _selectedRegionId.value ?: return
+        acquireCaptureForRegion(regionId)
+    }
+
+    fun releaseOffscreenCapture() {
+        val regionId = _selectedRegionId.value ?: return
+        releaseCaptureForRegion(regionId)
+    }
+
+    /** Per-region pin used by multi-instance runs. */
+    fun acquireCaptureForRegion(regionId: Int) {
         synchronized(lock) {
-            pinnedRefCount++
-            pulseReleaseFuture?.cancel(false)
-            pulseReleaseFuture = null
-            val session = getActiveSession()
+            val pin = pinFor(regionId)
+            pin.pulseReleaseFuture?.cancel(false)
+            pin.pulseReleaseFuture = null
+            pin.refCount++
+            val session = sessionForRegion(regionId)
             if (session != null) {
-                if (captureSession != null && captureSession !== session) {
-                    VirtualDisplayAutoMateAccess.setAutoMateCaptureRequired(captureSession, false)
+                if (pin.session != null && pin.session !== session) {
+                    VirtualDisplayAutoMateAccess.setAutoMateCaptureRequired(pin.session, false)
                 }
                 VirtualDisplayAutoMateAccess.setAutoMateCaptureRequired(session, true)
-                captureSession = session
+                pin.session = session
             }
         }
     }
 
-    fun releaseOffscreenCapture() {
+    fun releaseCaptureForRegion(regionId: Int) {
         synchronized(lock) {
-            if (pinnedRefCount > 0) {
-                pinnedRefCount--
+            val pin = capturePins[regionId] ?: return
+            if (pin.refCount > 0) {
+                pin.refCount--
             }
-            if (pinnedRefCount == 0 && captureSession != null) {
-                pulseReleaseFuture?.cancel(false)
-                pulseReleaseFuture = null
-                VirtualDisplayAutoMateAccess.setAutoMateCaptureRequired(captureSession, false)
-                captureSession = null
+            if (pin.refCount == 0) {
+                unpinLocked(pin)
             }
         }
     }
 
     fun pulseOffscreenCapture(session: VirtualDisplayManager.Session) {
         synchronized(lock) {
-            if (captureSession != null && captureSession !== session) {
-                VirtualDisplayAutoMateAccess.setAutoMateCaptureRequired(captureSession, false)
+            val pin = pinFor(session.regionId)
+            if (pin.session != null && pin.session !== session) {
+                VirtualDisplayAutoMateAccess.setAutoMateCaptureRequired(pin.session, false)
             }
             VirtualDisplayAutoMateAccess.setAutoMateCaptureRequired(session, true)
-            captureSession = session
-            pulseReleaseFuture?.cancel(false)
-            if (pinnedRefCount == 0) {
-                pulseReleaseFuture = scheduler.schedule({
+            pin.session = session
+            pin.pulseReleaseFuture?.cancel(false)
+            pin.pulseReleaseFuture = null
+            if (pin.refCount == 0) {
+                pin.pulseReleaseFuture = scheduler.schedule({
                     synchronized(lock) {
-                        if (pinnedRefCount == 0 && captureSession === session) {
+                        if (pin.refCount == 0 && pin.session === session) {
                             VirtualDisplayAutoMateAccess.setAutoMateCaptureRequired(session, false)
-                            captureSession = null
+                            pin.session = null
                         }
-                        pulseReleaseFuture = null
+                        pin.pulseReleaseFuture = null
                     }
                 }, PULSE_IDLE_RELEASE_MS, TimeUnit.MILLISECONDS)
             }

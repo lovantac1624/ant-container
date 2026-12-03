@@ -13,7 +13,12 @@ class RoutableGestureDispatcher(
 ) : GestureDispatcher {
 
     private fun active(): GestureDispatcher {
-        return if (VirtualDisplayTargetManager.isTargetingVirtualDisplay()) {
+        // A region-bound (multi-instance) execution always goes to the VD
+        // dispatcher for its own region, even if the Studio selection is on
+        // the Main Display at that moment.
+        return if (hieu9779.automate.core.domain.executor.RegionBinding.current() != null ||
+            VirtualDisplayTargetManager.isTargetingVirtualDisplay()
+        ) {
             vdDispatcher
         } else {
             fallback

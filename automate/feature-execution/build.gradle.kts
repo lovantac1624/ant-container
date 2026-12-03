@@ -27,6 +27,15 @@ android {
     buildFeatures {
         compose = true
     }
+
+    testOptions {
+        unitTests {
+            // Allow JVM unit tests to construct Android-touching classes
+            // (e.g. MacroExecutionEngine with a stub Context) — used by the
+            // multi-instance engine isolation tests.
+            isReturnDefaultValues = true
+        }
+    }
 }
 
 composeCompiler {

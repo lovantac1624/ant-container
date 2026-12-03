@@ -110,7 +110,7 @@ object AutoMateHostBridge {
             ScreenCaptureManager.ensureRegistered()
             ScreenCaptureManager.overrideProvider = VirtualDisplayScreenCaptureProvider()
             ScreenSizeUtils.screenSizeOverride = {
-                VirtualDisplayTargetManager.getActiveSession()?.let { Point(it.width, it.height) }
+                VirtualDisplayTargetManager.effectiveSession()?.let { Point(it.width, it.height) }
             }
             ScreenSizeUtils.overlayPointToTarget = { x, y, ctx ->
                 VirtualDisplayTargetManager.mapHostPointToTarget(x, y, ctx)
@@ -126,6 +126,7 @@ object AutoMateHostBridge {
                 VirtualDisplayTargetManager.refreshActiveRegions(app)
             }
             VirtualDisplayTargetManager.refreshActiveRegions(app)
+            AutoMateMultiRunner.bind(app)
 
             initialized = true
         }

@@ -49,7 +49,7 @@ class ExecutionMonitorCoordinator(
     private val screenStateMonitor: ScreenStateMonitor,
     private val memoryMonitor: MemoryMonitor,
     private val errorHandler: ErrorHandler,
-    private val errorNotificationManager: ErrorNotificationManager,
+    private val errorNotificationManager: ErrorNotificationManager? = null,
     private val executionFailureLogger: ExecutionFailureLogger? = null,
     private val screenshotProvider: ScreenshotProvider? = null,
     private val analyticsTracker: AnalyticsTracker? = null
@@ -162,7 +162,7 @@ class ExecutionMonitorCoordinator(
             }
             RecoveryStrategy.Pause -> {
                 pauseCallback?.invoke()
-                errorNotificationManager.showErrorNotification(error)
+                errorNotificationManager?.showErrorNotification(error)
             }
             RecoveryStrategy.Skip -> {
                 Timber.w("Skipping action due to error: $error")
@@ -172,7 +172,7 @@ class ExecutionMonitorCoordinator(
                 // Log system interrupt to monitoring server
                 logSystemInterrupt(error, message)
                 // Show notification before stopping
-                errorNotificationManager.showErrorNotification(error)
+                errorNotificationManager?.showErrorNotification(error)
                 cancelCallback?.invoke(message)
             }
             is RecoveryStrategy.RetryWithDelay -> {

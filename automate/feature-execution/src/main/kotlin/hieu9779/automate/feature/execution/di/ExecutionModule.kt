@@ -121,6 +121,66 @@ val executionModule = module {
             analyticsTracker = getOrNull()
         )
     }
+
+    /**
+     * Multi-instance engine factory (Ant Container broadcast runs).
+     *
+     * The legacy [MacroEngine] single above still serves the overlay/Studio
+     * single-run UI, whose components intentionally share one engine. A
+     * broadcast run instead calls this factory once per region: every call
+     * builds a FRESH [MacroExecutionEngine] with its own LoopController,
+     * PauseResumeManager and ExecutionMonitorCoordinator (the shared singles
+     * hold per-run state and must never be shared between parallel runs),
+     * bound to that region via `boundRegionId`. Stateless collaborators
+     * (repositories, action executor, condition evaluator) stay shared; the
+     * region routing inside them is resolved per-coroutine from the engine's
+     * RegionCoroutineContext, not from shared mutable state.
+     */
+    factory<(Int?) -> MacroExecutionEngine> {
+        val appContext = androidContext()
+        val actionExecutor: ActionExecutor = get()
+        val macroRepository: hieu9779.automate.core.domain.repository.MacroRepository = get()
+        val executionRecordRepository: hieu9779.automate.core.domain.repository.ExecutionRecordRepository = get()
+        val conditionEvaluator: ConditionEvaluator = get()
+        val executionFailureLogger: hieu9779.automate.core.domain.repository.ExecutionFailureLogger = get()
+        val screenshotProvider: ScreenshotProvider = get()
+        val tableProgressCallback: TableProgressCallback = get()
+        val analyticsTracker: AnalyticsTracker? = getOrNull()
+        val accessibilityServiceMonitor: AccessibilityServiceMonitor = get()
+        val orientationChangeDetector: OrientationChangeDetector = get()
+        val screenStateMonitor: ScreenStateMonitor = get()
+        val memoryMonitor: MemoryMonitor = get()
+        val errorHandler: ErrorHandler = get()
+        val errorNotificationManager: ErrorNotificationManager = get()
+        val factoryFn: (Int?) -> MacroExecutionEngine = { regionId ->
+            MacroExecutionEngine(
+                context = appContext,
+                actionExecutor = actionExecutor,
+                macroRepository = macroRepository,
+                executionRecordRepository = executionRecordRepository,
+                monitorCoordinator = ExecutionMonitorCoordinator(
+                    accessibilityServiceMonitor = accessibilityServiceMonitor,
+                    orientationChangeDetector = orientationChangeDetector,
+                    screenStateMonitor = screenStateMonitor,
+                    memoryMonitor = memoryMonitor,
+                    errorHandler = errorHandler,
+                    errorNotificationManager = errorNotificationManager,
+                    executionFailureLogger = executionFailureLogger,
+                    screenshotProvider = screenshotProvider,
+                    analyticsTracker = analyticsTracker
+                ),
+                conditionEvaluator = conditionEvaluator,
+                loopController = LoopController(),
+                pauseResumeManager = PauseResumeManager(),
+                executionFailureLogger = executionFailureLogger,
+                screenshotProvider = screenshotProvider,
+                tableProgressCallback = tableProgressCallback,
+                analyticsTracker = analyticsTracker,
+                boundRegionId = regionId
+            )
+        }
+        factoryFn
+    }
     
     factory { ExecuteMacroUseCase(get()) }
     

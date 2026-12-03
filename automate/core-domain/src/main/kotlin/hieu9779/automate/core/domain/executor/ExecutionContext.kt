@@ -38,7 +38,12 @@ class ExecutionContext(
     /** Source screen width where macro was created (for cross-device coordinate scaling) */
     val sourceScreenWidth: Int? = null,
     /** Source screen height where macro was created (for cross-device coordinate scaling) */
-    val sourceScreenHeight: Int? = null
+    val sourceScreenHeight: Int? = null,
+    /**
+     * Ant Container Virtual Display region this execution is bound to
+     * (multi-instance runs), or null for Main Display / unbound runs.
+     */
+    val regionId: Int? = null
 ) {
     private val variables = mutableMapOf<String, Any>()
     private val variableTypes = mutableMapOf<String, VariableType>()

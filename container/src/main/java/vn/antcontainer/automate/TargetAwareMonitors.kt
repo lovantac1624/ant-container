@@ -10,7 +10,6 @@ import hieu9779.automate.feature.execution.monitor.AndroidScreenMonitor
 import hieu9779.automate.feature.execution.service.AccessibilityServiceStateImpl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -19,7 +18,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 
@@ -27,34 +25,34 @@ import kotlinx.coroutines.flow.stateIn
  * Target-aware [AccessibilityServiceMonitor] that validates live Virtual Display sessions
  * when AutoMate targets a Virtual Display, and delegates to [AndroidAccessibilityMonitor] otherwise.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 class TargetAwareAccessibilityMonitor(
     private val fallback: AndroidAccessibilityMonitor
 ) : AccessibilityServiceMonitor {
 
     override fun monitorServiceStatus(intervalMs: Long): Flow<Boolean> {
         val pollMs = intervalMs.coerceAtLeast(300L)
-        return VirtualDisplayTargetManager.selectedRegionId.flatMapLatest { regionId ->
-            if (regionId == null) {
-                fallback.monitorServiceStatus(intervalMs)
+        // The effective region is resolved per poll: a region-bound instance
+        // (multi-instance run; its monitor coroutines carry the binding)
+        // watches ITS region's session, unbound runs watch the selected one.
+        return flow {
+            if (VirtualDisplayTargetManager.effectiveRegionId() == null) {
+                fallback.monitorServiceStatus(intervalMs).collect { emit(it) }
             } else {
-                flow {
-                    while (true) {
-                        emit(VirtualDisplayTargetManager.hasLiveVirtualDisplayTarget())
-                        delay(pollMs)
-                    }
-                }.distinctUntilChanged()
+                while (true) {
+                    emit(VirtualDisplayTargetManager.hasLiveEffectiveTarget())
+                    delay(pollMs)
+                }
             }
-        }
+        }.distinctUntilChanged()
     }
 
     override suspend fun waitForReconnection(timeoutMs: Long): Boolean {
-        if (!VirtualDisplayTargetManager.isTargetingVirtualDisplay()) {
+        if (VirtualDisplayTargetManager.effectiveRegionId() == null) {
             return fallback.waitForReconnection(timeoutMs)
         }
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            if (VirtualDisplayTargetManager.hasLiveVirtualDisplayTarget()) {
+            if (VirtualDisplayTargetManager.hasLiveEffectiveTarget()) {
                 return true
             }
             delay(300L)
@@ -86,8 +84,8 @@ class TargetAwareAccessibilityServiceState(
     }.stateIn(scope, SharingStarted.Eagerly, fallback.isConnected())
 
     override fun isConnected(): Boolean {
-        return if (VirtualDisplayTargetManager.isTargetingVirtualDisplay()) {
-            VirtualDisplayTargetManager.hasLiveVirtualDisplayTarget()
+        return if (VirtualDisplayTargetManager.effectiveRegionId() != null) {
+            VirtualDisplayTargetManager.hasLiveEffectiveTarget()
         } else {
             fallback.isConnected()
         }
@@ -110,7 +108,7 @@ class TargetAwareScreenMonitor(
     override fun observeScreenState(): Flow<ScreenStateMonitor.ScreenState> {
         return fallback.observeScreenState().filter { state ->
             if (state == ScreenStateMonitor.ScreenState.Off) {
-                val session = VirtualDisplayTargetManager.getActiveSession()
+                val session = VirtualDisplayTargetManager.effectiveSession()
                 !(session != null && session.supportsOffscreenFrameGrab())
             } else {
                 true
@@ -129,7 +127,7 @@ class TargetAwareOrientationMonitor(
 
     override fun observeOrientationChanges(): Flow<Int> {
         return fallback.observeOrientationChanges().filter {
-            !VirtualDisplayTargetManager.isTargetingVirtualDisplay()
+            VirtualDisplayTargetManager.effectiveRegionId() == null
         }
     }
 

@@ -13,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,6 +39,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -67,6 +70,7 @@ import hieu9779.automate.feature.overlay.FloatingOverlayService
 import hieu9779.automate.feature.overlay.ScreenCaptureManager
 import hieu9779.automate.feature.overlay.builder.FullScreenBuilderScreen
 import hieu9779.automate.feature.template.library.TemplateLibraryScreen
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
@@ -223,6 +227,87 @@ private fun TargetDisplayBar(
     }
 }
 
+/**
+ * Parallel-run bar (per-region macros): shows the macro assigned to the
+ * selected region with an assign action, a "Chạy tất cả máy" action that
+ * starts every region's OWN assigned macro in parallel (see
+ * [AutoMateMultiRunner]), per-region status chips and stop affordances.
+ * Shown only while a Virtual Display target is selected; Main Display runs
+ * are unaffected.
+ */
+@Composable
+private fun MultiInstanceBar(
+    statuses: Map<Int, AutoMateInstanceRegistry.Status>,
+    selectedRegionId: Int?,
+    assignedMacroName: String?,
+    onAssign: () -> Unit,
+    onRunRegion: () -> Unit,
+    onRunAll: () -> Unit,
+    onStopAll: () -> Unit,
+    onStopRegion: (Int) -> Unit
+) {
+    Surface(tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+            if (selectedRegionId != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Máy $selectedRegionId: ${assignedMacroName ?: "Chưa gán macro"}",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                    TextButton(onClick = onAssign) {
+                        Text("Gán macro")
+                    }
+                    if (assignedMacroName != null) {
+                        TextButton(onClick = onRunRegion) {
+                            Text("Chạy máy này")
+                        }
+                    }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onRunAll) {
+                    Text("Chạy tất cả máy")
+                }
+                if (statuses.values.any {
+                        it.state == AutoMateInstanceRegistry.State.RUNNING ||
+                            it.state == AutoMateInstanceRegistry.State.QUEUED
+                    }
+                ) {
+                    TextButton(onClick = onStopAll) {
+                        Text("Dừng tất cả")
+                    }
+                }
+            }
+            if (statuses.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(bottom = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    statuses.entries.sortedBy { it.key }.forEach { (regionId, status) ->
+                        val active = status.state == AutoMateInstanceRegistry.State.RUNNING ||
+                            status.state == AutoMateInstanceRegistry.State.QUEUED
+                        FilterChip(
+                            selected = status.state == AutoMateInstanceRegistry.State.RUNNING,
+                            onClick = { if (active) onStopRegion(regionId) },
+                            label = {
+                                Text(
+                                    text = "Máy $regionId: ${status.state.name}" +
+                                        if (active) " (chạm để dừng)" else "",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun AutoMateStudioContent(onExitStudio: () -> Unit) {
     val context = LocalContext.current
@@ -234,9 +319,32 @@ private fun AutoMateStudioContent(onExitStudio: () -> Unit) {
 
     val selectedRegionId by VirtualDisplayTargetManager.selectedRegionId.collectAsState()
     val activeRegions by VirtualDisplayTargetManager.activeRegions.collectAsState()
+    val multiStatuses by AutoMateMultiRunner.statuses.collectAsState()
+    var showAssignPicker by remember { mutableStateOf(false) }
+    var allMacros by remember {
+        mutableStateOf<List<hieu9779.automate.core.domain.model.Macro>>(emptyList())
+    }
+    // Region -> macro assignments (persisted in SharedPreferences).
+    var assignmentSnapshot by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    LaunchedEffect(selectedRegionId, showAssignPicker) {
+        assignmentSnapshot = AutoMateRegionAssignments.shared(context).snapshot()
+    }
+
+    fun loadMacros() {
+        scope.launch {
+            try {
+                val repo = org.koin.core.context.GlobalContext.get()
+                    .get<hieu9779.automate.core.domain.repository.MacroRepository>()
+                allMacros = repo.getAllMacros().first()
+            } catch (t: Throwable) {
+                allMacros = emptyList()
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         VirtualDisplayTargetManager.refreshActiveRegions(context)
+        loadMacros()
     }
 
     val mediaProjectionLauncher = rememberLauncherForActivityResult(
@@ -385,6 +493,68 @@ private fun AutoMateStudioContent(onExitStudio: () -> Unit) {
         Toast.makeText(context, "Chế độ offline: không dùng thư viện đám mây", Toast.LENGTH_SHORT).show()
     }
 
+    fun launchAllAssigned() {
+        if (!Settings.canDrawOverlays(context)) {
+            AutoMateHostBridge.openOverlaySettings(context)
+            return
+        }
+        val started = AutoMateMultiRunner.startAll()
+        scope.launch {
+            snackbarHostState.showSnackbar(
+                message = if (started > 0) {
+                    "Đã bắt đầu chạy $started máy, mỗi máy macro riêng của nó " +
+                        "(tối đa ${AutoMateMultiRunner.MAX_INSTANCES} máy cùng lúc)"
+                } else {
+                    "Không máy nào sẵn sàng — kiểm tra máy đã gán macro chưa"
+                },
+                duration = SnackbarDuration.Short
+            )
+        }
+        if (started > 0) {
+            activity?.moveTaskToBack(true)
+        }
+    }
+
+    val assignRegionCandidate = selectedRegionId
+    if (showAssignPicker && assignRegionCandidate != null) {
+        val assignRegion = assignRegionCandidate
+        AlertDialog(
+            onDismissRequest = { showAssignPicker = false },
+            title = { Text("Gán macro cho máy $assignRegion") },
+            text = {
+                Column {
+                    Text("Máy này sẽ chạy macro được gán mỗi khi bấm Chạy tất cả máy:")
+                    allMacros.filter { it.isEnabled }.forEach { macro ->
+                        TextButton(onClick = {
+                            AutoMateRegionAssignments.shared(context).assign(assignRegion, macro.id)
+                            assignmentSnapshot =
+                                AutoMateRegionAssignments.shared(context).snapshot()
+                            showAssignPicker = false
+                        }) {
+                            Text(macro.name)
+                        }
+                    }
+                    if (allMacros.none { it.isEnabled }) {
+                        Text("Chưa có macro nào")
+                    }
+                    if (assignmentSnapshot[assignRegion] != null) {
+                        TextButton(onClick = {
+                            AutoMateRegionAssignments.shared(context).clear(assignRegion)
+                            assignmentSnapshot =
+                                AutoMateRegionAssignments.shared(context).snapshot()
+                            showAssignPicker = false
+                        }) {
+                            Text("Bỏ gán")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAssignPicker = false }) { Text("Đóng") }
+            }
+        )
+    }
+
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val dest = navBackStackEntry?.destination
     val isMainTab = dest == null ||
@@ -396,12 +566,34 @@ private fun AutoMateStudioContent(onExitStudio: () -> Unit) {
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             if (isMainTab) {
-                TargetDisplayBar(
-                    activeRegions = activeRegions,
-                    selectedRegionId = selectedRegionId,
-                    onSelectRegion = { VirtualDisplayTargetManager.selectRegion(it) },
-                    onRefresh = { VirtualDisplayTargetManager.refreshActiveRegions(context) }
-                )
+                Column {
+                    TargetDisplayBar(
+                        activeRegions = activeRegions,
+                        selectedRegionId = selectedRegionId,
+                        onSelectRegion = { VirtualDisplayTargetManager.selectRegion(it) },
+                        onRefresh = { VirtualDisplayTargetManager.refreshActiveRegions(context) }
+                    )
+                    val selectedRegion = selectedRegionId
+                    if (selectedRegion != null) {
+                        val assignedId = assignmentSnapshot[selectedRegion]
+                        MultiInstanceBar(
+                            statuses = multiStatuses,
+                            selectedRegionId = selectedRegion,
+                            assignedMacroName = allMacros.firstOrNull { it.id == assignedId }?.name
+                                ?: assignedId,
+                            onAssign = {
+                                loadMacros()
+                                showAssignPicker = true
+                            },
+                            onRunRegion = {
+                                AutoMateMultiRunner.start(selectedRegion)
+                            },
+                            onRunAll = { launchAllAssigned() },
+                            onStopAll = { AutoMateMultiRunner.stopAll() },
+                            onStopRegion = { AutoMateMultiRunner.stop(it) }
+                        )
+                    }
+                }
             }
         },
         bottomBar = {

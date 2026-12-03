@@ -24,26 +24,43 @@ import java.util.concurrent.atomic.AtomicInteger
 class VirtualDisplayScreenCaptureProvider : ScreenCaptureProvider {
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val captureExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "AutoMate-VDCapture").apply { isDaemon = true }
-    }
-    private val bufferLock = Any()
-    private var reusableBuffer: ByteBuffer? = null
+
+    /**
+     * Multi-instance capture plumbing: one single-thread executor and one
+     * reusable frame buffer PER REGION. Concurrent instances on different
+     * regions therefore never share a buffer (which would corrupt frames)
+     * and never serialize behind each other's captures; captures for the
+     * same region stay sequential, as a single engine issues them in order.
+     */
+    private val executors = java.util.concurrent.ConcurrentHashMap<Int, java.util.concurrent.ExecutorService>()
+    private val buffers = java.util.concurrent.ConcurrentHashMap<Int, ByteBuffer>()
+    private val bufferLocks = java.util.concurrent.ConcurrentHashMap<Int, Any>()
     private var copyThread: HandlerThread? = null
     private var copyHandler: Handler? = null
 
+    private fun executorFor(regionId: Int): java.util.concurrent.ExecutorService =
+        executors.getOrPut(regionId) {
+            Executors.newSingleThreadExecutor { runnable ->
+                Thread(runnable, "AutoMate-VDCapture-$regionId").apply { isDaemon = true }
+            }
+        }
+
+    private fun bufferLockFor(regionId: Int): Any = bufferLocks.getOrPut(regionId) { Any() }
+
     override fun isCaptureActive(): Boolean {
-        return VirtualDisplayTargetManager.hasLiveVirtualDisplayTarget()
+        return VirtualDisplayTargetManager.hasLiveEffectiveTarget()
     }
 
     override fun captureScreenshot(callback: (Bitmap?) -> Unit) {
-        val session = VirtualDisplayTargetManager.getActiveSession()
+        // Bound instance region wins; unbound (single-run) falls back to the
+        // Studio's selected region — see VirtualDisplayTargetManager.effectiveSession.
+        val session = VirtualDisplayTargetManager.effectiveSession()
         if (session == null) {
             postCallback(callback, null)
             return
         }
 
-        captureExecutor.execute {
+        executorFor(session.regionId).execute {
             val bitmap = try {
                 captureSessionBitmap(session)
             } catch (t: Throwable) {
@@ -62,13 +79,13 @@ class VirtualDisplayScreenCaptureProvider : ScreenCaptureProvider {
         if (session.isShellBacked && session.supportsOffscreenFrameGrab()) {
             VirtualDisplayTargetManager.pulseOffscreenCapture(session)
             val byteCount = session.width * session.height * 4
-            val buffer = synchronized(bufferLock) {
-                val existing = reusableBuffer
+            val buffer = synchronized(bufferLockFor(session.regionId)) {
+                val existing = buffers[session.regionId]
                 if (existing != null && existing.capacity() >= byteCount) {
                     existing.clear()
                     existing
                 } else {
-                    ByteBuffer.allocateDirect(byteCount).also { reusableBuffer = it }
+                    ByteBuffer.allocateDirect(byteCount).also { buffers[session.regionId] = it }
                 }
             }
             var grabbed = session.grabLatestRgbaFrame(buffer)

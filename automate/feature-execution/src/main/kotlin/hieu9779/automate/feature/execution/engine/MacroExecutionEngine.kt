@@ -8,6 +8,7 @@ import hieu9779.automate.core.domain.executor.ActionExecutor
 import hieu9779.automate.core.domain.executor.ConditionEvaluator
 import hieu9779.automate.core.domain.executor.ExecutionContext
 import hieu9779.automate.core.domain.executor.MacroEngine
+import hieu9779.automate.core.domain.executor.RegionCoroutineContext
 import hieu9779.automate.core.domain.model.*
 import hieu9779.automate.core.domain.repository.ExecutionFailureLogger
 import hieu9779.automate.core.domain.repository.ExecutionRecordRepository
@@ -48,10 +49,22 @@ class MacroExecutionEngine(
     private val executionFailureLogger: ExecutionFailureLogger? = null,
     private val screenshotProvider: ScreenshotProvider? = null,
     private val tableProgressCallback: TableProgressCallback? = null,
-    private val analyticsTracker: AnalyticsTracker? = null
+    private val analyticsTracker: AnalyticsTracker? = null,
+    /**
+     * Multi-instance support: when non-null, this engine instance is bound to
+     * that Ant Container Virtual Display region for its whole run. The binding
+     * is carried in this engine's own coroutine scope (and by the caller's
+     * launch context) so capture/gesture layers route to this region even if
+     * the Studio's selected region changes mid-run. Engines are created per
+     * instance (Koin factory), so per-run fields below are never shared.
+     */
+    val boundRegionId: Int? = null
 ) : MacroEngine {
-    
-    private var executionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val regionContext: kotlin.coroutines.CoroutineContext =
+        boundRegionId?.let { RegionCoroutineContext(it) } ?: kotlin.coroutines.EmptyCoroutineContext
+
+    private var executionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + regionContext)
     
     private val _executionState = MutableStateFlow<ExecutionState>(ExecutionState.Idle)
     override val executionState: StateFlow<ExecutionState> = _executionState.asStateFlow()
@@ -135,7 +148,7 @@ class MacroExecutionEngine(
         isSubMacro: Boolean, 
         runtimeVariables: Map<String, String> = emptyMap()
     ): MacroExecutionResult {
-        Timber.i("EXEC: Starting '${macro.name}' (${macro.actions.size} actions)")
+        Timber.i("EXEC: Starting '${macro.name}' (${macro.actions.size} actions) region=${boundRegionId ?: "main"}")
         
         val actionResults = mutableListOf<ActionResult>()
         var currentActionIndex = 0
@@ -259,7 +272,8 @@ class MacroExecutionEngine(
         return ExecutionContext(
             initialVariables = mergedVariables,
             sourceScreenWidth = sourceScreenWidth,
-            sourceScreenHeight = sourceScreenHeight
+            sourceScreenHeight = sourceScreenHeight,
+            regionId = boundRegionId
         )
     }
     
@@ -1099,7 +1113,7 @@ class MacroExecutionEngine(
         
         // 4. Cancel entire scope and recreate for next execution
         executionScope.cancel()
-        executionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        executionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + regionContext)
         
         // 5. Update state
         _executionState.value = ExecutionState.Idle

@@ -18,6 +18,11 @@ import kotlin.math.roundToInt
  * Dispatches AutoMate gestures directly into the targeted Virtual Display using
  * [VirtualDisplayTouchBridge.Client] (when visible) and [LocalAdbClient] `-d <displayId>`
  * (when minimized / offscreen fallback).
+ *
+ * The target session is resolved per call via
+ * [VirtualDisplayTargetManager.effectiveSession]: a multi-instance run bound
+ * to a region always gestures into ITS region, regardless of the Studio's
+ * currently selected region; unbound runs keep the legacy selected target.
  */
 class VirtualDisplayGestureDispatcher(
     private val context: Context
@@ -88,7 +93,7 @@ class VirtualDisplayGestureDispatcher(
     }
 
     override suspend fun isAvailable(): Boolean {
-        val session = VirtualDisplayTargetManager.getActiveSession() ?: return false
+        val session = VirtualDisplayTargetManager.effectiveSession() ?: return false
         val bridge = VirtualDisplayAutoMateAccess.getTouchBridge(session.regionId)
         if (bridge != null && bridge.isConnected) {
             return true
@@ -101,7 +106,7 @@ class VirtualDisplayGestureDispatcher(
     }
 
     override suspend fun tap(x: Int, y: Int, durationMs: Long): Boolean {
-        val session = VirtualDisplayTargetManager.getActiveSession() ?: return false
+        val session = VirtualDisplayTargetManager.effectiveSession() ?: return false
         val (vx, vy) = clampPoint(x, y, session)
         val (rx, ry) = normalizePoint(vx.toFloat(), vy.toFloat(), session)
         val hold = durationMs.coerceIn(15L, 5_000L)
@@ -147,7 +152,7 @@ class VirtualDisplayGestureDispatcher(
         endY: Int,
         durationMs: Long
     ): Boolean {
-        val session = VirtualDisplayTargetManager.getActiveSession() ?: return false
+        val session = VirtualDisplayTargetManager.effectiveSession() ?: return false
         val minimized = VirtualDisplayAutoMateAccess.isWindowMinimized(session.regionId)
         val bridge = VirtualDisplayAutoMateAccess.getTouchBridge(session.regionId)
         val adbConnected = LocalAdbClient.getInstance().isConnected()
@@ -170,7 +175,7 @@ class VirtualDisplayGestureDispatcher(
     }
 
     override suspend fun back(): Boolean {
-        val session = VirtualDisplayTargetManager.getActiveSession() ?: return false
+        val session = VirtualDisplayTargetManager.effectiveSession() ?: return false
         val bridge = VirtualDisplayAutoMateAccess.getTouchBridge(session.regionId)
         if (bridge != null && bridge.isConnected) {
             return bridge.sendKeyEvent(KeyEvent.KEYCODE_BACK)
@@ -187,7 +192,7 @@ class VirtualDisplayGestureDispatcher(
         if (waypoints.size < 2) {
             return false
         }
-        val session = VirtualDisplayTargetManager.getActiveSession() ?: return false
+        val session = VirtualDisplayTargetManager.effectiveSession() ?: return false
         val bridge = VirtualDisplayAutoMateAccess.getTouchBridge(session.regionId)
         val minimized = VirtualDisplayAutoMateAccess.isWindowMinimized(session.regionId)
         val adbConnected = LocalAdbClient.getInstance().isConnected()
@@ -239,7 +244,7 @@ class VirtualDisplayGestureDispatcher(
     }
 
     override suspend fun pasteFromClipboard(text: String): Boolean {
-        val session = VirtualDisplayTargetManager.getActiveSession() ?: return false
+        val session = VirtualDisplayTargetManager.effectiveSession() ?: return false
         try {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             clipboard?.setPrimaryClip(ClipData.newPlainText("automate_text", text))
