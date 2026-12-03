@@ -42,14 +42,20 @@ import vn.antcontainer.LaunchDiagnostics
  *   deduplicated across overlapping screens by same-size NCC against
  *   the already-saved crops (conf >= 0.90 = same quest); seq is the
  *   panel traversal order.
- * - mode=run: the top-down run skeleton (DESIGN 2.3). Walks the panel
- *   from the top: CLAIM rows are tapped FOR REAL (a claimed quest
+ * - mode=run: the top-down run (DESIGN 2.3). Walks the panel from
+ *   the top: CLAIM rows are tapped FOR REAL (a claimed quest
  *   leaves/sinks and the list pushes up, so a log-only dry run could
  *   never validate the flow) — after each claim the pass restarts on a
- *   fresh frame and points are re-read to verify. GO rows are log-only
- *   this phase (TARGET-FOUND for the five M2 target quests, "pass" for
- *   the rest); handlers land next phase. Navigation taps and scroll
- *   swipes are the only other inputs.
+ *   fresh frame and points are re-read to verify. GO rows whose quest
+ *   has an implemented handler (M2 phase B: worship, hatch — see
+ *   [QuestHandlers]) are executed FOR REAL: tap "Tới", run the
+ *   handler on the destination screen, return to the panel, restart
+ *   the pass so the claim path takes the completed quest. Remaining
+ *   GO rows are log-only (TARGET-FOUND for the five M2 target quests,
+ *   "pass" for the rest). The optional string extra "only"
+ *   (comma-separated catalog keys) restricts which handlers may run
+ *   this pass, for staged live tests; default is all implemented
+ *   handlers.
  * - mode=probe: navigate to the Daily panel with the same flow as
  *   harvest, capture one frame and save two narrow crops of the points
  *   line area into getExternalFilesDir/antauto/frames/ (probe_a.png at
@@ -67,11 +73,12 @@ class AntAutoScanActivity : Activity() {
         super.onCreate(savedInstanceState)
         val region = intent?.getIntExtra(EXTRA_REGION, 1) ?: 1
         val mode = intent?.getStringExtra(EXTRA_MODE) ?: MODE_SCAN
-        Thread({ run(region, mode) }, "AntAutoScan").start()
+        val only = intent?.getStringExtra(EXTRA_ONLY)
+        Thread({ run(region, mode, only) }, "AntAutoScan").start()
         finish()
     }
 
-    private fun run(region: Int, mode: String) {
+    private fun run(region: Int, mode: String, only: String?) {
         var summary = "mode=$mode region=$region"
         val log: (String) -> Unit = { message -> Log.i(TAG, message) }
         val driver = AntAutoDriver(region, log)
@@ -84,7 +91,7 @@ class AntAutoScanActivity : Activity() {
                 MODE_DUMP -> runDump(driver, engine, store, log)
                 MODE_HARVEST -> runHarvest(driver, engine, store, log)
                 MODE_PROBE -> runProbe(driver, store, log)
-                MODE_RUN -> runRun(driver, engine, log)
+                MODE_RUN -> runRun(driver, engine, store, log, only)
                 MODE_SCAN -> {
                     val report = engine.scan()
                     "scan region=$region ${report.summaryLine()}"
@@ -479,14 +486,14 @@ class AntAutoScanActivity : Activity() {
             "claimSaved=$claimSaved rowTitles=$rtSeq files=${written.size} tplDir=${tplDir.absolutePath}"
     }
 
-    // -- run (top-down skeleton, M2 phase A) --------------------------------------
+    // -- run (top-down, M2) --------------------------------------------------------
 
     /**
-     * The top-down run loop (DESIGN 2.3) with REAL claim taps and
-     * log-only GO rows.
+     * The top-down run loop (DESIGN 2.3) with REAL claim taps and,
+     * since M2 phase B, REAL quest handlers.
      *
-     * Why claims are real already: in the game a claimed quest leaves
-     * or sinks and the rows below push up, so a log-only dry run never
+     * Why claims are real: in the game a claimed quest leaves or
+     * sinks and the rows below push up, so a log-only dry run never
      * changes the list state and cannot validate the flow. Claiming a
      * completed quest is always the desired action, so CLAIM rows are
      * tapped for real: tap the gold band's center, wait, then RE-READ
@@ -496,11 +503,23 @@ class AntAutoScanActivity : Activity() {
      * A button that survives gets ONE retry, then a warning, and the
      * row is left alone for the rest of the run.
      *
-     * GO rows are only logged (handlers land next phase): TARGET-FOUND
-     * for the five M2 target quests, "pass" otherwise. Rows already
-     * logged in the current pass are tracked by titleId and not
-     * re-logged; the passed-set resets after any claim or scroll, so
-     * each fresh view is judged on what it actually shows.
+     * GO rows whose quest has an implemented handler ([QuestHandlers])
+     * and is allowed by the "only" extra run FOR REAL, top-down: tap
+     * the row's "Tới" button (the game's own navigation), wait for
+     * the destination screen, run the handler, then return to the
+     * panel via [DailyScanEngine.returnToPanel] and restart the pass
+     * on a fresh frame — when the quest completed, its row now shows
+     * CLAIM and the claim path above takes it and verifies the points
+     * increase. Each handler result is logged as
+     * "HANDLER <key> result=<status> note=<note>". A handler that
+     * FAILS twice is marked failed for the rest of the run (the
+     * Python 2-strike) and its row is passed over from then on; a
+     * handler that returned done is not re-run. Remaining GO rows are
+     * log-only: TARGET-FOUND for the five M2 target quests, "pass"
+     * otherwise. Rows already logged in the current pass are tracked
+     * by titleId and not re-logged; the passed-set resets after any
+     * claim, handler run or scroll, so each fresh view is judged on
+     * what it actually shows.
      *
      * The pass ends at the list bottom (two consecutive stationary
      * scrolls, or two consecutive scrolls revealing no new rows), the
@@ -511,13 +530,23 @@ class AntAutoScanActivity : Activity() {
     private fun runRun(
         driver: AntAutoDriver,
         engine: DailyScanEngine,
-        log: (String) -> Unit
+        store: TemplateStore,
+        log: (String) -> Unit,
+        onlyRaw: String?
     ): String {
         val region = driver.regionId
         if (!driver.ensureGameRunning()) {
             log("run aborted: no live session for region $region")
             return "run region=$region aborted=no-session claims=0"
         }
+        // "only" extra: comma-separated catalog keys allowed to run
+        // their handlers this pass (staged live tests). Null = all
+        // implemented handlers.
+        val onlySet: Set<String>? = onlyRaw
+            ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet()
+        val allowedHandlers: Set<String> =
+            QuestHandlers.IMPLEMENTED.filter { onlySet == null || it in onlySet }.toSet()
+        log("run: implemented handlers=${QuestHandlers.IMPLEMENTED} only=${onlySet ?: "all"} -> allowed=$allowedHandlers")
         val startMs = SystemClock.elapsedRealtime()
         var claims = 0
         var iterations = 0
@@ -526,13 +555,22 @@ class AntAutoScanActivity : Activity() {
         val rowsSeen = LinkedHashSet<Int>()
         val targetsFound = LinkedHashSet<String>()
         val claimAttempts = HashMap<String, Int>()
+        // Handler bookkeeping for the whole run: attempts and failures
+        // per quest key, the last result per key (for the summary),
+        // keys whose handler failed twice (dead for this run) and keys
+        // whose handler already returned done (never re-run).
+        val handlerAttempts = HashMap<String, Int>()
+        val handlerFails = HashMap<String, Int>()
+        val handlerResults = LinkedHashMap<String, String>()
+        val handlerDead = HashSet<String>()
+        val handlerDone = HashSet<String>()
         var aborted: String? = null
         try {
             var img = engine.openDailyPanel()
             val (pts0, _) = engine.readPoints(img)
             pointsStart = pts0
             pointsNow = pts0
-            log("run: panel open, points=${pts0 ?: "?"} — top-down pass begins (claims REAL, GO rows log-only)")
+            log("run: panel open, points=${pts0 ?: "?"} — top-down pass begins (claims REAL, handlers REAL for allowed=$allowedHandlers)")
             val passed = HashSet<String>()
             var stillStreak = 0
             var noNewStreak = 0
@@ -550,6 +588,7 @@ class AntAutoScanActivity : Activity() {
                 val rows = engine.identifyRows(img)
                 log("run pass $iterations: ${rows.size} visible row(s)")
                 var claimedThisPass = false
+                var handledThisPass = false
                 for (row in rows) {
                     val seq = row.titleSeq
                     if (seq != null) rowsSeen.add(seq)
@@ -611,7 +650,84 @@ class AntAutoScanActivity : Activity() {
                         claimedThisPass = true
                         break // restart the pass on the fresh frame
                     }
-                    // GO row: log-only this phase.
+                    // GO row with an implemented handler: run it for
+                    // real (unless excluded by "only", already done,
+                    // or dead from two failures). The handler branch
+                    // breaks out of the row loop and restarts the pass
+                    // on a fresh frame, like a claim does.
+                    val handler = key?.let { QuestHandlers.handlerFor(it) }
+                    if (key != null && handler != null) {
+                        if (key !in allowedHandlers) {
+                            if (passKey !in passed) {
+                                passed.add(passKey)
+                                log("pass seq=${seq ?: "?"} quest=$key kind=go (handler implemented but excluded by only=[${onlySet?.joinToString(",")}])")
+                            }
+                            continue
+                        }
+                        if (key in handlerDead) {
+                            if (passKey !in passed) {
+                                passed.add(passKey)
+                                log("pass seq=${seq ?: "?"} quest=$key kind=go (handler failed twice — left alone for the rest of the run)")
+                            }
+                            continue
+                        }
+                        if (key in handlerDone) {
+                            if (passKey !in passed) {
+                                passed.add(passKey)
+                                log("pass seq=${seq ?: "?"} quest=$key kind=go (handler done — row not yet showing claim)")
+                            }
+                            continue
+                        }
+                        val reward = engine.questRewardFor(key)
+                        log(
+                            "run: GO quest=$key seq=${seq ?: "?"} reward=${reward ?: "?"} — tapping Tới at " +
+                                "(${row.centerX},${row.centerY}); handler starts after ${RUN_GO_WAIT_MS}ms"
+                        )
+                        driver.tap(row.centerX, row.centerY)
+                        SystemClock.sleep(RUN_GO_WAIT_MS)
+                        val ctx = QuestHandlerContext(driver, engine, store, log)
+                        val result = try {
+                            handler(ctx)
+                        } catch (error: AutoInterlockException) {
+                            // Safety stop: never swallow an interlock trip.
+                            throw error
+                        } catch (error: Throwable) {
+                            QuestHandlers.Result(
+                                "failed",
+                                "handler threw ${error.javaClass.simpleName}: ${error.message}"
+                            )
+                        }
+                        log("HANDLER $key result=${result.status} note=${result.note}")
+                        val attempts = (handlerAttempts[key] ?: 0) + 1
+                        handlerAttempts[key] = attempts
+                        handlerResults[key] = result.status
+                        if (result.status == "done") {
+                            handlerDone.add(key)
+                        }
+                        if (result.status == "failed") {
+                            val fails = (handlerFails[key] ?: 0) + 1
+                            handlerFails[key] = fails
+                            if (fails >= 2) {
+                                handlerDead.add(key)
+                                log("run: handler $key failed twice (attempts=$attempts) — marked failed for the rest of the run")
+                            }
+                        }
+                        // Back to the daily panel, then restart the
+                        // pass on a fresh frame: if the quest
+                        // completed, its row now shows CLAIM and the
+                        // claim path takes it (verifying the points).
+                        val backOk = engine.returnToPanel()
+                        log("run: returnToPanel after handler $key -> $backOk")
+                        if (!backOk) {
+                            log("run: WARNING panel not restored after handler $key — continuing cautiously on the current frame")
+                        }
+                        img = driver.shot()
+                        val (ptsAfter, _) = engine.readPoints(img)
+                        if (ptsAfter != null) pointsNow = ptsAfter
+                        handledThisPass = true
+                        break // restart the pass on the fresh frame
+                    }
+                    // GO row without a handler: log-only.
                     if (passKey in passed) continue
                     passed.add(passKey)
                     if (key != null && key in QuestCatalog.M2_TARGETS) {
@@ -621,7 +737,7 @@ class AntAutoScanActivity : Activity() {
                         log("pass seq=${seq ?: "?"} quest=${key ?: "unknown"} kind=${row.kind}")
                     }
                 }
-                if (claimedThisPass) {
+                if (claimedThisPass || handledThisPass) {
                     passed.clear()
                     stillStreak = 0
                     noNewStreak = 0
@@ -670,9 +786,10 @@ class AntAutoScanActivity : Activity() {
         } finally {
             engine.closePanel()
         }
+        val handlerSummary = handlerResults.entries.joinToString(",") { "${it.key}:${it.value}" }
         return "run region=$region points=${pointsStart ?: "?"}->${pointsNow ?: "?"} " +
             "rowsSeen=${rowsSeen.size} targetsFound=[${targetsFound.joinToString(",")}] " +
-            "claims=$claims iterations=$iterations" +
+            "claims=$claims handlers=[$handlerSummary] iterations=$iterations" +
             (aborted?.let { " aborted=$it" } ?: "")
     }
 
@@ -889,20 +1006,26 @@ class AntAutoScanActivity : Activity() {
         private const val TAG = "AntAutoScan"
         private const val EXTRA_REGION = "region"
         private const val EXTRA_MODE = "mode"
+        private const val EXTRA_ONLY = "only"
         private const val MODE_SCAN = "scan"
         private const val MODE_DUMP = "dump"
         private const val MODE_HARVEST = "harvest"
         private const val MODE_PROBE = "probe"
         private const val MODE_RUN = "run"
 
-        // Run skeleton caps (M2 phase A): the pass is bounded in both
-        // iterations and wall time; a claim gets at most 2 taps total
-        // per row for the whole run.
+        // Run caps: the pass is bounded in both iterations and wall
+        // time; a claim gets at most 2 taps total per row for the
+        // whole run; a handler that fails twice is dead for the run.
         private const val RUN_MAX_ITERATIONS = 40
         private const val RUN_MAX_MS = 20 * 60 * 1000L
         private const val RUN_MAX_CLAIM_ATTEMPTS = 2
         private const val RUN_CLAIM_WAIT_MS = 1_200L
         private const val RUN_SETTLE_MS = 1_600L
+
+        // Wait between tapping a quest's "Tới" button and invoking its
+        // handler — the Python goto() used wait=3.5 after the Go tap
+        // for the destination screen to load.
+        private const val RUN_GO_WAIT_MS = 3_500L
 
         // Harvest v2 row-title dedup: same-size NCC at or above this
         // against an already-saved crop means the same quest.

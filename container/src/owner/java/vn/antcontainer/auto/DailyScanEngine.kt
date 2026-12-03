@@ -69,6 +69,13 @@ import hieu9779.automate.core.detection.model.GrayImage
  * templates (templates_vn/rowtitles/rt_<seq>.png); the seq maps to a
  * catalog quest via [QuestCatalog] (verified screen-1 prefix only —
  * the catalog file order is alphabetical, NOT panel order).
+ *
+ * Phase I (M2 phase B): the engine gains [returnToPanel] — the way
+ * back from a quest handler's destination screen to the verified
+ * daily panel (back-arrow taps until the anchors verify, full
+ * [openDailyPanel] as fallback). The handlers themselves live in
+ * QuestHandlers.kt; the run loop in AntAutoScanActivity wires Go
+ * taps, handlers, panel return and the claim path together.
  */
 class DailyScanEngine(
     private val driver: AntDriver,
@@ -311,6 +318,59 @@ class DailyScanEngine(
             log(if (isPanelOpen(gray)) "closePanel: panel STILL open after $taps arrow taps + 1 Back" else "closePanel: panel closed")
         } catch (error: Throwable) {
             log("closePanel: stopped (${error.javaClass.simpleName}: ${error.message})")
+        }
+    }
+
+    /**
+     * Returns to the Daily Quest panel from wherever a quest handler
+     * left the game (M2 phase B; the Python handlers' back_to_panel,
+     * which was open_daily_panel, split into a cheap path and the full
+     * flow). If the panel already verifies, done. Otherwise tap the
+     * panel back-arrow position (48,50) up to [RETURN_MAX_BACK_TAPS]
+     * times, checking the anchors after each tap and stopping early
+     * when a tap changes nothing — a root screen (nest), where more
+     * back taps could only open unrelated UI. Last resort is the full
+     * [openDailyPanel] flow (quests button / Daily tab). Returns
+     * whether the panel verifies open at the end. Interlock refusals
+     * from the driver propagate to the caller.
+     */
+    fun returnToPanel(): Boolean {
+        loadTemplates()
+        var img = driver.shot()
+        noteFrame(img)
+        var gray = AutoVision.toGray(img)
+        if (isPanelOpen(gray)) {
+            log("returnToPanel: panel already open")
+            return true
+        }
+        val (ax, ay) = backArrow(gray.width)
+        var taps = 0
+        while (taps < RETURN_MAX_BACK_TAPS) {
+            val prevGray = gray
+            log("returnToPanel: back-arrow tap ${taps + 1}/$RETURN_MAX_BACK_TAPS at ($ax,$ay)")
+            driver.tap(ax, ay)
+            taps++
+            SystemClock.sleep(BACK_WAIT_MS)
+            img = driver.shot()
+            noteFrame(img)
+            gray = AutoVision.toGray(img)
+            if (isPanelOpen(gray)) {
+                log("returnToPanel: panel open after $taps back tap(s)")
+                return true
+            }
+            if (stationary(prevGray, gray)) {
+                log("returnToPanel: back tap changed nothing (root screen) — falling back to openDailyPanel")
+                break
+            }
+        }
+        return try {
+            openDailyPanel()
+            val open = isPanelOpen(AutoVision.toGray(driver.shot()))
+            log("returnToPanel: openDailyPanel fallback -> panelOpen=$open")
+            open
+        } catch (error: Throwable) {
+            log("returnToPanel: reopen failed (${error.javaClass.simpleName}: ${error.message})")
+            false
         }
     }
 
@@ -964,6 +1024,9 @@ class DailyScanEngine(
         private const val TAB_WAIT_MS = 2_500L
         private const val BACK_WAIT_MS = 2_000L
         private const val SETTLE_MS = 1_600L
+
+        /** Back-arrow taps returnToPanel tries before the full reopen flow. */
+        private const val RETURN_MAX_BACK_TAPS = 4
 
         private fun fmt(v: Float): String = String.format(java.util.Locale.US, "%.3f", v)
     }
