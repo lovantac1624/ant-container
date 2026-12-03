@@ -31,6 +31,12 @@ import vn.antcontainer.LaunchDiagnostics
  *   row-title crops from every panel frame. The only taps are the panel
  *   back arrow, the bottom-bar quests button and the Daily tab — a quest
  *   row button is NEVER tapped.
+ * - mode=probe: navigate to the Daily panel with the same flow as
+ *   harvest, capture one frame and save two narrow crops of the points
+ *   line area into getExternalFilesDir/antauto/frames/ (probe_a.png at
+ *   (0,350,400,55), probe_b.png at (0,405,400,55)) — the harvested
+ *   pts_label_vn crop turned out to be the chest-milestone row, so these
+ *   probes locate the real "Điểm N.Vụ Hằng Ngày: N" line. No other taps.
  *
  * Trigger (host phone, region running):
  *   adb shell am start -n vn.antcontainer.experimental/vn.antcontainer.auto.AntAutoScanActivity
@@ -58,12 +64,13 @@ class AntAutoScanActivity : Activity() {
             summary = when (mode) {
                 MODE_DUMP -> runDump(driver, engine, store, log)
                 MODE_HARVEST -> runHarvest(driver, engine, store, log)
+                MODE_PROBE -> runProbe(driver, store, log)
                 MODE_SCAN -> {
                     val report = engine.scan()
                     "scan region=$region ${report.summaryLine()}"
                 }
                 else -> {
-                    log("unknown mode '$mode' — expected '$MODE_SCAN', '$MODE_DUMP' or '$MODE_HARVEST'")
+                    log("unknown mode '$mode' — expected '$MODE_SCAN', '$MODE_DUMP', '$MODE_HARVEST' or '$MODE_PROBE'")
                     "unknown mode=$mode region=$region"
                 }
             }
@@ -145,6 +152,89 @@ class AntAutoScanActivity : Activity() {
         }
         engine.closePanel()
         return "dump region=${driver.regionId} saved=${saved.size} scrolls=$scrolls dir=${dir.absolutePath}"
+    }
+
+    // -- probe -------------------------------------------------------------------
+
+    /**
+     * Points-line probe: navigate to the Daily panel with the exact same
+     * flow as harvest (back-arrow taps x2, quests tap, Daily tab tap, same
+     * waits), capture one frame and save two narrow crops of the strip
+     * between the chest-milestone row (y~308..352) and the first quest row
+     * (button at y~440) into the frames dir: probe_a.png (0,350,400,55)
+     * and probe_b.png (0,405,400,55). No other taps, ever.
+     */
+    private fun runProbe(
+        driver: AntAutoDriver,
+        store: TemplateStore,
+        log: (String) -> Unit
+    ): String {
+        val framesDir = store.framesDir
+        framesDir.mkdirs()
+        var saved = 0
+
+        fun cropSave(src: Bitmap, name: String, x: Int, y: Int, w: Int, h: Int) {
+            val cx = x.coerceIn(0, maxOf(0, src.width - 1))
+            val cy = y.coerceIn(0, maxOf(0, src.height - 1))
+            val cw = w.coerceAtMost(src.width - cx)
+            val ch = h.coerceAtMost(src.height - cy)
+            if (cw <= 0 || ch <= 0) {
+                log("probe crop $name: rect ($x,$y ${w}x$h) outside frame ${src.width}x${src.height} — skipped")
+                return
+            }
+            if (cx != x || cy != y || cw != w || ch != h) {
+                log("probe crop $name: rect clamped to ($cx,$cy ${cw}x$ch)")
+            }
+            val crop = Bitmap.createBitmap(src, cx, cy, cw, ch)
+            val file = savePng(crop, framesDir, name)
+            crop.recycle()
+            saved++
+            log("probe saved ${file.absolutePath} (${cw}x$ch, ${file.length()} bytes)")
+        }
+
+        if (!driver.ensureGameRunning()) {
+            log("probe aborted: no live session for region ${driver.regionId}")
+            return "probe region=${driver.regionId} aborted=no-session saved=0"
+        }
+
+        var img = driver.shot()
+        val w = img.width
+        val h = img.height
+        log("probe start: frame ${w}x$h hash=${frameHash(img)}")
+
+        // 1. Back to the nest: two taps on the panel back-arrow position
+        // (same flow and waits as harvest).
+        val bx = 48 * w / 720
+        val by = 50
+        for (i in 1..2) {
+            log("probe: back-arrow tap $i at ($bx,$by)")
+            driver.tap(bx, by)
+            SystemClock.sleep(HARVEST_BACK_WAIT_MS)
+        }
+        img = driver.shot()
+        log("probe: after back taps hash=${frameHash(img)}")
+
+        // 2. Open the panel: quests button, then the Daily tab.
+        val qx = 283 * w / 720
+        val qy = h - 35
+        log("probe: quests tap at ($qx,$qy)")
+        driver.tap(qx, qy)
+        SystemClock.sleep(HARVEST_OPEN_WAIT_MS)
+        val tx = 326 * w / 720
+        val ty = 89
+        log("probe: daily tab tap at ($tx,$ty)")
+        driver.tap(tx, ty)
+        SystemClock.sleep(HARVEST_TAB_WAIT_MS)
+
+        // 3. One panel frame — copy it: the driver reuses its frame bitmap.
+        img = driver.shot()
+        val panel = img.copy(Bitmap.Config.ARGB_8888, false)
+        log("probe: panel frame ${panel.width}x${panel.height} hash=${frameHash(panel)}")
+        cropSave(panel, "probe_a.png", PROBE_A_X, PROBE_A_Y, PROBE_W, PROBE_H)
+        cropSave(panel, "probe_b.png", PROBE_B_X, PROBE_B_Y, PROBE_W, PROBE_H)
+        panel.recycle()
+
+        return "probe region=${driver.regionId} saved=$saved"
     }
 
     // -- harvest -----------------------------------------------------------------
@@ -519,6 +609,17 @@ class AntAutoScanActivity : Activity() {
         private const val MODE_SCAN = "scan"
         private const val MODE_DUMP = "dump"
         private const val MODE_HARVEST = "harvest"
+        private const val MODE_PROBE = "probe"
+
+        // Points-line probe crops (720x1600 frame measurements): the strip
+        // between the chest-milestone row (y~308..352) and the first quest
+        // row, left half where the "Điểm N.Vụ Hằng Ngày: N" label sits.
+        private const val PROBE_A_X = 0
+        private const val PROBE_A_Y = 350
+        private const val PROBE_B_X = 0
+        private const val PROBE_B_Y = 405
+        private const val PROBE_W = 400
+        private const val PROBE_H = 55
         private const val MAX_DUMP_SCROLLS = 12
         private const val SETTLE_MS = 1_600L
 
