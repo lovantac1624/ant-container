@@ -280,6 +280,7 @@ public final class RegionFullscreenActivity extends Activity
                 this,
                 regionId,
                 this::updateAutoMateUi);
+        autoMateController.setPanelContainer(binding.rfAutoMateOverlay);
         xepGachController = new VirtualDisplayXepGachController(
                 this,
                 regionId,
@@ -534,7 +535,7 @@ public final class RegionFullscreenActivity extends Activity
     }
 
     public void toggleAutoMate() {
-        if (autoMateController != null) autoMateController.toggle();
+        if (autoMateController != null) autoMateController.togglePanel();
     }
 
     /** Opens the AutoMate Studio pinned to this activity's region. */
@@ -636,6 +637,7 @@ public final class RegionFullscreenActivity extends Activity
                 this,
                 regionId,
                 this::updateAutoMateUi);
+        autoMateController.setPanelContainer(binding.rfAutoMateOverlay);
         xepGachController = new VirtualDisplayXepGachController(
                 this,
                 regionId,

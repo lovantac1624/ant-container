@@ -1,6 +1,7 @@
 package vn.antcontainer.automate
 
 import android.content.Context
+import android.widget.FrameLayout
 import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,14 +18,16 @@ import vn.antcontainer.WebControlLiveGate
  * Display window (windowed overlay and fullscreen activity) and bound to
  * that window's own regionId — but unlike Xep Gach it owns NO engine:
  * [AutoMateMultiRunner] owns the per-region instances. This controller is
- * only a thin UI adapter: it observes the runner's statuses for its region
- * (to tint the header button) and forwards header-button toggles to the
- * runner for its region.
+ * a thin UI adapter: it observes the runner's statuses for its region
+ * (to tint the header button), hosts the in-window macro panel
+ * ([AutoMateMacroPanel] — tap a macro to run it on this machine, no
+ * assignment step), and forwards run/stop requests to the runner.
  *
- * Lifecycle note: [destroy] cancels ONLY the status observation. It must
- * never stop the runner — a windowed view is destroyed during fullscreen
- * transitions while its macro should keep running; the runner's session
- * watchdog stops the instance when the VD session truly dies.
+ * Lifecycle note: [destroy] cancels ONLY the status observation and
+ * removes the panel view. It must never stop the runner — a windowed
+ * view is destroyed during fullscreen transitions while its macro should
+ * keep running; the runner's session watchdog stops the instance when
+ * the VD session truly dies.
  */
 class VirtualDisplayAutoMateController(
     private val context: Context,
@@ -53,6 +56,25 @@ class VirtualDisplayAutoMateController(
 
     @Volatile
     private var lastNotified: Pair<Boolean, Boolean>? = null
+
+    /** Overlay container of the hosting window, set via [setPanelContainer]. */
+    private var panelContainer: FrameLayout? = null
+    private var panel: AutoMateMacroPanel? = null
+
+    private val panelCallbacks = object : AutoMateMacroPanel.Callbacks {
+        override fun onRunMacro(macroId: String) {
+            startMacroFromPanel(macroId)
+        }
+
+        override fun onStopMacro() {
+            LaunchDiagnostics.record("AutoMateVD panel stop: region=$regionId")
+            AutoMateMultiRunner.stop(regionId)
+        }
+
+        override fun onClose() {
+            hidePanel()
+        }
+    }
 
     init {
         // Notify the initial state right away, then follow status changes.
@@ -107,11 +129,64 @@ class VirtualDisplayAutoMateController(
         AutoMateStudioActivity.startForRegion(context, regionId)
     }
 
+    /** The hosting window hands over the overlay container the panel lives in. */
+    fun setPanelContainer(container: FrameLayout?) {
+        if (panelContainer === container) return
+        hidePanel()
+        panelContainer = container
+    }
+
+    /** 🤖 tap: opens/closes this window's in-window macro panel. */
+    fun togglePanel() {
+        if (isPanelShowing()) {
+            hidePanel()
+        } else {
+            showPanel()
+        }
+    }
+
+    fun isPanelShowing(): Boolean = panel?.isShowing() == true
+
+    fun showPanel() {
+        val container = panelContainer ?: run {
+            LaunchDiagnostics.record("AutoMateVD panel: no container region=$regionId")
+            return
+        }
+        val current = panel ?: AutoMateMacroPanel(context, regionId, panelCallbacks)
+            .also { panel = it }
+        current.show(container)
+        LaunchDiagnostics.record("AutoMateVD panel shown: region=$regionId")
+    }
+
+    fun hidePanel() {
+        panel?.hide()
+    }
+
     /**
-     * Cancels the status observation ONLY. Deliberately does not stop the
-     * runner instance for this region (see class doc).
+     * Panel row tap: run [macroId] on THIS region directly (no assignment
+     * lookup). The runner switches macros if another one is active here.
+     */
+    fun startMacroFromPanel(macroId: String) {
+        if (WebControlLiveGate.isRegionViewerActive(regionId)) {
+            showToast("Máy $regionId đang có khách Web Control")
+            return
+        }
+        LaunchDiagnostics.record("AutoMateVD panel start: region=$regionId macro=$macroId")
+        val started = AutoMateMultiRunner.start(regionId, macroId)
+        if (!started && !isActive()) {
+            showToast("Không khởi động được AutoMate cho máy $regionId")
+        }
+    }
+
+    /**
+     * Cancels the status observation and removes the panel view ONLY.
+     * Deliberately does not stop the runner instance for this region
+     * (see class doc).
      */
     fun destroy() {
+        panel?.destroy()
+        panel = null
+        panelContainer = null
         scope.cancel()
     }
 

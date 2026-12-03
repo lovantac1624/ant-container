@@ -147,6 +147,30 @@ object AutoMateMultiRunner {
         return startInternal(factory, regionId, macroId, 0)
     }
 
+    /**
+     * Direct start used by the in-window macro panel: starts [macroId] on
+     * [regionId] WITHOUT consulting [AutoMateRegionAssignments] — the user
+     * tapped the macro in the machine's own panel, so no assignment step is
+     * involved. If a DIFFERENT macro is active on the region it is stopped
+     * first (switch); if the SAME macro is already active this is a no-op
+     * success. The Web Control interlock still applies (via [startInternal]).
+     */
+    fun start(regionId: Int, macroId: String): Boolean {
+        val factory = engineFactory() ?: return false
+        when (AutoMatePanelLogic.directStartAction(registry.statusOf(regionId), macroId)) {
+            AutoMatePanelLogic.DirectStartAction.ALREADY_ACTIVE -> return true
+            AutoMatePanelLogic.DirectStartAction.SWITCH -> {
+                Timber.i(
+                    "AutoMateMultiRunner: region=$regionId switching macro " +
+                        "${registry.statusOf(regionId)?.macroId} -> $macroId"
+                )
+                stop(regionId)
+            }
+            AutoMatePanelLogic.DirectStartAction.START -> Unit
+        }
+        return startInternal(factory, regionId, macroId, 0)
+    }
+
     private fun startInternal(
         factory: (Int?) -> MacroExecutionEngine,
         regionId: Int,
@@ -209,7 +233,19 @@ object AutoMateMultiRunner {
     ) {
         val engine = factory(regionId)
         engines[regionId] = engine
+        // Identity of THIS run, captured from the status tryStart just wrote.
+        // A stop->start switch replaces the region's engine/job/status while
+        // this coroutine may still be unwinding; the guards below stop the
+        // old run from finishing/unregistering the NEW run's bookkeeping.
+        val runStamp = registry.statusOf(regionId)?.startedAtMs ?: 0L
+        fun finishIfMine(state: AutoMateInstanceRegistry.State, detail: String) {
+            val current = registry.statusOf(regionId)
+            if (current != null && current.macroId == macroId && current.startedAtMs == runStamp) {
+                registry.finish(regionId, state, detail)
+            }
+        }
         VirtualDisplayTargetManager.acquireCaptureForRegion(regionId)
+        val jobHolder = arrayOfNulls<Job>(1)
         val job = scope.launch(RegionCoroutineContext(regionId)) {
             try {
                 if (staggerMs > 0) delay(staggerMs)
@@ -222,7 +258,7 @@ object AutoMateMultiRunner {
                     } else {
                         AutoMateInstanceRegistry.State.FAILED
                     }
-                    registry.finish(regionId, state, result.errorMessage ?: "")
+                    finishIfMine(state, result.errorMessage ?: "")
                     Timber.i(
                         "AutoMateMultiRunner: region=$regionId finished success=${result.success} " +
                             "actions=${result.executedActions}/${result.totalActions}"
@@ -231,19 +267,24 @@ object AutoMateMultiRunner {
                     watchdog.cancel()
                 }
             } catch (e: CancellationException) {
-                registry.finish(regionId, AutoMateInstanceRegistry.State.STOPPED, "Đã dừng")
+                finishIfMine(AutoMateInstanceRegistry.State.STOPPED, "Đã dừng")
                 Timber.i("AutoMateMultiRunner: region=$regionId cancelled")
             } catch (t: Throwable) {
-                registry.finish(regionId, AutoMateInstanceRegistry.State.FAILED, t.message ?: "Lỗi")
+                finishIfMine(AutoMateInstanceRegistry.State.FAILED, t.message ?: "Lỗi")
                 Timber.e(t, "AutoMateMultiRunner: region=$regionId failed")
             } finally {
                 publish()
-                engines.remove(regionId)
-                jobs.remove(regionId)
+                if (engines[regionId] === engine) {
+                    engines.remove(regionId)
+                }
+                if (jobs[regionId] === jobHolder[0]) {
+                    jobs.remove(regionId)
+                }
                 VirtualDisplayTargetManager.releaseCaptureForRegion(regionId)
                 promoteQueued()
             }
         }
+        jobHolder[0] = job
         jobs[regionId] = job
     }
 

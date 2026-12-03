@@ -50,7 +50,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:clickable="true"
-                android:contentDescription="AutoMate — chạm để chạy/dừng, nhấn giữ để mở Studio của máy này"
+                android:contentDescription="AutoMate — chạm để mở bảng macro của máy này, nhấn giữ để mở Studio của máy này"
                 android:focusable="false"
                 android:gravity="center"
                 android:paddingStart="6dp"
@@ -145,6 +145,12 @@
 
             <FrameLayout
                 android:id="@+id/vdXepGachOverlay"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:visibility="gone" />
+
+            <FrameLayout
+                android:id="@+id/vdAutoMateOverlay"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:visibility="gone" />
