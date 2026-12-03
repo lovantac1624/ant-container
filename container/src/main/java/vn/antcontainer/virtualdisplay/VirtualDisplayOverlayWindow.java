@@ -35,6 +35,7 @@ import vn.antcontainer.OverlayRemoval;
 import vn.antcontainer.RegionGame;
 import vn.antcontainer.RegionGoogleServices;
 import vn.antcontainer.adb.LocalAdbClient;
+import vn.antcontainer.automate.VirtualDisplayAutoMateController;
 import vn.antcontainer.databinding.VirtualDisplayOverlayWindowBinding;
 
 /**
@@ -76,10 +77,12 @@ public class VirtualDisplayOverlayWindow {
     private TextView titleView;
     private TextView btnMaximize;
     private TextView btnAutoClick;
+    private TextView btnAutoMate;
     private TextView btnXepGach;
     private View resizeHandle;
 
     private VirtualDisplayAutoClicker autoClicker;
+    private VirtualDisplayAutoMateController autoMateController;
     private VirtualDisplayXepGachController xepGachController;
     private VirtualDisplayInlineInputBar inlineInputBar;
     private boolean inlineKeyboardActive = false;
@@ -161,6 +164,25 @@ public class VirtualDisplayOverlayWindow {
                     win.doRestore();
                 }
                 win.toggleAutoClick();
+            }
+        });
+    }
+
+    public static void toggleAutoMate(int regionId) {
+        LaunchDiagnostics.record("VirtualDisplayOverlayWindow.toggleAutoMate: region=" + regionId);
+        new Handler(Looper.getMainLooper()).post(() -> {
+            if (RegionFullscreenActivity.isRunning(regionId)) {
+                RegionFullscreenActivity.toggleAutoMate(regionId);
+                return;
+            }
+            VirtualDisplayOverlayWindow win = sActiveWindows.get(regionId);
+            if (win != null) {
+                if (win.windowState.isMinimized) {
+                    win.doRestore();
+                }
+                win.toggleAutoMate();
+            } else {
+                LaunchDiagnostics.record("toggleAutoMate ignored: no active window for region=" + regionId);
             }
         });
     }
@@ -616,6 +638,8 @@ public class VirtualDisplayOverlayWindow {
 
         btnAutoClick = binding.vdBtnAutoClick;
         btnAutoClick.setOnClickListener(v -> toggleAutoClick());
+        btnAutoMate = binding.vdBtnAutoMate;
+        btnAutoMate.setOnClickListener(v -> toggleAutoMate());
         btnXepGach = binding.vdBtnXepGach;
         btnXepGach.setOnClickListener(v -> toggleXepGach());
         binding.vdBtnMinimize.setOnClickListener(v -> doMinimize());
@@ -654,6 +678,10 @@ public class VirtualDisplayOverlayWindow {
                     @Override public boolean isMinimized() { return windowState.isMinimized; }
                 },
                 this::updateAutoClickUi);
+        autoMateController = new VirtualDisplayAutoMateController(
+                context,
+                regionId,
+                this::updateAutoMateUi);
         xepGachController = new VirtualDisplayXepGachController(
                 context,
                 regionId,
@@ -1022,14 +1050,31 @@ public class VirtualDisplayOverlayWindow {
         }
     }
 
+    private void toggleAutoMate() {
+        if (autoMateController != null) {
+            autoMateController.toggle();
+        }
+    }
+
     private void toggleXepGach() {
         if (xepGachController != null) {
             xepGachController.toggle();
         }
     }
 
+    VirtualDisplayAutoMateController getAutoMateController(VirtualDisplayManager.Session session) {
+        return sessionController.getSession() == session ? autoMateController : null;
+    }
+
     VirtualDisplayXepGachController getXepGachController(VirtualDisplayManager.Session session) {
         return sessionController.getSession() == session ? xepGachController : null;
+    }
+
+    private void updateAutoMateUi(boolean running, boolean queued) {
+        if (btnAutoMate != null) {
+            String color = running ? "#10B981" : (queued ? "#F59E0B" : "#94A3B8");
+            btnAutoMate.setTextColor(Color.parseColor(color));
+        }
     }
 
     private void updateXepGachUi(boolean active, boolean playing) {
@@ -1081,6 +1126,11 @@ public class VirtualDisplayOverlayWindow {
         }
         if (autoClicker != null) {
             autoClicker.destroy();
+        }
+        if (autoMateController != null) {
+            // Observation only — the runner instance keeps running across
+            // window/fullscreen transitions; its watchdog handles real death.
+            autoMateController.destroy();
         }
         if (xepGachController != null) {
             xepGachController.destroy();

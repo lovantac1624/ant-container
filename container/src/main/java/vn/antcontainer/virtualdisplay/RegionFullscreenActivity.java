@@ -29,6 +29,7 @@ import vn.antcontainer.LaunchDiagnostics;
 import vn.antcontainer.RegionGame;
 import vn.antcontainer.RegionGoogleServices;
 import vn.antcontainer.adb.LocalAdbClient;
+import vn.antcontainer.automate.VirtualDisplayAutoMateController;
 import vn.antcontainer.databinding.ActivityRegionFullscreenBinding;
 
 /**
@@ -63,6 +64,7 @@ public final class RegionFullscreenActivity extends Activity
     private FrameLayout autoClickOverlay;
     private FrameLayout xepGachOverlay;
     private VirtualDisplayAutoClicker autoClicker;
+    private VirtualDisplayAutoMateController autoMateController;
     private VirtualDisplayXepGachController xepGachController;
     private VirtualDisplayInlineInputBar inlineInputBar;
     private boolean inlineSyncedViaBridge = false;
@@ -182,6 +184,14 @@ public final class RegionFullscreenActivity extends Activity
         }
     }
 
+    public static void toggleAutoMate(int regionId) {
+        WeakReference<RegionFullscreenActivity> ref = sActiveActivities.get(regionId);
+        RegionFullscreenActivity act = (ref != null) ? ref.get() : null;
+        if (act != null && !act.isFinishing() && !act.isDestroyed()) {
+            act.toggleAutoMate();
+        }
+    }
+
     public static void showInput(Context context, int regionId) {
         WeakReference<RegionFullscreenActivity> ref = sActiveActivities.get(regionId);
         RegionFullscreenActivity act = (ref != null) ? ref.get() : null;
@@ -257,6 +267,10 @@ public final class RegionFullscreenActivity extends Activity
                     @Override public boolean isMinimized() { return false; }
                 },
                 this::updateAutoClickUi);
+        autoMateController = new VirtualDisplayAutoMateController(
+                this,
+                regionId,
+                this::updateAutoMateUi);
         xepGachController = new VirtualDisplayXepGachController(
                 this,
                 regionId,
@@ -510,6 +524,10 @@ public final class RegionFullscreenActivity extends Activity
         if (xepGachController != null) xepGachController.toggle();
     }
 
+    public void toggleAutoMate() {
+        if (autoMateController != null) autoMateController.toggle();
+    }
+
     VirtualDisplayXepGachController getXepGachController() {
         return xepGachController;
     }
@@ -534,6 +552,12 @@ public final class RegionFullscreenActivity extends Activity
         }
         if (xepGachController != null) {
             xepGachController = null;
+        }
+        if (autoMateController != null) {
+            // Observation only — switching region must not stop the old
+            // region's runner instance; the watchdog handles real death.
+            autoMateController.destroy();
+            autoMateController = null;
         }
 
         // 2. Cập nhật trạng thái dừng vùng cũ (chỉ tự stopPackage nếu không có sessionController)
@@ -591,6 +615,13 @@ public final class RegionFullscreenActivity extends Activity
                     @Override public boolean isMinimized() { return false; }
                 },
                 this::updateAutoClickUi);
+        if (autoMateController != null) {
+            autoMateController.destroy();
+        }
+        autoMateController = new VirtualDisplayAutoMateController(
+                this,
+                regionId,
+                this::updateAutoMateUi);
         xepGachController = new VirtualDisplayXepGachController(
                 this,
                 regionId,
@@ -748,9 +779,19 @@ public final class RegionFullscreenActivity extends Activity
         vn.antcontainer.RegionMemoryOptimizer.onXepGachPlayingChanged(getApplicationContext(), regionId, playing);
     }
 
+    private void updateAutoMateUi(boolean running, boolean queued) {
+        // Fullscreen has no AutoMate header button to tint; the windowed
+        // overlay window owns the visible state. Nothing to update here.
+    }
+
     @Override
     protected void onDestroy() {
         sActiveActivities.remove(regionId);
+        if (autoMateController != null) {
+            // Observation only — never stops the runner instance.
+            autoMateController.destroy();
+            autoMateController = null;
+        }
         if (isFinishing() && !isTransitioningToWindowed && sessionController != null) {
             vn.antcontainer.RegionMemoryOptimizer.onRegionClosed(regionId);
             sessionController.release();
