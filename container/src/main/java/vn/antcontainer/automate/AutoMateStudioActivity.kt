@@ -898,7 +898,8 @@ internal fun AutoMateStudioContent(
                 val args = backStackEntry.toRoute<StudioRoute.TemplateLibrary>()
                 TemplateLibraryScreen(
                     initialGroupFilter = args.groupId,
-                    onNavigateToCapture = startCaptureOverlay
+                    onNavigateToCapture = startCaptureOverlay,
+                    embedded = embedded
                 )
             }
 

@@ -1,6 +1,5 @@
 package hieu9779.automate.core.ui.theme
 
-import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.*
@@ -13,6 +12,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import hieu9779.automate.core.ui.util.findActivity
 
 // ============================================================================
 // THEME MODE
@@ -241,11 +241,16 @@ fun AutoMateTheme(
     
     val extendedColors = if (isDarkTheme) DarkExtendedColors else LightExtendedColors
     
-    // Edge-to-edge configuration
+    // Edge-to-edge configuration. The theme is also composed inside
+    // non-Activity hosts (WindowManager overlays whose view context is an
+    // android.window.WindowContext — e.g. the AutoMate Studio hosted
+    // inside an Ant Container Virtual Display window), where no Activity
+    // exists in the context chain: findActivity() then returns null and
+    // the window tweaks are skipped instead of crashing on a hard cast.
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
-            val window = (view.context as Activity).window
+            val window = view.context.findActivity()?.window ?: return@SideEffect
             // Use transparent status bar for edge-to-edge
             window.statusBarColor = Color.Transparent.toArgb()
             window.navigationBarColor = colorScheme.surface.toArgb()

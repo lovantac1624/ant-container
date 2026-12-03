@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import hieu9779.automate.core.ui.capture.CaptureCoordinator
 import hieu9779.automate.core.ui.theme.Dimens
+import hieu9779.automate.core.ui.util.findActivity
 import hieu9779.automate.core.ui.components.navigation.GlassTopBar
 import hieu9779.automate.feature.template.library.components.EmptyState
 import hieu9779.automate.feature.template.library.components.GroupFilterChips
@@ -63,7 +64,8 @@ fun TemplateLibraryScreen(
     viewModel: TemplateLibraryViewModel = koinViewModel(),
     captureCoordinator: CaptureCoordinator = koinInject(),
     initialGroupFilter: String? = null,
-    onNavigateToCapture: () -> Unit
+    onNavigateToCapture: () -> Unit,
+    embedded: Boolean = false
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -90,10 +92,19 @@ fun TemplateLibraryScreen(
         }
     }
     
-    // Register MediaProjection permission launcher
-    val mediaProjectionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
+    // Register MediaProjection permission launcher. Only when NOT
+    // embedded: the in-window (embedded) host has no
+    // ActivityResultRegistryOwner in its composition, where
+    // rememberLauncherForActivityResult throws during composition, and
+    // no Activity to run the MediaProjection consent flow from. Embedded
+    // capture goes through onNavigateToCapture instead (see
+    // onStartCapture below), so a null launcher is never dereferenced.
+    val mediaProjectionLauncher = if (embedded) {
+        null
+    } else {
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.StartActivityForResult()
+        ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             result.data?.let { data ->
                 // Start screen capture service
@@ -102,13 +113,13 @@ fun TemplateLibraryScreen(
                     result.resultCode,
                     data
                 )
-                
+
                 // Start floating overlay
                 captureCoordinator.startOverlay(context)
-                
+
                 // Minimize app to background
-                (context as? Activity)?.moveTaskToBack(true)
-                
+                context.findActivity()?.moveTaskToBack(true)
+
                 Timber.d("Screen capture and overlay started")
             }
         } else {
@@ -121,8 +132,9 @@ fun TemplateLibraryScreen(
             }
             Timber.w("MediaProjection permission denied")
         }
+        }
     }
-    
+
     // Collect state from ViewModel
     val templates by viewModel.templates.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
@@ -133,13 +145,24 @@ fun TemplateLibraryScreen(
     
     // Shared capture handler
     val onStartCapture: () -> Unit = {
-        // Check overlay permission first
-        if (captureCoordinator.hasOverlayPermission(context)) {
-            // Request MediaProjection permission
-            captureCoordinator.requestCapturePermission(
-                context as Activity,
-                mediaProjectionLauncher
-            )
+        if (embedded) {
+            // Embedded (in-window) sessions have no Activity and no
+            // launcher: the MediaProjection consent flow cannot run.
+            // Delegate to the host's capture entry — the Studio content's
+            // startCaptureOverlay starts the capture overlay directly
+            // against the session's pinned Virtual Display target.
+            onNavigateToCapture()
+        } else if (captureCoordinator.hasOverlayPermission(context)) {
+            // Request MediaProjection permission. Safe unwrap instead of
+            // a hard cast: without an Activity in the context chain there
+            // is nothing to run the consent flow from.
+            val activity = context.findActivity()
+            val launcher = mediaProjectionLauncher
+            if (activity != null && launcher != null) {
+                captureCoordinator.requestCapturePermission(activity, launcher)
+            } else {
+                Timber.w("Cannot request capture permission: no Activity in context chain")
+            }
         } else {
             // Redirect to overlay settings
             captureCoordinator.openOverlaySettings(context)
