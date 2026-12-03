@@ -122,7 +122,7 @@ class AutoMateMultiInstanceTest {
         val decisions = AutoMateStartPlanner.plan(
             activeRegionIds = listOf(1, 2, 3, 4),
             assignments = mapOf(1 to "macro-a", 2 to "macro-b", 4 to "macro-d"),
-            isWebControlLive = { it == 4 }
+            isWebControlViewerActive = { it == 4 }
         )
         assertEquals(
             listOf(
@@ -132,6 +132,40 @@ class AutoMateMultiInstanceTest {
                 AutoMateStartPlanner.Decision.Skip(4, "macro-d", AutoMateStartPlanner.REASON_WEB_LIVE)
             ),
             decisions
+        )
+    }
+
+    @Test
+    fun planner_skipsOnlyViewerActiveRegions_andStartsOthers() {
+        // A region whose Web Control share merely exists (standing session,
+        // nobody connected) reports viewer-active = false and must START;
+        // only a region with a viewer actually connected is skipped.
+        val assignments = mapOf(1 to "macro-a", 2 to "macro-b")
+
+        val withViewerOn2 = AutoMateStartPlanner.plan(
+            activeRegionIds = listOf(1, 2),
+            assignments = assignments,
+            isWebControlViewerActive = { it == 2 }
+        )
+        assertEquals(
+            listOf(
+                AutoMateStartPlanner.Decision.Start(1, "macro-a"),
+                AutoMateStartPlanner.Decision.Skip(2, "macro-b", AutoMateStartPlanner.REASON_WEB_LIVE)
+            ),
+            withViewerOn2
+        )
+
+        val noViewerAnywhere = AutoMateStartPlanner.plan(
+            activeRegionIds = listOf(1, 2),
+            assignments = assignments,
+            isWebControlViewerActive = { false }
+        )
+        assertEquals(
+            listOf(
+                AutoMateStartPlanner.Decision.Start(1, "macro-a"),
+                AutoMateStartPlanner.Decision.Start(2, "macro-b")
+            ),
+            noViewerAnywhere
         )
     }
 

@@ -86,7 +86,7 @@ class VirtualDisplayAutoMateController(
             showToast("Máy $regionId chưa gán macro — mở AutoMate Studio để gán")
             return
         }
-        if (WebControlLiveGate.isRegionLive(regionId)) {
+        if (WebControlLiveGate.isRegionViewerActive(regionId)) {
             showToast("Máy $regionId đang có khách Web Control")
             return
         }

@@ -174,6 +174,18 @@ final class WebControlSession {
         roomCode = code;
     }
 
+    /**
+     * True only while a viewer is actually connected and frames are streaming
+     * to them. A standing (auto-share) session exists for its whole lifetime
+     * with {@code finished == false} even when nobody is watching, so
+     * "session exists" is NOT a viewer signal — {@code inputEnabled} is: it
+     * is set only once a viewer is ready and cleared by stop()/teardown.
+     * View-only watchers never enable input, so they never count here.
+     */
+    boolean isViewerActive() {
+        return inputEnabled && !finished;
+    }
+
     private static synchronized void initialize(Context context) {
         if (!initialized) {
             PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(context)

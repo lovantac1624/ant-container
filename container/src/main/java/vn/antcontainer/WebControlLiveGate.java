@@ -15,4 +15,16 @@ public final class WebControlLiveGate {
     public static boolean isRegionLive(int regionId) {
         return regionId > 0 && WebControlSessions.isLive(regionId);
     }
+
+    /**
+     * True only while a customer is actually connected and viewing this
+     * region. Unlike {@link #isRegionLive} — which is true for the whole
+     * lifetime of a standing auto-share session, even with zero customers —
+     * this is the signal that someone is driving the machine right now, so
+     * it is the correct interlock for AutoMate. View-only watchers do not
+     * count.
+     */
+    public static boolean isRegionViewerActive(int regionId) {
+        return regionId > 0 && WebControlSessions.isViewerActive(regionId);
+    }
 }

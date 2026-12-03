@@ -8,7 +8,7 @@ package vn.antcontainer.automate
  *
  * Kept Android-free so the rules are unit-testable:
  * - no assignment -> Skip("Chưa gán macro")
- * - Web Control live -> Skip(interlock)
+ * - Web Control viewer active (a customer is actually connected) -> Skip(interlock)
  * - otherwise -> Start(regionId, assignedMacroId) — each region starts a
  *   DIFFERENT macro when assignments differ.
  */
@@ -25,13 +25,13 @@ object AutoMateStartPlanner {
     fun plan(
         activeRegionIds: List<Int>,
         assignments: Map<Int, String>,
-        isWebControlLive: (Int) -> Boolean
+        isWebControlViewerActive: (Int) -> Boolean
     ): List<Decision> {
         return activeRegionIds.map { regionId ->
             val macroId = assignments[regionId]?.takeIf { it.isNotBlank() }
             when {
                 macroId == null -> Decision.Skip(regionId, "", REASON_NO_MACRO)
-                isWebControlLive(regionId) -> Decision.Skip(regionId, macroId, REASON_WEB_LIVE)
+                isWebControlViewerActive(regionId) -> Decision.Skip(regionId, macroId, REASON_WEB_LIVE)
                 else -> Decision.Start(regionId, macroId)
             }
         }

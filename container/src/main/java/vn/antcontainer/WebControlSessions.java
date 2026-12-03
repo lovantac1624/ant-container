@@ -23,6 +23,12 @@ final class WebControlSessions {
         return session != null && !session.finished;
     }
 
+    /** True only while a viewer is actually connected on this region. */
+    static boolean isViewerActive(int regionId) {
+        WebControlSession session = SESSIONS.get(regionId);
+        return session != null && session.isViewerActive();
+    }
+
     static void put(WebControlSession session) {
         SESSIONS.put(session.regionId, session);
     }

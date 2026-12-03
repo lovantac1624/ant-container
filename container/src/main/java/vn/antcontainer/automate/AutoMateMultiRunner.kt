@@ -105,7 +105,7 @@ object AutoMateMultiRunner {
         val decisions = AutoMateStartPlanner.plan(
             activeRegionIds = regions.map { it.regionId },
             assignments = assignments.snapshot(),
-            isWebControlLive = { WebControlLiveGate.isRegionLive(it) }
+            isWebControlViewerActive = { WebControlLiveGate.isRegionViewerActive(it) }
         )
         var accepted = 0
         var startIndex = 0
@@ -133,7 +133,8 @@ object AutoMateMultiRunner {
 
     /**
      * Starts the macro assigned to ONE region. Returns false when the region
-     * has no assignment, is Web-Control-live, or already has an instance.
+     * has no assignment, has a Web Control viewer actually connected, or
+     * already has an instance.
      */
     fun start(regionId: Int): Boolean {
         val assignments = assignments() ?: return false
@@ -152,7 +153,7 @@ object AutoMateMultiRunner {
         macroId: String,
         startIndex: Int
     ): Boolean {
-        if (WebControlLiveGate.isRegionLive(regionId)) {
+        if (WebControlLiveGate.isRegionViewerActive(regionId)) {
             registry.markSkipped(regionId, macroId, "Đang có khách Web Control")
             publish()
             Timber.i("AutoMateMultiRunner: region=$regionId skipped (Web Control live)")
@@ -246,10 +247,21 @@ object AutoMateMultiRunner {
         jobs[regionId] = job
     }
 
-    /** Stops only this instance when its region's VD session closes/invalidates. */
+    /**
+     * Stops only this instance when its region's VD session closes/invalidates,
+     * or when a Web Control customer actually connects to the region mid-run
+     * (a paying customer must never fight AutoMate over the same machine).
+     */
     private fun CoroutineScope.launchSessionWatchdog(regionId: Int): Job = launch {
         while (isActive) {
             delay(SESSION_WATCH_MS)
+            if (WebControlLiveGate.isRegionViewerActive(regionId)) {
+                Timber.i(
+                    "AutoMateMultiRunner: region=$regionId Web Control viewer connected — stopping its instance"
+                )
+                stop(regionId)
+                break
+            }
             if (!VirtualDisplayTargetManager.hasLiveSession(regionId)) {
                 Timber.i("AutoMateMultiRunner: region=$regionId session closed — stopping its instance")
                 engines[regionId]?.let { engine ->
@@ -269,7 +281,7 @@ object AutoMateMultiRunner {
         val next = registry.promoteNextQueued() ?: return
         publish()
         val status = registry.statusOf(next) ?: return
-        if (WebControlLiveGate.isRegionLive(next) ||
+        if (WebControlLiveGate.isRegionViewerActive(next) ||
             !VirtualDisplayTargetManager.hasLiveSession(next)
         ) {
             registry.finish(next, AutoMateInstanceRegistry.State.SKIPPED, "Máy không còn sẵn sàng")
