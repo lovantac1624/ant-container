@@ -1,6 +1,8 @@
 plugins {
     id 'com.android.application'
     id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+    id 'org.jetbrains.kotlin.plugin.serialization'
     id 'jacoco'
 }
 
@@ -12,7 +14,7 @@ android {
     defaultConfig {
         applicationId 'vn.antcontainer.experimental'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
-        minSdk 26
+        minSdk 28
         // targetSdk is intentionally pinned to 28 (Android 9.0 Pie):
         // see docs/adr/0001-targetsdk-28-soft-policy.md
         targetSdk 28
@@ -35,7 +37,10 @@ android {
     tasks.withType(JavaCompile).configureEach {
         options.compilerArgs << "-Xlint:deprecation" << "-Xlint:unchecked"
     }
-    buildFeatures { viewBinding true }
+    buildFeatures {
+        viewBinding true
+        compose true
+    }
     packaging {
         jniLibs {
             useLegacyPackaging true
@@ -43,7 +48,7 @@ android {
         }
     }
     lint {
-        disable 'ExpiredTargetSdkVersion'
+        disable 'ExpiredTargetSdkVersion', 'AppCompatCustomView'
         enable 'UnusedResources'
         abortOnError true
         warningsAsErrors false
@@ -103,12 +108,34 @@ tasks.register('jacocoTestReport', JacocoReport) {
 
 dependencies {
     implementation project(':Bcore')
+    implementation project(':automate:core-domain')
+    implementation project(':automate:core-data')
+    implementation project(':automate:core-detection')
+    implementation project(':automate:core-ui')
+    implementation project(':automate:feature-template')
+    implementation project(':automate:feature-macro')
+    implementation project(':automate:feature-overlay')
+    implementation project(':automate:feature-execution')
     implementation libs.coroutines.android
     implementation libs.webrtc.android
     implementation libs.okhttp
+    implementation platform(libs.androidx.compose.bom)
+    implementation libs.androidx.compose.ui
+    implementation libs.androidx.compose.material3
+    implementation libs.androidx.compose.material.icons.extended
+    implementation libs.androidx.activity.compose
+    implementation libs.androidx.navigation.compose
+    implementation libs.koin.android
+    implementation libs.koin.androidx.compose
+    implementation libs.timber
+    implementation libs.kotlinx.serialization.json
     testImplementation libs.junit
     testImplementation libs.json
     testImplementation libs.coroutines.test
     androidTestImplementation libs.ext.junit
     androidTestImplementation libs.test.runner
+}
+
+composeCompiler {
+    stabilityConfigurationFile = rootProject.file('automate/stability_config.conf')
 }

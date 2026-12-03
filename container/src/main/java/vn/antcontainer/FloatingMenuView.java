@@ -300,6 +300,19 @@ final class FloatingMenuView {
             AutoClickManager.toggle(context);
         });
 
+        b.btnAutoMate.setOnClickListener(v -> {
+            host.dismissMenu(context);
+            int preferredRegion = vn.antcontainer.virtualdisplay.VirtualDisplayAutoMateAccess
+                    .getPreferredActiveRegionId();
+            if (preferredRegion > 0) {
+                vn.antcontainer.automate.AutoMateStudioActivity.startForRegion(context, preferredRegion);
+            } else {
+                Intent studioIntent = new Intent(context, vn.antcontainer.automate.AutoMateStudioActivity.class);
+                studioIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(studioIntent);
+            }
+        });
+
         styleKeepAliveButton(b.btnKeepAlive, AntKeepAliveService.isKeepAliveEnabled(context));
         b.btnKeepAlive.setOnClickListener(v -> {
             boolean next = !AntKeepAliveService.isKeepAliveEnabled(context);

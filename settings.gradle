@@ -29,3 +29,12 @@ include ':container'
 include(":black-reflection")
 include(":compiler")
 include ':Bcore'
+
+include ':automate:core-domain'
+include ':automate:core-data'
+include ':automate:core-detection'
+include ':automate:core-ui'
+include ':automate:feature-template'
+include ':automate:feature-macro'
+include ':automate:feature-overlay'
+include ':automate:feature-execution'

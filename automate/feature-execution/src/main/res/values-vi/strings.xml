@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="execution_control_collapse">Thu gọn</string>
+    <string name="execution_control_expand">Mở rộng</string>
+    <string name="execution_control_play">Chạy</string>
+    <string name="execution_control_pause">Tạm dừng</string>
+    <string name="execution_control_resume">Tiếp tục</string>
+    <string name="execution_control_stop">Dừng</string>
+    <string name="execution_control_kill">Đóng</string>
+    <string name="history_title">Lịch sử thực thi</string>
+    <string name="history_clean_records">Xóa lịch sử cũ</string>
+    <string name="history_actions_format">%1$d/%2$d hành động • %3$dms</string>
+    <string name="history_error_prefix">Lỗi: %s</string>
+    <string name="history_empty_title">Chưa có lịch sử</string>
+    <string name="history_empty_desc">Chạy macro để xem kết quả tại đây</string>
+    <string name="history_detail_status">Trạng thái: %s</string>
+    <string name="history_detail_success">✅ Thành công</string>
+    <string name="history_detail_failed">❌ Thất bại</string>
+    <string name="history_detail_time">Thời gian: %s</string>
+    <string name="history_detail_duration">Thời lượng: %dms</string>
+    <string name="history_detail_actions">Hành động: %1$d/%2$d</string>
+    <string name="history_detail_error_label">Lỗi:</string>
+    <string name="history_detail_device">Thiết bị: %1$s (Android %2$s)</string>
+    <string name="notification_execution_title">AutoMate đang chạy</string>
+    <string name="notification_execution_text">Macro đang hoạt động...</string>
+    <string name="notification_channel_execution_name">Lớp phủ thực thi</string>
+    <string name="notification_channel_execution_desc">Hiển thị điều khiển nổi cho macro</string>
+    <string name="error_notification_title">Đã tạm dừng thực thi</string>
+    <string name="error_template_not_found">Không tìm thấy mẫu</string>
+    <string name="error_accessibility_disabled">Dịch vụ trợ năng bị tắt</string>
+    <string name="error_orientation_changed">Màn hình xoay</string>
+    <string name="error_screen_off">Màn hình tắt</string>
+    <string name="error_low_memory">Bộ nhớ thấp</string>
+    <string name="error_matching_failed">Khớp mẫu thất bại</string>
+    <string name="error_gesture_failed">Cử chỉ thất bại</string>
+    <string name="error_unknown">Đã xảy ra lỗi</string>
+    <string name="notification_channel_error_name">Lỗi thực thi</string>
+    <string name="notification_channel_error_desc">Thông báo lỗi khi chạy macro</string>
+    <string name="executor_error_accessibility_unavailable">Dịch vụ trợ năng không khả dụng</string>
+    <string name="executor_error_tap_failed">Gửi cử chỉ chạm thất bại</string>
+    <string name="executor_error_action_failed">Thực thi hành động thất bại</string>
+    <string name="executor_error_gesture_failed">Gửi cử chỉ thất bại</string>
+    <string name="executor_error_text_not_found">Không tìm thấy văn bản: %s</string>
+    <string name="executor_error_variable_not_found">Không tìm thấy biến: %s</string>
+    <string name="executor_error_unknown">Lỗi không xác định</string>
+    <string name="engine_error_macro_not_found">Không tìm thấy macro: %s</string>
+    <string name="engine_error_macro_disabled">Macro bị vô hiệu hóa: %s</string>
+    <string name="engine_error_macro_no_actions">Macro không có hành động: %s</string>
+    <string name="engine_error_execution_in_progress">Đang thực thi macro khác</string>
+
+    <!-- Loop Config (Runtime) -->
+    <string name="loop_config_section_title">Lặp</string>
+    <string name="loop_config_run_once">Chạy 1 lần</string>
+    <string name="loop_config_infinite">Vô hạn</string>
+    <string name="loop_config_loop_count">Số lần lặp</string>
+    <string name="loop_config_delay">Chờ (phút)</string>
+    <string name="loop_config_delay_between_loops">Chờ giữa các lần lặp (phút)</string>
+</resources>

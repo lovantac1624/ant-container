@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="template_library_title">Templates</string>
+    <string name="template_capture_new">Capture new template</string>
+    <string name="template_permission_required">Screen capture permission required to capture templates</string>
+    <string name="template_overlay_permission_required">Overlay permission required</string>
+    <string name="template_empty_title">No Templates Yet</string>
+    <string name="template_empty_message">Capture your first template to start automating</string>
+    <string name="template_capture_button">Capture Template</string>
+    <string name="template_no_results">No templates found for \"%1$s\"</string>
+    <string name="template_delete_confirm_title">Delete Template?</string>
+    <string name="template_delete_confirm_message">Are you sure you want to delete \'%1$s\'? This action cannot be undone.</string>
+    <string name="template_preview_title">Template Preview</string>
+    <string name="template_edit_title">Edit Template</string>
+    <string name="template_name_label">Template Name</string>
+    <string name="template_threshold_label">Matching Threshold: %d%%</string>
+    <string name="template_crop">Crop</string>
+    
+    <!-- US-1.7: Group Filter -->
+    <string name="template_filter_all">All</string>
+    <string name="template_filter_uncategorized">Uncategorized</string>
+</resources>

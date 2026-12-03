@@ -225,6 +225,12 @@ public final class ContainerApplication extends Application {
             try {
                 BlackBoxCore.get().doCreate();
                 if (BlackBoxCore.get().isMainProcess()) {
+                    try {
+                        vn.antcontainer.automate.AutoMateHostBridge.initIfMainProcess(this);
+                    } catch (Throwable autoMateErr) {
+                        LaunchDiagnostics.record("AutoMate init failed: " + autoMateErr.getClass().getSimpleName()
+                                + " - " + autoMateErr.getMessage());
+                    }
                     WebControlAutoShare.install(this);
                     WebControlHostLink.install(this);
                     RegionWatchdog.install(this);

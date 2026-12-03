@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="floating_button_desc">AutoMate floating controls</string>
+    <string name="notification_title">AutoMate Overlay Active</string>
+    <string name="notification_text">Tap to open app</string>
+    <string name="channel_name">Floating Controls</string>
+    <string name="channel_desc">AutoMate floating overlay controls</string>
+    
+    <!-- ScreenCaptureService strings -->
+    <string name="screen_capture_channel_name">Screen Capture</string>
+    <string name="screen_capture_channel_desc">AutoMate screen capture service</string>
+    <string name="screen_capture_notification_title">Screen Capture Active</string>
+    <string name="screen_capture_notification_text">AutoMate is capturing your screen</string>
+    <string name="capture_cancel">Cancel</string>
+    <string name="capture_confirm">Confirm</string>
+    <string name="capture_name_title">Name Your Template</string>
+    <string name="capture_name_desc">Give this template a descriptive name:</string>
+    <string name="capture_name_label">Template Name</string>
+    <string name="capture_save">Save</string>
+    <string name="template_group_label">Add to Group (optional)</string>
+    <string name="template_no_group">No Group</string>
+    
+    <!-- Builder Screen -->
+    <string name="builder_macro_name">Macro Name</string>
+    <string name="builder_infinite_loop">Infinite Loop</string>
+    <string name="builder_loop_count">Count</string>
+    <string name="builder_manage_variables">Manage Variables</string>
+    <string name="builder_actions_count">Actions (%d)</string>
+    <string name="builder_no_actions">No actions added</string>
+    <string name="builder_add_action">Add Action</string>
+    <string name="builder_group_label">Group</string>
+    <string name="builder_uncategorized">Uncategorized</string>
+    
+    <!-- Variable Management -->
+    <string name="variables_title">Variables</string>
+    <string name="variables_empty">No variables defined</string>
+    <string name="variables_add">Add Variable</string>
+    <string name="variables_add_title">Add Variable</string>
+    <string name="variables_edit_title">Edit Variable</string>
+    <string name="variables_name_label">Name</string>
+    <string name="variables_value_label">Initial Value</string>
+    <string name="variables_type_label">Value Type</string>
+    <string name="variables_type_string">Text</string>
+    <string name="variables_type_string_desc">Names, words, or sentences</string>
+    <string name="variables_type_number">Number</string>
+    <string name="variables_type_number_desc">Counts, amounts, or math</string>
+    <string name="variables_type_boolean">Yes / No</string>
+    <string name="variables_type_boolean_desc">True/False switches</string>
+    <string name="variables_delete_title">Delete Variable?</string>
+    <string name="variables_delete_message">Are you sure you want to delete \'%s\'?</string>
+    <string name="variables_delete_warning">Warning: This variable is used in:</string>
+    
+    <!-- Condition Editor -->
+    <string name="condition_add">Add Condition</string>
+    <string name="condition_none">No conditions - action always runs</string>
+    <string name="condition_type_template">Template Visible</string>
+    <string name="condition_type_text">Text Visible</string>
+    <string name="condition_type_variable">Variable Check</string>
+    <string name="condition_inverted">(Inverted)</string>
+    <string name="condition_select_template">Select Template</string>
+    <string name="condition_text_hint">Enter text to check</string>
+    <string name="condition_variable_select">Select Variable</string>
+    <string name="condition_operator">Operator</string>
+    <string name="condition_compare_value">Compare Value</string>
+    <string name="condition_retry_settings">Retry Settings</string>
+    <string name="condition_retry_count">Retry Count</string>
+    <string name="condition_retry_interval">Interval</string>
+    
+    <!-- Edit Action Screen -->
+    <string name="edit_action_title">Edit Action</string>
+    <string name="edit_action_tab_settings">Settings</string>
+    <string name="edit_action_tab_conditions">Conditions</string>
+    <string name="edit_action_delay_before">Delay before action (ms)</string>
+    <string name="edit_action_delay_after">Delay after action (ms)</string>
+    <string name="edit_action_update">Update</string>
+    
+    <!-- Add Action Screen -->
+    <string name="add_action_title">Add Action</string>
+    <string name="add_action_template">Template</string>
+    <string name="add_action_find_template">Find Template</string>
+    <string name="add_action_find_all_templates">Find All Templates</string>
+    <string name="add_action_tap_text">Tap Text</string>
+    <string name="add_action_find_text">Find Text</string>
+    <string name="add_action_read_text">Read Text</string>
+    <string name="add_action_wait">Wait</string>
+    <string name="add_action_tap">Tap</string>
+    <string name="add_action_swipe">Swipe</string>
+    <string name="add_action_back">Back</string>
+    <string name="add_action_set_var">Set Var</string>
+    <string name="add_action_paste_variable">Paste Variable</string>
+    <string name="add_action_set_coord">Set Coord</string>
+    <string name="add_action_end_macro">End Macro</string>
+    <string name="add_action_loop_start">Loop Start</string>
+    <string name="add_action_loop_end">Loop End</string>
+    <string name="add_action_loop_table">Loop Table</string>
+    <string name="add_action_clear_table">Clear Table</string>
+    <string name="add_action_run_macro">Run Macro</string>
+    <string name="add_action_category_basic">Basic Actions</string>
+    <string name="add_action_category_template">Template Actions</string>
+    <string name="add_action_category_text">Text Actions</string>
+    <string name="add_action_category_variable">Variables</string>
+    <string name="add_action_category_control">Control</string>
+    <string name="add_action_category_tap">Tap Actions</string>
+    <string name="add_action_custom_swipe">Custom Swipe</string>
+    
+    <!-- Action Types -->
+    <string name="action_type_tap">Tap at Coordinate</string>
+    <string name="action_type_tap_template">Tap on Template</string>
+    <string name="action_type_tap_text">Tap on Text</string>
+    <string name="action_type_swipe">Swipe</string>
+    <string name="action_type_wait">Wait</string>
+    <string name="action_type_read_text">Read Text</string>
+    <string name="action_type_set_variable">Set Variable</string>
+    <string name="action_type_loop_start">Loop Start</string>
+    <string name="action_type_loop_end">Loop End</string>
+    <string name="action_type_end_macro">End Macro</string>
+    <string name="action_type_go_back">Go Back</string>
+    <string name="action_type_run_macro">Run Macro</string>
+</resources>

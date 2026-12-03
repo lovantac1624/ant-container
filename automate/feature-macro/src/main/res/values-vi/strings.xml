@@ -1,0 +1,198 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Macro List -->
+    <string name="macro_list_title">Macro</string>
+    <string name="macro_create_new">Tạo Macro</string>
+    <string name="macro_history_desc">Lịch sử chạy</string>
+    <string name="macro_empty_title">Chưa có Macro nào</string>
+    <string name="macro_empty_message">Tạo macro đầu tiên để bắt đầu tự động hóa</string>
+    <string name="macro_create_button">Tạo Macro</string>
+    <string name="macro_duplicate">Nhân bản</string>
+    <string name="macro_duplicate_success">Đã nhân bản macro</string>
+    <string name="macro_limit_reached">Đã đạt giới hạn macro. Nâng cấp Pro để tạo không giới hạn.</string>
+    <string name="macro_delete_confirm_title">Xóa Macro?</string>
+    <string name="macro_delete_confirm_message">Bạn có chắc chắn muốn xóa \"%1$s\"? Hành động này không thể hoàn tác.</string>
+    <string name="macro_run_button">Chạy</string>
+    <string name="macro_edit_button">Sửa</string>
+    <string name="macro_last_run">Chạy lần cuối: %1$s</string>
+    <string name="macro_never_run">Chưa chạy</string>
+    <string name="macro_actions_count">%1$d hành động</string>
+    <string name="macro_search_hint">Tìm kiếm macro...</string>
+    <string name="macro_modified_time">Sửa đổi %1$s</string>
+    <string name="search_clear_desc">Xóa tìm kiếm</string>
+    
+    <!-- Import Indicators -->
+    <string name="macro_by_author">bởi @%1$s</string>
+    <string name="macro_update_available">Cập nhật</string>
+    <string name="macro_imported">Đã nhập</string>
+    
+    <!-- Macro Builder -->
+    <string name="macro_builder_title_create">TẠO MACRO</string>
+    <string name="macro_builder_title_edit">SỬA MACRO</string>
+    <string name="macro_name_label">Tên Macro</string>
+    <string name="macro_name_error_empty">Tên không được để trống</string>
+    <string name="macro_add_action_button">Thêm hành động</string>
+    <string name="macro_save_success">Đã lưu macro thành công</string>
+    <string name="macro_save_error">Lỗi khi lưu macro: %1$s</string>
+    <string name="macro_delete_action_title">Xóa hành động</string>
+    <string name="macro_delete_action_message">Bạn có chắc chắn muốn xóa hành động này?</string>
+    
+    <!-- Action Types -->
+    <string name="action_editor_title">Cấu hình hành động</string>
+    <string name="action_type_tap_template">Chạm vào mẫu ảnh</string>
+    <string name="action_type_tap_coords">Chạm tọa độ</string>
+    <string name="action_type_swipe">Vuốt màn hình</string>
+    <string name="action_type_wait">Chờ / Delay</string>
+    <string name="action_type_back">Quay lại (Back)</string>
+    
+    <!-- Action Editor -->
+    <string name="action_config_back_none">Không cần cấu hình cho hành động Quay lại</string>
+    <string name="action_title_edit_tap_template">Sửa chạm mẫu ảnh</string>
+    <string name="action_title_edit_tap_coords">Sửa chạm tọa độ</string>
+    <string name="action_title_edit_wait">Sửa chờ</string>
+    <string name="action_title_edit_swipe">Sửa vuốt</string>
+    <string name="action_title_edit_back">Sửa quay lại</string>
+    <string name="action_config_tap_template">Cấu hình chạm vào mẫu ảnh</string>
+    <string name="action_config_tap_template_desc">Hành động này sẽ chạm vào màn hình khi tìm thấy hình ảnh mẫu đã chọn.</string>
+    <string name="action_config_select_template">Chọn mẫu ảnh</string>
+    <string name="action_config_no_template_selected">Chưa chọn mẫu ảnh</string>
+    <string name="action_config_timeout">Thời gian chờ (ms)</string>
+    <string name="action_config_threshold">Độ chính xác (0.1 - 1.0)</string>
+    <string name="action_config_offset_x">Dịch chuyển X (px)</string>
+    <string name="action_config_offset_y">Dịch chuyển Y (px)</string>
+    
+    <string name="action_config_wait">Cấu hình chờ</string>
+    <string name="action_config_wait_desc">Tạm dừng thực thi trong một khoảng thời gian.</string>
+    <string name="action_config_duration">Thời gian (ms)</string>
+    
+    <string name="action_config_swipe">Cấu hình vuốt</string>
+    <string name="action_config_swipe_desc">Thực hiện thao tác vuốt từ điểm này sang điểm khác.</string>
+    <string name="action_config_start_x">X bắt đầu</string>
+    <string name="action_config_start_y">Y bắt đầu</string>
+    <string name="action_config_end_x">X kết thúc</string>
+    <string name="action_config_end_y">Y kết thúc</string>
+    
+    <string name="action_config_tap_coords">Cấu hình chạm tọa độ</string>
+    <string name="action_config_tap_coords_desc">Chạm vào vị trí X, Y cụ thể trên màn hình.</string>
+    <string name="action_config_x">Tọa độ X</string>
+    <string name="action_config_y">Tọa độ Y</string>
+    
+    <string name="action_config_template_label">Mẫu ảnh</string>
+    <string name="action_config_change_template">Đổi mẫu ảnh</string>
+    <string name="action_config_offset_title">Dịch chuyển (tùy chọn)</string>
+    <string name="action_config_offset_desc">Điều chỉnh vị trí chạm so với tâm mẫu ảnh</string>
+    <string name="unit_px">px</string>
+    <string name="unit_ms">ms</string>
+    <string name="error_duration_positive">Thời gian phải lớn hơn 0</string>
+    <string name="action_config_presets">Cài đặt nhanh</string>
+    <string name="action_config_swipe_duration">Thời gian vuốt</string>
+    <string name="swipe_duration_hint">Thông thường: 300-500ms</string>
+    
+    <!-- Loop Config -->
+    <string name="loop_config_title">Cấu hình lặp</string>
+    <string name="loop_mode_none">Không lặp (Chạy 1 lần)</string>
+    <string name="loop_mode_count">Số lần cố định</string>
+    <string name="loop_mode_infinite">Lặp vô hạn</string>
+    <string name="loop_count_label">Số lần lặp</string>
+    <string name="loop_delay_label">Chờ giữa các lần lặp (ms)</string>
+    <string name="action_collapse">Thu gọn</string>
+    <string name="action_expand">Mở rộng</string>
+    <string name="loop_delay_label_format">Chờ giữa các lần lặp: %1$ds</string>
+    <string name="loop_stop_on_error_title">Dừng khi lỗi</string>
+    <string name="loop_stop_on_error_desc">Dừng toàn bộ nếu có hành động thất bại</string>
+    <string name="loop_mode_none_desc">Chạy 1 lần</string>
+    <string name="loop_count_format">%1$d lần</string>
+    <string name="loop_count_desc_format">Lặp %1$d lần</string>
+    <string name="loop_mode_infinite_desc">Lặp cho đến khi dừng</string>
+    
+    <!-- Macro Builder Actions -->
+    <string name="macro_actions_title">HÀNH ĐỘNG</string>
+    <string name="macro_actions_empty">Chưa có hành động nào.\nChạm + để thêm.</string>
+    <string name="macro_action_step_title">Bước %1$d: %2$s</string>
+    <string name="macro_add_action_dialog_title">Thêm hành động</string>
+    <string name="action_drag">Kéo để sắp xếp</string>
+    
+    <!-- Action Descriptions -->
+    <string name="action_desc_tap_template">Mẫu: %1$s</string>
+    <string name="action_desc_tap_coords">(%1$d, %2$d)</string>
+    <string name="action_desc_wait">%1$d ms</string>
+    <string name="action_desc_swipe">(%1$d,%2$d) -> (%3$d,%4$d)</string>
+    <string name="action_desc_back">Nhấn nút Back</string>
+    <string name="action_desc_template_not_selected">Chưa chọn</string>
+    
+    <!-- Template Picker Dialog -->
+    <string name="template_capture_new">Chụp mẫu mới</string>
+    <string name="template_empty_title">Chưa có mẫu nào</string>
+    <string name="template_empty_message">Hãy chụp mẫu đầu tiên</string>
+    <string name="template_capture_button">Chụp mẫu</string>
+    <string name="template_created_at">Đã tạo: %1$s</string>
+    <string name="action_selected">Đã chọn</string>
+    <string name="action_config_swipe_direction">Hướng vuốt</string>
+    <string name="action_config_start_pos">Vị trí bắt đầu</string>
+    <string name="action_config_end_pos">Vị trí kết thúc</string>
+    <string name="direction_up">LÊN</string>
+    <string name="direction_down">XUỐNG</string>
+    <string name="direction_left">TRÁI</string>
+    <string name="direction_right">PHẢI</string>
+    <string name="action_config_tap_pos">Vị trí chạm</string>
+    <string name="action_config_visual_picker">Chọn trực quan</string>
+    <string name="action_config_visual_picker_desc">Chạm vào vùng bên dưới để chọn tọa độ</string>
+    <string name="screen_size_format">Kích thước màn hình: ~%1$d × %2$d dp</string>
+    <string name="error_macro_name_empty">Tên không được để trống</string>
+    <string name="error_macro_no_actions">Macro phải có ít nhất một hành động</string>
+    <string name="error_template_required">Cần chọn mẫu hình ảnh</string>
+    
+    <!-- Relative Time Formatting -->
+    <string name="time_just_now">vừa xong</string>
+    <string name="time_minutes_ago">%d phút trước</string>
+    <string name="time_hours_ago">%d giờ trước</string>
+    <string name="time_days_ago">%d ngày trước</string>
+    
+    <!-- Group Management -->
+    <string name="group_add_title">Thêm Nhóm Mới</string>
+    <string name="group_edit_title">Chỉnh Sửa Nhóm</string>
+    <string name="group_name_label">Tên</string>
+    <string name="group_icon_label">Biểu tượng</string>
+    <string name="group_color_label">Màu sắc</string>
+    <string name="group_description_label">Mô tả (không bắt buộc)</string>
+    <string name="group_change_icon">Đổi biểu tượng</string>
+    <string name="group_delete_title">Xóa Nhóm?</string>
+    <string name="group_delete_message">Bạn muốn làm gì với các macro trong nhóm này?</string>
+    <string name="group_delete_contains">\"%1$s\" chứa:</string>
+    <string name="group_delete_macro_count">• %1$d macro</string>
+    <string name="group_delete_template_count">• %1$d template</string>
+    <string name="group_delete_option_move">Chuyển macro sang Chưa phân loại</string>
+    <string name="group_delete_option_delete_all">Xóa tất cả</string>
+    <string name="group_select_icon_title">Chọn Biểu Tượng</string>
+    
+    <!-- Move Macro -->
+    <string name="move_macro_title">Di chuyển đến Nhóm</string>
+    <string name="move_macro_subtitle">Chọn nhóm cho \"%1$s\"</string>
+    <string name="group_uncategorized">Không có nhóm (Chưa phân loại)</string>
+    <string name="selected">Đã chọn</string>
+    <string name="move_to_group">Di chuyển đến Nhóm</string>
+    
+    <!-- Threshold Configuration (Imported Groups) -->
+    <string name="threshold_config_title">Tùy Chỉnh Threshold</string>
+    <string name="threshold_config_description">Cấu hình threshold phát hiện tùy chỉnh cho tất cả template trong nhóm này khi chạy.</string>
+    <string name="threshold_enable_custom">Bật Threshold Tùy Chỉnh</string>
+    <string name="threshold_status_custom">Tùy chỉnh: %1$s</string>
+    <string name="threshold_status_default">Sử dụng mặc định của template</string>
+    <string name="threshold_label">Ngưỡng Phát Hiện</string>
+    <string name="threshold_reset">Đặt lại 80%</string>
+    <string name="threshold_config_info">Giá trị cao = khớp chính xác hơn (ít nhầm lẫn)\nGiá trị thấp = linh hoạt hơn (có thể khớp hình tương tự)</string>
+    <string name="threshold_save">Lưu</string>
+    <string name="threshold_menu_configure">Cấu Hình Threshold</string>
+    
+    <!-- Extra Delay Configuration (Imported Groups) -->
+    <string name="extra_delay_config_title">Thêm Độ Trễ</string>
+    <string name="extra_delay_config_description">Thêm độ trễ sau mỗi hành động. Hữu ích cho thiết bị chậm cần nhiều thời gian hơn giữa các hành động.</string>
+    <string name="extra_delay_enable">Bật Thêm Độ Trễ</string>
+    <string name="extra_delay_status_enabled">+%1$dms sau mỗi hành động</string>
+    <string name="extra_delay_status_disabled">Không có độ trễ thêm</string>
+    <string name="extra_delay_label">Độ Trễ Thêm</string>
+    <string name="extra_delay_reset">Đặt lại 500ms</string>
+    <string name="extra_delay_config_info">Độ trễ này được cộng thêm vào độ trễ sau mỗi hành động.\nGiá trị cao = thực thi chậm hơn, tin cậy hơn trên thiết bị chậm.</string>
+    <string name="extra_delay_save">Lưu</string>
+    <string name="extra_delay_menu_configure">Cấu Hình Thêm Độ Trễ</string>
+</resources>

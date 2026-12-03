@@ -26,3 +26,15 @@
     @androidx.annotation.Keep *;
     native <methods>;
 }
+
+# AutoMate Kotlinx Serialization, Room & NativeVision
+-keep @kotlinx.serialization.Serializable class hieu9779.automate.** { *; }
+-keep,includedescriptorclasses class hieu9779.automate.**$$serializer { *; }
+-keep class hieu9779.automate.core.domain.model.MacroAction$* { *; }
+-keep class hieu9779.automate.core.domain.model.MacroCondition$* { *; }
+-keep class * extends androidx.room.RoomDatabase
+-keep @androidx.room.Entity class hieu9779.automate.** { *; }
+-keep @androidx.room.Dao class hieu9779.automate.** { *; }
+-keep class hieu9779.automate.core.detection.NativeVision {
+    native <methods>;
+}

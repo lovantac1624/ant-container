@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="60dp"
+    android:layout_height="60dp"
+    android:background="@drawable/floating_button_background"
+    android:clickable="true"
+    android:focusable="true"
+    android:elevation="8dp">
+
+    <ImageView
+        android:id="@+id/icon_automate"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:layout_gravity="center"
+        android:src="@drawable/ic_floating_capture"
+        android:contentDescription="@string/floating_button_desc"
+        app:tint="#FFFFFF" />
+
+</FrameLayout>

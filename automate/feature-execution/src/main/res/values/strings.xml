@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="execution_control_collapse">Collapse</string>
+    <string name="execution_control_expand">Expand</string>
+    <string name="execution_control_play">Play</string>
+    <string name="execution_control_pause">Pause</string>
+    <string name="execution_control_resume">Resume</string>
+    <string name="execution_control_stop">Stop</string>
+    <string name="execution_control_kill">Close</string>
+    <string name="history_title">Execution History</string>
+    <string name="history_clean_records">Clean old records</string>
+    <string name="history_actions_format">%1$d/%2$d actions • %3$dms</string>
+    <string name="history_error_prefix">Error: %s</string>
+    <string name="history_empty_title">No Execution History</string>
+    <string name="history_empty_desc">Execute a macro to see results here</string>
+    <string name="history_detail_status">Status: %s</string>
+    <string name="history_detail_success">✅ Success</string>
+    <string name="history_detail_failed">❌ Failed</string>
+    <string name="history_detail_time">Time: %s</string>
+    <string name="history_detail_duration">Duration: %dms</string>
+    <string name="history_detail_actions">Actions: %1$d/%2$d</string>
+    <string name="history_detail_error_label">Error:</string>
+    <string name="history_detail_device">Device: %1$s (Android %2$s)</string>
+    <string name="notification_execution_title">AutoMate Execution</string>
+    <string name="notification_execution_text">Macro is running...</string>
+    <string name="notification_channel_execution_name">Execution Overlay</string>
+    <string name="notification_channel_execution_desc">Shows floating controls for macro execution</string>
+    <string name="error_notification_title">Execution Paused</string>
+    <string name="error_template_not_found">Template not found</string>
+    <string name="error_accessibility_disabled">Accessibility Service disabled</string>
+    <string name="error_orientation_changed">Screen orientation changed</string>
+    <string name="error_screen_off">Screen turned off</string>
+    <string name="error_low_memory">Low memory</string>
+    <string name="error_matching_failed">Template matching failed</string>
+    <string name="error_gesture_failed">Gesture failed</string>
+    <string name="error_unknown">Error occurred</string>
+    <string name="notification_channel_error_name">Execution Errors</string>
+    <string name="notification_channel_error_desc">Notifications for macro execution errors</string>
+    <string name="executor_error_accessibility_unavailable">Accessibility service not available</string>
+    <string name="executor_error_tap_failed">Failed to dispatch tap gesture</string>
+    <string name="executor_error_gesture_failed">Gesture dispatch failed</string>
+    <string name="executor_error_text_not_found">Text not found: %s</string>
+    <string name="executor_error_variable_not_found">Variable not found: %s</string>
+    <string name="executor_error_action_failed">Action execution failed</string>
+    <string name="executor_error_unknown">Unknown error</string>
+    <string name="engine_error_macro_not_found">Macro not found: %s</string>
+    <string name="engine_error_macro_disabled">Macro is disabled: %s</string>
+    <string name="engine_error_macro_no_actions">Macro has no actions: %s</string>
+    <string name="engine_error_execution_in_progress">Execution already in progress</string>
+
+    <!-- Loop Config (Runtime) -->
+    <string name="loop_config_section_title">Loop</string>
+    <string name="loop_config_run_once">Run Once</string>
+    <string name="loop_config_infinite">Infinite</string>
+    <string name="loop_config_loop_count">Loop Count</string>
+    <string name="loop_config_delay">Delay (min)</string>
+    <string name="loop_config_delay_between_loops">Delay between loops (minutes)</string>
+</resources>

@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Common Actions -->
+    <string name="action_save">Lưu</string>
+    <string name="action_cancel">Hủy</string>
+    <string name="action_delete">Xóa</string>
+    <string name="action_edit">Sửa</string>
+    <string name="action_confirm">Xác nhận</string>
+    <string name="action_back">Quay lại</string>
+    <string name="action_next">Tiếp theo</string>
+    <string name="action_skip">Bỏ qua</string>
+    <string name="action_ok">OK</string>
+    <string name="action_yes">Có</string>
+    <string name="action_no">Không</string>
+    <string name="action_close">Đóng</string>
+    <string name="action_search">Tìm kiếm</string>
+    <string name="action_clear">Xóa</string>
+    <string name="action_refresh">Làm mới</string>
+    <string name="action_upload">Tải lên</string>
+    <string name="action_download">Tải xuống</string>
+    <string name="action_create">Tạo mới</string>
+    <string name="action_update">Cập nhật</string>
+    <string name="action_add">Thêm</string>
+    <string name="action_remove">Xóa bỏ</string>
+    <string name="action_done">Xong</string>
+    <string name="action_move_up">Di chuyển lên</string>
+    <string name="action_move_down">Di chuyển xuống</string>
+    <string name="action_duplicate">Nhân bản</string>
+    <string name="action_copy">Sao chép</string>
+    <string name="action_paste">Dán</string>
+    <string name="action_insert_above">Chèn phía trên</string>
+    <string name="action_insert_below">Chèn phía dưới</string>
+    <string name="action_paste_above">Dán phía trên</string>
+    <string name="action_paste_below">Dán phía dưới</string>
+    
+    <!-- Common Status -->
+    <string name="status_error">Lỗi</string>
+    <string name="status_success">Thành công</string>
+    <string name="status_loading">Đang tải...</string>
+    <string name="status_checking">Đang kiểm tra...</string>
+    <string name="status_connected">Đã kết nối</string>
+    <string name="status_disconnected">Mất kết nối</string>
+    <string name="status_disabled">Vô hiệu</string>
+    <string name="status_enabled">Đang hoạt động</string>
+    
+    <!-- Common Dialogs -->
+    <string name="dialog_confirm_delete_title">Xóa mục này?</string>
+    <string name="dialog_confirm_delete_message">Bạn có chắc chắn muốn xóa mục này không? Hành động này không thể hoàn tác.</string>
+    <string name="dialog_error_title">Đã xảy ra lỗi</string>
+    
+    <!-- Common Placeholders -->
+    <string name="placeholder_search">Tìm kiếm...</string>
+    <string name="placeholder_no_data">Không có dữ liệu</string>
+    <string name="placeholder_name">Tên</string>
+    <string name="placeholder_description">Mô tả</string>
+    <string name="placeholder_optional">Không bắt buộc</string>
+    
+    <!-- Common Labels -->
+    <string name="label_name">Tên</string>
+    <string name="label_description">Mô tả (không bắt buộc)</string>
+    <string name="label_value">Giá trị</string>
+    <string name="label_type">Loại</string>
+    <string name="label_count">Số lượng</string>
+    <string name="label_settings">Cài đặt</string>
+    <string name="label_actions">Hành động</string>
+    <string name="label_variables">Biến</string>
+    <string name="label_conditions">Điều kiện</string>
+    
+    <!-- Common Values -->
+    <string name="value_true">Đúng</string>
+    <string name="value_false">Sai</string>
+    <string name="value_uncategorized">Chưa phân loại</string>
+    
+    <!-- Common Errors -->
+    <string name="error_not_logged_in">Vui lòng đăng nhập để đồng bộ dữ liệu</string>
+    <string name="error_connection_failed">Không thể kết nối đến server</string>
+    <string name="error_unknown">Lỗi không xác định</string>
+    <string name="error_upload_failed">Tải lên thất bại</string>
+    <string name="error_download_failed">Tải xuống thất bại</string>
+</resources>

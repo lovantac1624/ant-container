@@ -469,16 +469,22 @@ public final class ShellVirtualDisplayClient {
     }
 
     private volatile boolean remoteCaptureRequired;
+    private volatile boolean automateCaptureRequired;
 
     public void setRemoteCaptureRequired(boolean required) {
         remoteCaptureRequired = required;
         releaseIdleGrabConnection();
     }
 
+    public void setAutoMateCaptureRequired(boolean required) {
+        automateCaptureRequired = required;
+        releaseIdleGrabConnection();
+    }
+
     private void releaseIdleGrabConnection() {
-        if (!offscreenCaptureRequired && !remoteCaptureRequired) {
+        if (!offscreenCaptureRequired && !remoteCaptureRequired && !automateCaptureRequired) {
             synchronized (grabLock) {
-                if (!offscreenCaptureRequired && !remoteCaptureRequired) {
+                if (!offscreenCaptureRequired && !remoteCaptureRequired && !automateCaptureRequired) {
                     closeGrabConnLocked();
                     grabScratchBytes = null;
                 }
@@ -573,6 +579,7 @@ public final class ShellVirtualDisplayClient {
         }
         daemonAlive = false;
         offscreenCaptureRequired = false;
+        automateCaptureRequired = false;
         synchronized (previewLock) {
             previewTextureView = null;
         }
@@ -780,7 +787,7 @@ public final class ShellVirtualDisplayClient {
                             wrappedBuf = null;
                             releasedLocal = true;
                         }
-                        boolean desiredDaemonCapture = offscreenCaptureRequired || remoteCaptureRequired;
+                        boolean desiredDaemonCapture = offscreenCaptureRequired || remoteCaptureRequired || automateCaptureRequired;
                         if (daemonCaptureActive != desiredDaemonCapture) {
                             try {
                                 if (sendCaptureActiveState(conn, desiredDaemonCapture)) {

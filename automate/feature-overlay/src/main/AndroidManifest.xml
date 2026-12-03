@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    
+    <application>
+        <service
+            android:name=".FloatingOverlayService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
+            tools:targetApi="34">
+            <!-- Required for specialUse foreground service type (API 34+) -->
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="automation"
+                tools:targetApi="34" />
+        </service>
+        
+        <service
+            android:name=".ScreenCaptureService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+        
+        <activity
+            android:name=".capture.TemplateCaptureActivity"
+            android:theme="@style/Theme.AutoMate"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize"
+            android:exported="false" />
+    </application>
+    
+</manifest>

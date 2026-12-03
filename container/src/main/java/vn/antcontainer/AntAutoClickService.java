@@ -49,6 +49,7 @@ public class AntAutoClickService extends AccessibilityService {
     public void onServiceConnected() {
         super.onServiceConnected();
         sInstance = this;
+        hieu9779.automate.feature.execution.service.AccessibilityHostBridge.onServiceConnected(this);
         Log.i(TAG, "AntAutoClickService connected and ready");
         try {
             android.accessibilityservice.AccessibilityServiceInfo info = getServiceInfo();
@@ -307,6 +308,7 @@ public class AntAutoClickService extends AccessibilityService {
     @Override
     public boolean onUnbind(Intent intent) {
         sInstance = null;
+        hieu9779.automate.feature.execution.service.AccessibilityHostBridge.onServiceDisconnected(this);
         synchronized (mTapQueue) {
             mTapQueue.clear();
             mIsDispatching = false;
@@ -318,6 +320,7 @@ public class AntAutoClickService extends AccessibilityService {
     @Override
     public void onDestroy() {
         sInstance = null;
+        hieu9779.automate.feature.execution.service.AccessibilityHostBridge.onServiceDisconnected(this);
         synchronized (mTapQueue) {
             mTapQueue.clear();
             mIsDispatching = false;

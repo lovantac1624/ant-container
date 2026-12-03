@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="template_library_title">Mẫu</string>
+    <string name="template_capture_new">Chụp mẫu mới</string>
+    <string name="template_permission_required">Cần quyền chụp màn hình để tạo mẫu</string>
+    <string name="template_overlay_permission_required">Cần quyền hiển thị trên ứng dụng khác</string>
+    <string name="template_empty_title">Chưa có mẫu nào</string>
+    <string name="template_empty_message">Chụp mẫu đầu tiên để bắt đầu tự động hóa</string>
+    <string name="template_capture_button">Chụp Mẫu</string>
+    <string name="template_no_results">Không tìm thấy mẫu nào cho \"%1$s\"</string>
+    <string name="template_delete_confirm_title">Xóa mẫu?</string>
+    <string name="template_delete_confirm_message">Bạn có chắc chắn muốn xóa \'%1$s\' không? Hành động này không thể hoàn tác.</string>
+    <string name="template_preview_title">Xem trước mẫu</string>
+    <string name="template_edit_title">Sửa mẫu</string>
+    <string name="template_name_label">Tên mẫu</string>
+    <string name="template_threshold_label">Ngưỡng khớp: %d%%</string>
+    <string name="template_crop">Cắt</string>
+    
+    <!-- US-1.7: Group Filter -->
+    <string name="template_filter_all">Tất cả</string>
+    <string name="template_filter_uncategorized">Chưa phân loại</string>
+</resources>

@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="floating_button_desc">Điều khiển nổi AutoMate</string>
+    <string name="notification_title">Lớp phủ AutoMate đang hoạt động</string>
+    <string name="notification_text">Chạm để mở ứng dụng</string>
+    <string name="channel_name">Điều khiển nổi</string>
+    <string name="channel_desc">Điều khiển lớp phủ nổi AutoMate</string>
+    
+    <!-- ScreenCaptureService strings -->
+    <string name="screen_capture_channel_name">Chụp màn hình</string>
+    <string name="screen_capture_channel_desc">Dịch vụ chụp màn hình AutoMate</string>
+    <string name="screen_capture_notification_title">Đang chụp màn hình</string>
+    <string name="screen_capture_notification_text">AutoMate đang chụp màn hình của bạn</string>
+
+    <string name="capture_cancel">Hủy</string>
+    <string name="capture_confirm">Xác nhận</string>
+    <string name="capture_name_title">Đặt tên mẫu</string>
+    <string name="capture_name_desc">Đặt tên mô tả cho mẫu này:</string>
+    <string name="capture_name_label">Tên mẫu</string>
+    <string name="capture_save">Lưu</string>
+    <string name="template_group_label">Thêm vào nhóm (tùy chọn)</string>
+    <string name="template_no_group">Không có nhóm</string>
+    
+    <!-- Builder Screen -->
+    <string name="builder_macro_name">Tên Macro</string>
+    <string name="builder_infinite_loop">Lặp vô hạn</string>
+    <string name="builder_loop_count">Số lần</string>
+    <string name="builder_manage_variables">Quản lý biến</string>
+    <string name="builder_actions_count">Hành động (%d)</string>
+    <string name="builder_no_actions">Chưa có hành động nào</string>
+    <string name="builder_add_action">Thêm hành động</string>
+    <string name="builder_group_label">Nhóm</string>
+    <string name="builder_uncategorized">Chưa phân loại</string>
+    
+    <!-- Variable Management -->
+    <string name="variables_title">Biến</string>
+    <string name="variables_empty">Chưa có biến nào</string>
+    <string name="variables_add">Thêm biến</string>
+    <string name="variables_add_title">Thêm biến</string>
+    <string name="variables_edit_title">Sửa biến</string>
+    <string name="variables_name_label">Tên</string>
+    <string name="variables_value_label">Giá trị ban đầu</string>
+    <string name="variables_type_label">Loại giá trị</string>
+    <string name="variables_type_string">Văn bản</string>
+    <string name="variables_type_string_desc">Tên, từ, hoặc câu</string>
+    <string name="variables_type_number">Số</string>
+    <string name="variables_type_number_desc">Số đếm, số lượng, hoặc tính toán</string>
+    <string name="variables_type_boolean">Có / Không</string>
+    <string name="variables_type_boolean_desc">Công tắc Đúng/Sai</string>
+    <string name="variables_delete_title">Xóa biến?</string>
+    <string name="variables_delete_message">Bạn có chắc muốn xóa \'%s\'?</string>
+    <string name="variables_delete_warning">Cảnh báo: Biến này đang được sử dụng trong:</string>
+    
+    <!-- Condition Editor -->
+    <string name="condition_add">Thêm điều kiện</string>
+    <string name="condition_none">Không có điều kiện - hành động luôn chạy</string>
+    <string name="condition_type_template">Mẫu hiển thị</string>
+    <string name="condition_type_text">Văn bản hiển thị</string>
+    <string name="condition_type_variable">Kiểm tra biến</string>
+    <string name="condition_inverted">(Đảo ngược)</string>
+    <string name="condition_select_template">Chọn mẫu</string>
+    <string name="condition_text_hint">Nhập văn bản để kiểm tra</string>
+    <string name="condition_variable_select">Chọn biến</string>
+    <string name="condition_operator">Toán tử</string>
+    <string name="condition_compare_value">Giá trị so sánh</string>
+    <string name="condition_retry_settings">Cài đặt thử lại</string>
+    <string name="condition_retry_count">Số lần thử</string>
+    <string name="condition_retry_interval">Khoảng cách</string>
+    
+    <!-- Edit Action Screen -->
+    <string name="edit_action_title">Sửa hành động</string>
+    <string name="edit_action_tab_settings">Cài đặt</string>
+    <string name="edit_action_tab_conditions">Điều kiện</string>
+    <string name="edit_action_delay_before">Độ trễ trước hành động (ms)</string>
+    <string name="edit_action_delay_after">Độ trễ sau hành động (ms)</string>
+    <string name="edit_action_update">Cập nhật</string>
+    
+    <!-- Add Action Screen -->
+    <string name="add_action_title">Thêm hành động</string>
+    <string name="add_action_template">Mẫu</string>
+    <string name="add_action_find_template">Tìm mẫu</string>
+    <string name="add_action_tap_text">Chạm chữ</string>
+    <string name="add_action_find_text">Tìm chữ</string>
+    <string name="add_action_read_text">Đọc chữ</string>
+    <string name="add_action_wait">Đợi</string>
+    <string name="add_action_tap">Chạm</string>
+    <string name="add_action_swipe">Vuốt</string>
+    <string name="add_action_back">Quay lại</string>
+    <string name="add_action_set_var">Gán biến</string>
+    <string name="add_action_set_coord">Gán toạ độ</string>
+    <string name="add_action_end_macro">Kết thúc</string>
+    <string name="add_action_loop_start">Bắt đầu lặp</string>
+    <string name="add_action_loop_end">Kết thúc lặp</string>
+    <string name="add_action_loop_table">Lặp bảng</string>
+    <string name="add_action_clear_table">Xoá bảng</string>
+    <string name="add_action_run_macro">Chạy Macro</string>
+    <string name="add_action_category_basic">Hành động cơ bản</string>
+    <string name="add_action_category_template">Hành động mẫu</string>
+    <string name="add_action_category_text">Hành động văn bản</string>
+    <string name="add_action_category_variable">Biến</string>
+    <string name="add_action_category_control">Điều khiển</string>
+    <string name="add_action_category_tap">Chạm</string>
+    
+    <!-- Action Types -->
+    <string name="action_type_tap">Chạm tại tọa độ</string>
+    <string name="action_type_tap_template">Chạm vào mẫu</string>
+    <string name="action_type_tap_text">Chạm vào văn bản</string>
+    <string name="action_type_swipe">Vuốt</string>
+    <string name="action_type_wait">Đợi</string>
+    <string name="action_type_read_text">Đọc văn bản</string>
+    <string name="action_type_set_variable">Đặt biến</string>
+    <string name="action_type_loop_start">Bắt đầu vòng lặp</string>
+    <string name="action_type_loop_end">Kết thúc vòng lặp</string>
+    <string name="action_type_end_macro">Kết thúc Macro</string>
+    <string name="action_type_go_back">Quay lại</string>
+    <string name="action_type_run_macro">Chạy Macro</string>
+</resources>

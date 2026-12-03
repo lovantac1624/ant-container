@@ -1,0 +1,208 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Macro List -->
+    <string name="macro_list_title">Macros</string>
+    <string name="macro_create_new">Create Macro</string>
+    <string name="macro_history_desc">Execution History</string>
+    <string name="macro_empty_title">No Macros Yet</string>
+    <string name="macro_empty_message">Create your first macro to start automating tasks</string>
+    <string name="macro_create_button">Create Macro</string>
+    <string name="macro_duplicate">Duplicate</string>
+    <string name="macro_duplicate_success">Macro duplicated</string>
+    <string name="macro_limit_reached">Macro limit reached. Upgrade to Pro for unlimited macros.</string>
+    <string name="macro_delete_confirm_title">Delete Macro?</string>
+    <string name="macro_delete_confirm_message">Are you sure you want to delete \"%1$s\"? This cannot be undone.</string>
+    <string name="macro_run_button">Run</string>
+    <string name="macro_edit_button">Edit</string>
+    <string name="macro_last_run">Last run: %1$s</string>
+    <string name="macro_never_run">Never run</string>
+    <string name="macro_actions_count">%1$d actions</string>
+    <string name="macro_search_hint">Search macros...</string>
+    <string name="macro_modified_time">Modified %1$s</string>
+    <string name="search_clear_desc">Clear search</string>
+    
+    <!-- Import Indicators -->
+    <string name="macro_by_author">by @%1$s</string>
+    <string name="macro_update_available">Update</string>
+    <string name="macro_imported">Imported</string>
+    
+    <!-- Macro Builder -->
+    <string name="macro_builder_title_create">CREATE MACRO</string>
+    <string name="macro_builder_title_edit">EDIT MACRO</string>
+    <string name="macro_name_label">Macro Name</string>
+    <string name="macro_name_error_empty">Name cannot be empty</string>
+    <string name="macro_add_action_button">Add Action</string>
+    <string name="macro_save_success">Macro saved successfully</string>
+    <string name="macro_save_error">Failed to save macro: %1$s</string>
+    <string name="macro_delete_action_title">Delete Action</string>
+    <string name="macro_delete_action_message">Are you sure you want to delete this action?</string>
+    
+    <!-- Action Types -->
+    <string name="action_type_tap_template">Tap on Template</string>
+    <string name="action_type_tap_coords">Tap Coordinates</string>
+    <string name="action_type_swipe">Swipe Gesture</string>
+    <string name="action_type_wait">Wait / Delay</string>
+    <string name="action_type_back">Go Back</string>
+    
+    <!-- Action Editor -->
+    <string name="action_editor_title">Configure Action</string>
+    <string name="action_config_tap_template">Tap on Template Configuration</string>
+    <string name="action_config_tap_template_desc">This action will tap on the screen when the selected template image is found.</string>
+    <string name="action_config_select_template">Select Template</string>
+    <string name="action_config_no_template_selected">No template selected</string>
+    <string name="action_config_timeout">Timeout (ms)</string>
+    <string name="action_config_threshold">Match Threshold (0.1 - 1.0)</string>
+    <string name="action_config_offset_x">Offset X (px)</string>
+    <string name="action_config_offset_y">Offset Y (px)</string>
+    
+    <string name="action_config_wait">Wait Configuration</string>
+    <string name="action_config_wait_desc">Pause execution for a specified duration.</string>
+    <string name="action_config_duration">Duration (ms)</string>
+    
+    <string name="action_config_swipe">Swipe Configuration</string>
+    <string name="action_config_swipe_desc">Perform a swipe gesture from one point to another.</string>
+    <string name="action_config_start_x">Start X</string>
+    <string name="action_config_start_y">Start Y</string>
+    <string name="action_config_end_x">End X</string>
+    <string name="action_config_end_y">End Y</string>
+    
+    <string name="action_config_tap_coords">Tap Coordinates Configuration</string>
+    <string name="action_config_tap_coords_desc">Tap at a specific X, Y location on the screen.</string>
+    <string name="action_config_x">X Coordinate</string>
+    <string name="action_config_y">Y Coordinate</string>
+    
+    <string name="action_config_template_label">Template</string>
+    <string name="action_config_change_template">Change Template</string>
+    <string name="action_config_offset_title">Tap Offset (optional)</string>
+    <string name="action_config_offset_desc">Fine-tune the tap position relative to the template center</string>
+    <string name="unit_px">px</string>
+    <string name="unit_ms">ms</string>
+    <string name="error_duration_positive">Duration must be greater than 0</string>
+    <string name="error_template_required">Template is required</string>
+    <string name="action_config_presets">Quick Presets</string>
+    <string name="action_config_swipe_duration">Swipe Duration</string>
+    <string name="swipe_duration_hint">Typical: 300-500ms</string>
+    
+    <!-- Action Editor Titles -->
+    <string name="action_config_back_none">No configuration needed for Go Back action</string>
+    <string name="action_title_edit_tap_template">Edit Tap on Template</string>
+    <string name="action_title_edit_tap_coords">Edit Tap Coordinate</string>
+    <string name="action_title_edit_wait">Edit Wait</string>
+    <string name="action_title_edit_swipe">Edit Swipe</string>
+    <string name="action_title_edit_back">Edit Go Back</string>
+    
+    <!-- Action Descriptions -->
+    <string name="action_desc_tap_template">Template ID: %1$s</string>
+    <string name="action_desc_tap_coords">(%1$d, %2$d)</string>
+    <string name="action_desc_wait">%1$d ms</string>
+    <string name="action_desc_swipe">(%1$d,%2$d) -> (%3$d,%4$d)</string>
+    <string name="action_desc_back">Press Back Button</string>
+    <string name="action_desc_template_not_selected">Not selected</string>
+    
+    <!-- Loop Config -->
+    <string name="loop_config_title">Loop Configuration</string>
+    <string name="loop_mode_none">No Loop (Run Once)</string>
+    <string name="loop_mode_count">Fixed Count</string>
+    <string name="loop_mode_infinite">Infinite Loop</string>
+    <string name="loop_count_label">Loop Count</string>
+    <string name="loop_delay_label">Delay between loops (ms)</string>
+    <string name="loop_delay_label_format">Delay Between Loops: %1$ds</string>
+    <string name="loop_stop_on_error_title">Stop on Error</string>
+    <string name="loop_stop_on_error_desc">Stop entire execution if any action fails</string>
+    <string name="loop_mode_none_desc">Execute once</string>
+    <string name="loop_count_format">%1$d times</string>
+    <string name="loop_count_desc_format">Loop %1$d times</string>
+    <string name="loop_mode_infinite_desc">Loop until stopped</string>
+    
+    <!-- Macro Builder Actions -->
+    <string name="macro_actions_title">ACTIONS</string>
+    <string name="macro_actions_empty">No actions added yet.\nTap + to add an action.</string>
+    <string name="macro_action_step_title">Step %1$d: %2$s</string>
+    <string name="macro_add_action_dialog_title">Add Action</string>
+    <string name="action_drag">Drag to reorder</string>
+    <string name="action_collapse">Collapse</string>
+    <string name="action_expand">Expand</string>
+    
+    <!-- Template Picker Dialog -->
+    <string name="template_capture_new">Capture New Template</string>
+    <string name="template_empty_title">No Templates</string>
+    <string name="template_empty_message">Capture a template first</string>
+    <string name="template_capture_button">Capture Template</string>
+    <string name="template_created_at">Created: %1$s</string>
+    <string name="action_selected">Selected</string>
+    
+    <!-- Swipe Editor Additional Strings -->
+    <string name="action_config_swipe_direction">Swipe Direction</string>
+    <string name="action_config_start_pos">Start Position</string>
+    <string name="action_config_end_pos">End Position</string>
+    <string name="direction_up">UP</string>
+    <string name="direction_down">DOWN</string>
+    <string name="direction_left">LEFT</string>
+    <string name="direction_right">RIGHT</string>
+    
+    <!-- Tap Coordinate Editor Additional Strings -->
+    <string name="action_config_tap_pos">Tap Position</string>
+    <string name="action_config_visual_picker">Visual Picker</string>
+    <string name="action_config_visual_picker_desc">Tap on the area below to set coordinates</string>
+    <string name="screen_size_format">Screen size: ~%1$d × %2$d dp</string>
+    <string name="error_macro_name_empty">Name cannot be empty</string>
+    <string name="error_macro_no_actions">Macro must have at least one action</string>
+    
+    <!-- Relative Time Formatting -->
+    <string name="time_just_now">just now</string>
+    <string name="time_minutes_ago">%d m ago</string>
+    <string name="time_hours_ago">%d h ago</string>
+    <string name="time_days_ago">%d d ago</string>
+    
+    <!-- Group Management -->
+    <string name="group_add_title">Add New Group</string>
+    <string name="group_edit_title">Edit Group</string>
+    <string name="group_name_label">Name</string>
+    <string name="group_icon_label">Icon</string>
+    <string name="group_color_label">Color</string>
+    <string name="group_description_label">Description (optional)</string>
+    <string name="group_change_icon">Change Icon</string>
+    <string name="group_delete_title">Delete Group?</string>
+    <string name="group_delete_message">What would you like to do with the macros in this group?</string>
+    <string name="group_delete_contains">\"%1$s\" contains:</string>
+    <string name="group_delete_macro_count">• %1$d macros</string>
+    <string name="group_delete_template_count">• %1$d templates</string>
+    <string name="group_delete_option_move">Move macros to Ungrouped</string>
+    <string name="group_delete_option_delete_all">Delete everything</string>
+    <string name="group_delete_imported_title">Delete Imported Group?</string>
+    <string name="group_delete_imported_message">This will remove \"%1$s\" and all its macros and templates from your device.</string>
+    <string name="group_delete_imported_contents">This group contains %1$d macros that will be deleted.</string>
+    <string name="group_delete_imported_warning">You can re-import this group from the Gallery anytime.</string>
+    <string name="group_select_icon_title">Select Icon</string>
+    
+    <!-- Move Macro -->
+    <string name="move_macro_title">Move to Group</string>
+    <string name="move_macro_subtitle">Select a group for \"%1$s\"</string>
+    <string name="group_uncategorized">No Group (Uncategorized)</string>
+    <string name="selected">Selected</string>
+    <string name="move_to_group">Move to Group</string>
+    
+    <!-- Threshold Configuration (Imported Groups) -->
+    <string name="threshold_config_title">Threshold Override</string>
+    <string name="threshold_config_description">Configure a custom detection threshold for all templates in this group when running.</string>
+    <string name="threshold_enable_custom">Enable Custom Threshold</string>
+    <string name="threshold_status_custom">Custom: %1$s</string>
+    <string name="threshold_status_default">Using template defaults</string>
+    <string name="threshold_label">Detection Threshold</string>
+    <string name="threshold_reset">Reset to 80%</string>
+    <string name="threshold_config_info">Higher values = stricter matching (fewer false positives)\nLower values = more lenient (may match similar images)</string>
+    <string name="threshold_save">Save</string>
+    <string name="threshold_menu_configure">Configure Threshold</string>
+    
+    <!-- Extra Delay Configuration (Imported Groups) -->
+    <string name="extra_delay_config_title">Extra Post Delay</string>
+    <string name="extra_delay_config_description">Add extra delay after each action. Useful for slower devices that need more time between actions.</string>
+    <string name="extra_delay_enable">Enable Extra Delay</string>
+    <string name="extra_delay_status_enabled">+%1$dms after each action</string>
+    <string name="extra_delay_status_disabled">No extra delay</string>
+    <string name="extra_delay_label">Extra Delay</string>
+    <string name="extra_delay_reset">Reset to 500ms</string>
+    <string name="extra_delay_config_info">This delay is added to each action\'s existing post-delay.\nHigher values = slower execution, more reliable on slow devices.</string>
+    <string name="extra_delay_save">Save</string>
+    <string name="extra_delay_menu_configure">Configure Extra Delay</string>
+</resources>

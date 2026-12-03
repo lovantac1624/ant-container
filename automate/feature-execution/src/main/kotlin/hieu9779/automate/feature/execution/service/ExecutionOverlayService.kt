@@ -1,0 +1,553 @@
+package hieu9779.automate.feature.execution.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.core.app.NotificationCompat
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import hieu9779.automate.core.ui.service.ComposeOverlayService
+import hieu9779.automate.core.ui.window.OverlayWindowManager
+import hieu9779.automate.core.domain.executor.MacroEngine
+import hieu9779.automate.feature.execution.ui.ExecutionControls
+import hieu9779.automate.feature.execution.R
+import org.koin.android.ext.android.inject
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import timber.log.Timber
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+
+import hieu9779.automate.core.domain.model.ExecutionState
+import hieu9779.automate.core.domain.model.LoopConfiguration
+import hieu9779.automate.core.domain.model.Macro
+import hieu9779.automate.core.domain.model.VariablePreset
+import hieu9779.automate.core.domain.repository.MacroRepository
+import hieu9779.automate.core.domain.repository.SettingsRepository
+import hieu9779.automate.feature.execution.ui.RuntimeVariablePanel
+import kotlinx.coroutines.flow.MutableStateFlow
+
+class ExecutionOverlayService : ComposeOverlayService() {
+
+    override val overlayPrefsName = "execution_overlay_prefs"
+
+    private val executionEngine: MacroEngine by inject()
+    private val macroRepository: MacroRepository by inject()
+    private val settingsRepository: SettingsRepository by inject()
+    private var composeView: ComposeView? = null
+    
+    private val _overlayState = MutableStateFlow<OverlayState>(OverlayState.Loading)
+    private var currentMacro: Macro? = null
+    /** Group-level threshold override (for imported groups) */
+    private var currentGroupThreshold: Float? = null
+    /** Source screen dimensions for cross-device coordinate scaling */
+    private var sourceScreenWidth: Int? = null
+    private var sourceScreenHeight: Int? = null
+    /** Extra post delay for slower devices */
+    private var currentExtraPostDelay: Long = 0L
+    
+    /**
+     * Called when service is destroyed - ensure execution is stopped.
+     */
+    override fun onServiceDestroyed() {
+        Timber.d("ExecutionOverlayService destroyed - stopping any running execution")
+        isRunning = false
+        engineRef = null
+        executionEngine.stop()
+        currentMacro = null
+        onServiceLifecycleChanged?.invoke(false)
+    }
+
+    sealed class OverlayState {
+        object Loading : OverlayState()
+        /** Initial state - floating button shown, waiting for user to click Play */
+        object Idle : OverlayState()
+        /** User clicked Play - show config dialog for loop settings and variables */
+        data class Configuring(val macro: Macro) : OverlayState()
+        /** Macro is running/paused or ready to run (after stop) */
+        object Running : OverlayState()
+    }
+
+    companion object {
+        private const val NOTIFICATION_ID = 2001
+        private const val CHANNEL_ID = "execution_overlay_channel"
+        const val EXTRA_MACRO_ID = "extra_macro_id"
+        const val EXTRA_RUNTIME_VARIABLES = "extra_runtime_variables"
+        const val EXTRA_GROUP_THRESHOLD = "extra_group_threshold"
+        const val EXTRA_SOURCE_SCREEN_WIDTH = "extra_source_screen_width"
+        const val EXTRA_SOURCE_SCREEN_HEIGHT = "extra_source_screen_height"
+        const val EXTRA_POST_DELAY = "extra_post_delay"
+        const val EXTRA_AUTO_START = "extra_auto_start"
+        
+        /**
+         * Track if service is currently running.
+         * Set to true in onCreate, false in onDestroy.
+         */
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
+        /**
+         * Whether a macro is actively executing (Running or Paused).
+         * Unlike [isRunning] which tracks the service lifecycle,
+         * this checks the actual execution engine state.
+         * Use this for FCM retry guard to allow retry when overlay is idle.
+         */
+        val isExecuting: Boolean
+            get() = engineRef?.isExecuting() == true
+
+        @Volatile
+        private var engineRef: MacroEngine? = null
+
+        @Volatile
+        var onServiceLifecycleChanged: ((running: Boolean) -> Unit)? = null
+        
+        /**
+         * Start execution service with a macro ID.
+         * Will show configuration dialog if macro has variables.
+         */
+        fun start(context: Context, macroId: String? = null) {
+            val intent = Intent(context, ExecutionOverlayService::class.java).apply {
+                if (macroId != null) {
+                    putExtra(EXTRA_MACRO_ID, macroId)
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+        
+        /**
+         * Start execution service with pre-configured variables.
+         * Skips configuration dialog and runs immediately.
+         * 
+         * @param macroId The macro to execute
+         * @param variables Map of variable name to value (as strings)
+         */
+        fun startWithVariables(context: Context, macroId: String, variables: Map<String, String>) {
+            val intent = Intent(context, ExecutionOverlayService::class.java).apply {
+                putExtra(EXTRA_MACRO_ID, macroId)
+                // Serialize variables as bundled string pairs
+                val bundle = android.os.Bundle()
+                variables.forEach { (key, value) ->
+                    bundle.putString(key, value)
+                }
+                putExtra(EXTRA_RUNTIME_VARIABLES, bundle)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+        
+        /**
+         * Start execution service for a group's main macro.
+         * Supports custom threshold override, source screen dimensions for cross-device scaling,
+         * and extra post delay for slower devices.
+         * 
+         * @param macroId The macro to execute
+         * @param groupThreshold Optional group-level threshold override (0.0 to 1.0)
+         * @param sourceScreenWidth Width of screen where macro was created (for coordinate scaling)
+         * @param sourceScreenHeight Height of screen where macro was created (for coordinate scaling)
+         * @param extraPostDelay Extra delay to add after each action (in ms, for slower devices)
+         */
+        fun startForGroup(
+            context: Context, 
+            macroId: String, 
+            groupThreshold: Float? = null,
+            sourceScreenWidth: Int? = null,
+            sourceScreenHeight: Int? = null,
+            extraPostDelay: Long = 0L
+        ) {
+            Timber.d("ExecutionOverlayService.startForGroup: macroId=$macroId, groupThreshold=$groupThreshold, sourceScreen=${sourceScreenWidth}x${sourceScreenHeight}, extraPostDelay=${extraPostDelay}ms")
+            val intent = Intent(context, ExecutionOverlayService::class.java).apply {
+                putExtra(EXTRA_MACRO_ID, macroId)
+                if (groupThreshold != null) {
+                    putExtra(EXTRA_GROUP_THRESHOLD, groupThreshold)
+                    Timber.d("ExecutionOverlayService.startForGroup: Added EXTRA_GROUP_THRESHOLD=$groupThreshold to intent")
+                }
+                if (sourceScreenWidth != null && sourceScreenHeight != null) {
+                    putExtra(EXTRA_SOURCE_SCREEN_WIDTH, sourceScreenWidth)
+                    putExtra(EXTRA_SOURCE_SCREEN_HEIGHT, sourceScreenHeight)
+                }
+                if (extraPostDelay > 0) {
+                    putExtra(EXTRA_POST_DELAY, extraPostDelay)
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+        
+        fun stop(context: Context) {
+            context.stopService(Intent(context, ExecutionOverlayService::class.java))
+        }
+    }
+
+    override fun onServiceCreated() {
+        isRunning = true
+        engineRef = executionEngine
+        createNotificationChannel()
+        showOverlay()
+        onServiceLifecycleChanged?.invoke(true)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        
+        val notification = createNotification()
+        startForeground(NOTIFICATION_ID, notification)
+        
+        val macroId = intent?.getStringExtra(EXTRA_MACRO_ID)
+        val runtimeVariablesBundle = intent?.getBundleExtra(EXTRA_RUNTIME_VARIABLES)
+        
+        // Parse group threshold from intent
+        val hasThresholdExtra = intent?.hasExtra(EXTRA_GROUP_THRESHOLD) == true
+        Timber.d("ExecutionOverlayService.onStartCommand: hasThresholdExtra=$hasThresholdExtra")
+        val groupThreshold = if (hasThresholdExtra) {
+            val rawValue = intent?.getFloatExtra(EXTRA_GROUP_THRESHOLD, 0f) ?: 0f
+            Timber.d("ExecutionOverlayService.onStartCommand: rawThresholdValue=$rawValue")
+            rawValue.takeIf { it > 0f }
+        } else null
+        
+        // Store group threshold for later use in play button
+        if (groupThreshold != null) {
+            currentGroupThreshold = groupThreshold
+            Timber.d("ExecutionOverlayService: currentGroupThreshold SET to $currentGroupThreshold (${(groupThreshold * 100).toInt()}%)")
+        } else {
+            Timber.d("ExecutionOverlayService: No group threshold provided, currentGroupThreshold remains $currentGroupThreshold")
+        }
+        
+        // Parse source screen dimensions for cross-device scaling
+        if (intent?.hasExtra(EXTRA_SOURCE_SCREEN_WIDTH) == true && intent.hasExtra(EXTRA_SOURCE_SCREEN_HEIGHT)) {
+            sourceScreenWidth = intent.getIntExtra(EXTRA_SOURCE_SCREEN_WIDTH, 0).takeIf { it > 0 }
+            sourceScreenHeight = intent.getIntExtra(EXTRA_SOURCE_SCREEN_HEIGHT, 0).takeIf { it > 0 }
+            Timber.d("ExecutionOverlayService: sourceScreen SET to ${sourceScreenWidth}x${sourceScreenHeight}")
+        }
+        
+        // Parse extra post delay for slower devices
+        if (intent?.hasExtra(EXTRA_POST_DELAY) == true) {
+            currentExtraPostDelay = intent.getLongExtra(EXTRA_POST_DELAY, 0L)
+            Timber.d("ExecutionOverlayService: extraPostDelay SET to ${currentExtraPostDelay}ms")
+        }
+        
+        if (macroId != null) {
+            lifecycleScope.launch {
+                val macro = macroRepository.getMacroById(macroId)
+                if (macro != null) {
+                    // Check if we have pre-configured variables (from group run)
+                    if (runtimeVariablesBundle != null) {
+                        // Extract variables from bundle and run immediately
+                        val variables = mutableMapOf<String, String>()
+                        runtimeVariablesBundle.keySet().forEach { key ->
+                            runtimeVariablesBundle.getString(key)?.let { value ->
+                                variables[key] = value
+                            }
+                        }
+                        Timber.d("Running with pre-configured variables: $variables, groupThreshold: $currentGroupThreshold, sourceScreen: ${sourceScreenWidth}x${sourceScreenHeight}, extraPostDelay: ${currentExtraPostDelay}ms")
+                        currentMacro = macro
+                        _overlayState.value = OverlayState.Running
+                        overlayWindowManager.setWindowMode(OverlayWindowManager.WindowMode.COLLAPSED)
+                        executionEngine.executeMacro(macro, variables, currentGroupThreshold, sourceScreenWidth, sourceScreenHeight, currentExtraPostDelay)
+                    } else {
+                        // Check if auto-start is requested (e.g. from FCM remote retry)
+                        val autoStart = intent?.getBooleanExtra(EXTRA_AUTO_START, false) == true
+                        if (autoStart) {
+                            // FCM retry: execute immediately with cached variable & loop values
+                            Timber.i("Auto-starting macro (FCM retry): ${macro.name}")
+                            executionEngine.triggeredBy = "retry"
+                            currentMacro = macro
+                            _overlayState.value = OverlayState.Running
+                            overlayWindowManager.setWindowMode(OverlayWindowManager.WindowMode.COLLAPSED)
+                            val cachedVars = settingsRepository.getCachedVariableValues(macro.id)
+                            val cachedLoop = settingsRepository.getCachedLoopConfig(macro.id)
+                            val loopConfig = if (cachedLoop.isNotEmpty()) {
+                                LoopConfiguration(
+                                    loopCount = cachedLoop["loopCount"]?.toIntOrNull() ?: macro.loopConfig.loopCount,
+                                    loopDelayMs = cachedLoop["loopDelayMs"]?.toLongOrNull() ?: macro.loopConfig.loopDelayMs,
+                                    stopOnError = macro.loopConfig.stopOnError
+                                )
+                            } else {
+                                macro.loopConfig
+                            }
+                            val macroWithLoop = macro.copy(loopConfig = loopConfig)
+                            Timber.d("FCM retry using cached variables: $cachedVars, loopConfig: $loopConfig")
+                            executionEngine.executeMacro(macroWithLoop, cachedVars, currentGroupThreshold, sourceScreenWidth, sourceScreenHeight, currentExtraPostDelay)
+                        } else {
+                            // NEW FLOW: Always start in Idle state
+                            // User must click Play to trigger variable config or execution
+                            currentMacro = macro
+                            _overlayState.value = OverlayState.Idle
+                            overlayWindowManager.setWindowMode(OverlayWindowManager.WindowMode.COLLAPSED)
+                        }
+                    }
+                } else {
+                    stopSelf()
+                }
+            }
+        }
+        
+        return START_STICKY
+    }
+
+    private fun showOverlay() {
+        composeView = ComposeView(this).apply {
+            setViewTreeLifecycleOwner(this@ExecutionOverlayService)
+            setViewTreeViewModelStoreOwner(this@ExecutionOverlayService)
+            setViewTreeSavedStateRegistryOwner(this@ExecutionOverlayService)
+            
+            setContent {
+                val executionState by executionEngine.executionState.collectAsState()
+                val overlayState by _overlayState.collectAsState()
+                
+                when (val state = overlayState) {
+                    is OverlayState.Configuring -> {
+                        // Load cached variable values for this macro
+                        var cachedValues by androidx.compose.runtime.remember { 
+                            androidx.compose.runtime.mutableStateOf<Map<String, String>>(emptyMap()) 
+                        }
+                        // Load cached loop config values for this macro
+                        var cachedLoopValues by androidx.compose.runtime.remember {
+                            androidx.compose.runtime.mutableStateOf<Map<String, String>>(emptyMap())
+                        }
+                        // Use null to indicate "not loaded yet", empty set means "user closed all"
+                        var expandedGroups by androidx.compose.runtime.remember {
+                            androidx.compose.runtime.mutableStateOf<Set<String?>?>(null)
+                        }
+                        // Loading state for presets
+                        var isLoadingPresets by androidx.compose.runtime.remember {
+                            androidx.compose.runtime.mutableStateOf(true)
+                        }
+                        // Saving/deleting state for presets
+                        var isSavingPreset by androidx.compose.runtime.remember {
+                            androidx.compose.runtime.mutableStateOf(false)
+                        }
+                        // Collect presets from repository
+                        val presets by settingsRepository.getPresetsForMacro(state.macro.id)
+                            .collectAsState(initial = emptyList())
+                        
+                        androidx.compose.runtime.LaunchedEffect(state.macro.id) {
+                            cachedValues = settingsRepository.getCachedVariableValues(state.macro.id)
+                            cachedLoopValues = settingsRepository.getCachedLoopConfig(state.macro.id)
+                            val loaded = settingsRepository.getExpandedVariableGroups(state.macro.id)
+                            // If nothing was saved before, use null to trigger default (all expanded)
+                            // If saved as empty, it means user intentionally closed all
+                            expandedGroups = if (loaded.isEmpty()) null else loaded
+                            // Sync presets from cloud
+                            isLoadingPresets = true
+                            settingsRepository.syncPresets(state.macro.id)
+                            isLoadingPresets = false
+                        }
+                        
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = androidx.compose.ui.Alignment.Center
+                        ) {
+                            RuntimeVariablePanel(
+                                variables = state.macro.variables,
+                                variableGroupOrder = state.macro.variableGroupOrder,
+                                loopConfig = state.macro.loopConfig,
+                                macroName = state.macro.name,
+                                cachedValues = cachedValues,
+                                cachedLoopValues = cachedLoopValues,
+                                expandedGroups = expandedGroups,
+                                onExpandedGroupsChange = { newExpanded ->
+                                    expandedGroups = newExpanded
+                                    lifecycleScope.launch {
+                                        settingsRepository.setExpandedVariableGroups(state.macro.id, newExpanded)
+                                    }
+                                },
+                                // Preset support
+                                presets = presets,
+                                isLoadingPresets = isLoadingPresets,
+                                isSavingPreset = isSavingPreset,
+                                onLoadPreset = { preset ->
+                                    Timber.d("Loading preset: ${preset.name}")
+                                    // Update cached values to trigger UI refresh
+                                    cachedValues = preset.values
+                                },
+                                onSavePreset = { name, values, tableNextRows ->
+                                    Timber.d("Saving preset: $name")
+                                    isSavingPreset = true
+                                    lifecycleScope.launch {
+                                        val newPreset = VariablePreset(
+                                            id = "", // Will be generated
+                                            macroId = state.macro.id,
+                                            name = name,
+                                            values = values,
+                                            tableNextRows = tableNextRows,
+                                            createdAt = 0L, // Will be set
+                                            updatedAt = 0L  // Will be set
+                                        )
+                                        settingsRepository.savePreset(newPreset).onSuccess {
+                                            Timber.d("Preset saved: ${it.name}")
+                                        }.onFailure { e ->
+                                            Timber.e(e, "Failed to save preset")
+                                        }
+                                        isSavingPreset = false
+                                    }
+                                },
+                                onDeletePreset = { preset ->
+                                    Timber.d("Deleting preset: ${preset.name}")
+                                    isSavingPreset = true
+                                    lifecycleScope.launch {
+                                        settingsRepository.deletePreset(preset.id, state.macro.id).onSuccess {
+                                            Timber.d("Preset deleted: ${preset.name}")
+                                        }.onFailure { e ->
+                                            Timber.e(e, "Failed to delete preset")
+                                        }
+                                        isSavingPreset = false
+                                    }
+                                },
+                                onRun = { variables, tableNextRowOverrides, runtimeLoopConfig ->
+                                    Timber.d("User clicked Run with variables: $variables, tableNextRowOverrides: $tableNextRowOverrides, loopConfig: $runtimeLoopConfig, groupThreshold: $currentGroupThreshold, sourceScreen: ${sourceScreenWidth}x${sourceScreenHeight}, extraPostDelay: ${currentExtraPostDelay}ms")
+                                    lifecycleScope.launch {
+                                        // Cache the variable values for next time
+                                        settingsRepository.setCachedVariableValues(state.macro.id, variables)
+                                        // Cache loop config for next time
+                                        settingsRepository.setCachedLoopConfig(state.macro.id, mapOf(
+                                            "loopCount" to runtimeLoopConfig.loopCount.toString(),
+                                            "loopDelayMs" to runtimeLoopConfig.loopDelayMs.toString()
+                                        ))
+                                        
+                                        // Apply tableNextRow overrides before execution
+                                        val updatedMacro = if (tableNextRowOverrides.isNotEmpty()) {
+                                            val updatedVariables = state.macro.variables.map { variable ->
+                                                tableNextRowOverrides[variable.name]?.let { nextRow ->
+                                                    // Also persist to repository
+                                                    macroRepository.updateTableNextRow(state.macro.id, variable.name, nextRow)
+                                                    variable.copy(tableNextRow = nextRow)
+                                                } ?: variable
+                                            }
+                                            state.macro.copy(variables = updatedVariables)
+                                        } else {
+                                            state.macro
+                                        }
+                                        
+                                        // Apply runtime loop configuration
+                                        val finalMacro = updatedMacro.copy(loopConfig = runtimeLoopConfig)
+                                        
+                                        _overlayState.value = OverlayState.Running
+                                        overlayWindowManager.setWindowMode(OverlayWindowManager.WindowMode.COLLAPSED)
+                                        executionEngine.executeMacro(finalMacro, variables, currentGroupThreshold, sourceScreenWidth, sourceScreenHeight, currentExtraPostDelay)
+                                    }
+                                },
+                                onCancel = {
+                                    // Go back to Idle state instead of closing
+                                    _overlayState.value = OverlayState.Idle
+                                    overlayWindowManager.setWindowMode(OverlayWindowManager.WindowMode.COLLAPSED)
+                                }
+                            )
+                        }
+                    }
+                    is OverlayState.Running, OverlayState.Idle -> {
+                        Box(
+                            modifier = Modifier.pointerInput(Unit) {
+                                detectDragGestures(
+                                    onDragEnd = {
+                                        overlayWindowManager.snapToEdge()
+                                        overlayWindowManager.savePosition()
+                                    }
+                                ) { change, dragAmount ->
+                                    change.consume()
+                                    overlayWindowManager.move(dragAmount.x.toInt(), dragAmount.y.toInt())
+                                }
+                            }
+                        ) {
+                            ExecutionControls(
+                                executionState = executionState,
+                                onPlay = {
+                                    Timber.d("Play clicked")
+                                    // Reload macro from DB to get latest tableNextRow values
+                                    currentMacro?.let { macro ->
+                                        lifecycleScope.launch {
+                                            val freshMacro = macroRepository.getMacroById(macro.id) ?: macro
+                                            currentMacro = freshMacro // Update cached macro
+                                            
+                                            // Always show config dialog (loop config + variables if any)
+                                            _overlayState.value = OverlayState.Configuring(freshMacro)
+                                            overlayWindowManager.setWindowMode(OverlayWindowManager.WindowMode.EXPANDED)
+                                        }
+                                    }
+                                },
+                                onPause = { 
+                                    Timber.d("Pause clicked")
+                                    executionEngine.pause() 
+                                },
+                                onResume = { 
+                                    Timber.d("Resume clicked")
+                                    executionEngine.resume()
+                                },
+                                onStop = { 
+                                    Timber.d("Stop clicked - stopping execution but keeping overlay")
+                                    executionEngine.stop()
+                                    // Stay in Running state so user can click Play again
+                                },
+                                onKill = {
+                                    Timber.d("Kill clicked - closing overlay")
+                                    executionEngine.stop()
+                                    stopSelf()
+                                }
+                            )
+                        }
+                    }
+                    OverlayState.Loading -> {
+                        // Optional: Show loading spinner
+                    }
+                }
+            }
+        }
+        
+        overlayWindowManager.addView(composeView!!)
+    }
+
+    private fun createNotification(): Notification {
+        val intent = packageManager.getLaunchIntentForPackage(packageName)
+        val pendingIntent = PendingIntent.getActivity(
+            this, 0, intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle(getString(R.string.notification_execution_title))
+            .setContentText(getString(R.string.notification_execution_text))
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentIntent(pendingIntent)
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .build()
+    }
+    
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.notification_channel_execution_name),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = getString(R.string.notification_channel_execution_desc)
+                setShowBadge(false)
+            }
+            val notificationManager = getSystemService(NotificationManager::class.java)
+            notificationManager.createNotificationChannel(channel)
+        }
+    }
+}
