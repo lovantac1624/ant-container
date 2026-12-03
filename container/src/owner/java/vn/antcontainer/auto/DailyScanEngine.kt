@@ -67,8 +67,9 @@ import hieu9779.automate.core.detection.model.GrayImage
  * BAND-RELATIVE title crop (rect (48, bandTop+2, 320, 30) reference
  * geometry, see [titleRectFor]) against the harvest-v2 row-title
  * templates (templates_vn/rowtitles/rt_<seq>.png); the seq maps to a
- * catalog quest via [QuestCatalog] (verified screen-1 prefix only —
- * the catalog file order is alphabetical, NOT panel order).
+ * catalog quest via [QuestCatalog]'s verified template-file mapping
+ * (VIDEO_FINDINGS; the catalog file order is alphabetical, NOT panel
+ * order).
  *
  * Phase I (M2 phase B): the engine gains [returnToPanel] — the way
  * back from a quest handler's destination screen to the verified

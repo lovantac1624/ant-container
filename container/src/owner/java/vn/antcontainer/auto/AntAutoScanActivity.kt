@@ -2,6 +2,7 @@ package vn.antcontainer.auto
 
 import android.app.Activity
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.Bundle
@@ -42,13 +43,23 @@ import vn.antcontainer.LaunchDiagnostics
  *   deduplicated across overlapping screens by same-size NCC against
  *   the already-saved crops (conf >= 0.90 = same quest); seq is the
  *   panel traversal order.
+ *   Harvest v3 (M2 phase C) fixes two defects the videos exposed:
+ *   the scroll is now the SHORT ~400 px step of mode=run instead of
+ *   the long fling (the fling carried the consume_ap and donate_tech
+ *   rows past the capture window entirely), and the dedup library is
+ *   SEEDED with the templates already on disk — known quests keep
+ *   their seq numbers (the QuestCatalog mapping is keyed by them),
+ *   genuinely new titles take fresh seqs, and comparisons run over
+ *   ±8 px vertical shifts (the same-position NCC produced the
+ *   rt_27/rt_28 duplicate templates).
  * - mode=run: the top-down run (DESIGN 2.3). Walks the panel from
  *   the top: CLAIM rows are tapped FOR REAL (a claimed quest
  *   leaves/sinks and the list pushes up, so a log-only dry run could
  *   never validate the flow) — after each claim the pass restarts on a
  *   fresh frame and points are re-read to verify. GO rows whose quest
- *   has an implemented handler (M2 phase B: worship, hatch — see
- *   [QuestHandlers]) are executed FOR REAL: tap "Tới", run the
+ *   has an implemented handler (M2: worship, hatch, donate_tech,
+ *   boost_output — see [QuestHandlers]) are executed FOR REAL: tap
+ *   "Tới", run the
  *   handler on the destination screen, return to the panel, restart
  *   the pass so the claim path takes the completed quest. Remaining
  *   GO rows are log-only (TARGET-FOUND for the five M2 target quests,
@@ -285,19 +296,50 @@ class AntAutoScanActivity : Activity() {
         titlesDir.mkdirs()
         val written = ArrayList<String>()
 
-        // Harvest v2 state: band-relative row-title templates in
-        // traversal order. Dedup compares each fresh crop against ALL
-        // crops saved earlier in this traversal (a row stays visible
-        // across several overlapping screens, not just the previous
-        // one) with a same-size NCC; >= RT_DEDUP_CONF means same quest.
+        // Harvest v2/v3 state: band-relative row-title templates.
+        // Dedup compares each fresh crop against ALL templates in the
+        // library (a row stays visible across several overlapping
+        // screens, not just the previous one); >= RT_DEDUP_CONF means
+        // same quest. Harvest v3 SEEDS the library with the templates
+        // already on disk before the traversal starts, so known
+        // quests keep their seq numbers (the QuestCatalog seq->quest
+        // mapping is keyed by the rt_<seq> file indices) and only
+        // genuinely new titles take fresh seqs.
         val rowTitlesDir = store.rowTitlesDir
         rowTitlesDir.mkdirs()
-        val existingRt = rowTitlesDir.listFiles()?.count { it.name.matches(Regex("""rt_\d+\.png""")) } ?: 0
-        if (existingRt > 0) {
-            log("harvest rowtitles: $existingRt existing rt_<seq>.png file(s) — this traversal overwrites them in order")
-        }
-        val savedRowTitles = ArrayList<GrayImage>()
+        val savedRowTitles = ArrayList<Pair<Int, GrayImage>>()
         var rtSeq = 0
+        val rtNameRx = Regex("""rt_(\d+)\.png""")
+        val seedFiles = rowTitlesDir.listFiles()
+            ?.filter { rtNameRx.matches(it.name) }
+            ?.sortedBy { rtNameRx.matchEntire(it.name)!!.groupValues[1].toInt() }
+            ?: emptyList()
+        for (f in seedFiles) {
+            val seq = rtNameRx.matchEntire(f.name)!!.groupValues[1].toInt()
+            val bmp = try {
+                BitmapFactory.decodeFile(f.absolutePath)
+            } catch (error: Throwable) {
+                null
+            }
+            if (bmp != null) {
+                savedRowTitles.add(Pair(seq, AutoVision.toGray(bmp)))
+                bmp.recycle()
+                if (seq >= rtSeq) rtSeq = seq + 1
+            } else {
+                log("harvest rowtitles: seed file ${f.name} failed to decode — seq $seq is NOT reserved")
+            }
+        }
+        if (savedRowTitles.isNotEmpty()) {
+            val first = savedRowTitles.first().second
+            log(
+                "harvest rowtitles: seeded ${savedRowTitles.size} existing template(s) " +
+                    "(seqs ${savedRowTitles.first().first}..${savedRowTitles.last().first}, ${first.width}x${first.height}); " +
+                    "new titles get fresh seqs from $rtSeq"
+            )
+        } else {
+            log("harvest rowtitles: no existing templates to seed — traversal starts at seq 0")
+        }
+        val newRowTitleSeqs = ArrayList<Int>()
 
         fun save(bmp: Bitmap, dir: File, name: String): File {
             val file = savePng(bmp, dir, name)
@@ -325,12 +367,18 @@ class AntAutoScanActivity : Activity() {
         }
 
         /**
-         * Band-relative row titles of one panel frame (harvest v2):
+         * Band-relative row titles of one panel frame (harvest v2/v3):
          * every structurally detected band contributes its title-line
-         * crop at [DailyScanEngine.titleRectFor]; a crop that NCC-matches
-         * an already-saved one at >= [RT_DEDUP_CONF] is the same quest
-         * seen again on an overlapping screen and is skipped, otherwise
-         * it is saved as the next rt_<seq>.png.
+         * crop at [DailyScanEngine.titleRectFor]; a crop that matches
+         * a library template at >= [RT_DEDUP_CONF] is the same quest
+         * seen again on an overlapping screen and is skipped,
+         * otherwise it is saved as rt_<seq>.png under the next fresh
+         * seq. The comparison is OFFSET-TOLERANT (harvest v3): band
+         * detection can place the same row's band top a few px apart
+         * between screens, so every library template is scored over
+         * vertical shifts ±[RT_DEDUP_SHIFT_PX] and the best shift
+         * counts — the plain same-position NCC produced the rt_27/28
+         * duplicates of rt_21/23 (VIDEO_FINDINGS).
          */
         fun cropRowTitles(src: Bitmap, frameIdx: Int) {
             val bands = engine.detectBands(src)
@@ -346,25 +394,40 @@ class AntAutoScanActivity : Activity() {
                 val gray = AutoVision.toGray(crop)
                 var dupSeq = -1
                 var dupConf = 0f
-                for ((idx, saved) in savedRowTitles.withIndex()) {
-                    val conf = AutoVision.nccSameSize(gray, saved)
-                    if (conf > dupConf) {
-                        dupConf = conf
-                        dupSeq = idx
+                var dupShift = 0
+                for ((savedSeq, savedTpl) in savedRowTitles) {
+                    for (dy in -RT_DEDUP_SHIFT_PX..RT_DEDUP_SHIFT_PX) {
+                        val conf = AutoVision.nccSameSizeShiftY(gray, savedTpl, dy)
+                        if (conf > dupConf) {
+                            dupConf = conf
+                            dupSeq = savedSeq
+                            dupShift = dy
+                        }
                     }
                 }
                 if (dupSeq >= 0 && dupConf >= RT_DEDUP_CONF) {
                     log(
                         "harvest rowtitle dedup: frame $frameIdx kind=${band.kind} bandTop=${band.rect.top} " +
-                            "matches rt_$dupSeq conf=${String.format(java.util.Locale.US, "%.3f", dupConf)} — skipped"
+                            "matches rt_$dupSeq conf=${String.format(java.util.Locale.US, "%.3f", dupConf)} " +
+                            "shiftY=$dupShift — skipped"
                     )
                     crop.recycle()
                     continue
                 }
-                val file = save(crop, rowTitlesDir, "rt_$rtSeq.png")
-                log("harvest rowtitle saved seq=$rtSeq kind=${band.kind} bandTop=${band.rect.top} file=${file.absolutePath}")
-                savedRowTitles.add(gray)
+                val newSeq = rtSeq
+                val file = save(crop, rowTitlesDir, "rt_$newSeq.png")
+                savedRowTitles.add(Pair(newSeq, gray))
                 rtSeq++
+                newRowTitleSeqs.add(newSeq)
+                val quest = engine.questKeyForSeq(newSeq)
+                if (quest != null) {
+                    log("harvest rowtitle saved seq=$newSeq kind=${band.kind} bandTop=${band.rect.top} quest=$quest file=${file.absolutePath}")
+                } else {
+                    log(
+                        "harvest rowtitle saved seq=$newSeq kind=${band.kind} bandTop=${band.rect.top} file=${file.absolutePath} — " +
+                            "NEW title with NO verified quest mapping yet (reports seq-only until mapped in QuestCatalog)"
+                    )
+                }
                 crop.recycle()
             }
         }
@@ -447,12 +510,20 @@ class AntAutoScanActivity : Activity() {
 
         // 5. Scroll series: save each frame, hunt the gold Claim button,
         // crop row titles. Stop at two consecutive stationary comparisons
-        // or 10 scrolls.
+        // or MAX_HARVEST_SCROLLS scrolls. Harvest v3 scrolls with the
+        // SHORT ~400 px step of mode=run instead of the driver's long
+        // fling — the fling carried whole rows (consume_ap, donate_tech)
+        // past the capture window so they were never harvested
+        // (VIDEO_FINDINGS).
         var still = 0
         var scrolls = 0
         var frameIdx = 0
         while (scrolls < MAX_HARVEST_SCROLLS) {
-            driver.scrollList()
+            val swx = 360 * w / 720
+            val swy1 = 1150 * h / 1600
+            val swy2 = 750 * h / 1600
+            log("harvest: short scroll ($swx,$swy1)->($swx,$swy2)")
+            driver.swipe(swx, swy1, swx, swy2, 450)
             scrolls++
             SystemClock.sleep(HARVEST_SCROLL_WAIT_MS)
             img = driver.shot()
@@ -483,7 +554,8 @@ class AntAutoScanActivity : Activity() {
         log("harvest summary: ${written.size} files written")
         for (line in written) log("  written: $line")
         return "harvest region=${driver.regionId} frames=${frameIdx + 1} scrolls=$scrolls " +
-            "claimSaved=$claimSaved rowTitles=$rtSeq files=${written.size} tplDir=${tplDir.absolutePath}"
+            "claimSaved=$claimSaved rowTitles=${savedRowTitles.size} " +
+            "newRowTitleSeqs=[${newRowTitleSeqs.joinToString(",")}] files=${written.size} tplDir=${tplDir.absolutePath}"
     }
 
     // -- run (top-down, M2) --------------------------------------------------------
@@ -1027,9 +1099,12 @@ class AntAutoScanActivity : Activity() {
         // for the destination screen to load.
         private const val RUN_GO_WAIT_MS = 3_500L
 
-        // Harvest v2 row-title dedup: same-size NCC at or above this
-        // against an already-saved crop means the same quest.
+        // Harvest row-title dedup: an offset-tolerant NCC at or above
+        // this against a library template means the same quest; the
+        // comparison scans vertical shifts of ±RT_DEDUP_SHIFT_PX px
+        // (harvest v3 — band tops jitter a few px between screens).
         private const val RT_DEDUP_CONF = 0.90f
+        private const val RT_DEDUP_SHIFT_PX = 8
 
         // Points-line probe crops (720x1600 frame measurements): the strip
         // between the chest-milestone row (y~308..352) and the first quest
@@ -1043,7 +1118,9 @@ class AntAutoScanActivity : Activity() {
         private const val MAX_DUMP_SCROLLS = 12
         private const val SETTLE_MS = 1_600L
 
-        private const val MAX_HARVEST_SCROLLS = 10
+        // Short ~400 px scroll steps need more of them to walk the
+        // whole list than the old long fling did (harvest v3).
+        private const val MAX_HARVEST_SCROLLS = 24
         private const val HARVEST_BACK_WAIT_MS = 1_500L
         private const val HARVEST_OPEN_WAIT_MS = 3_000L
         private const val HARVEST_TAB_WAIT_MS = 2_500L

@@ -175,6 +175,56 @@ object AutoVision {
         return if (denom > 0) (dot / denom).toFloat() else 0f
     }
 
+    /**
+     * NCC of two same-size grayscale images with [b] shifted vertically
+     * by [dy] px relative to [a]: a's row y is compared against b's row
+     * (y - dy), and only the overlapping rows contribute. Returns 0
+     * when the sizes differ or the overlap covers less than half the
+     * height. The harvest's row-title dedup scans dy in a small window
+     * (±8 px) with this: band detection can place the same row's band
+     * top a few px apart between overlapping screens, and the plain
+     * same-position NCC then scored the SAME title as a new quest
+     * (the rt_27/rt_28 duplicates in VIDEO_FINDINGS).
+     */
+    fun nccSameSizeShiftY(a: GrayImage, b: GrayImage, dy: Int): Float {
+        if (a.width != b.width || a.height != b.height) return 0f
+        val w = a.width
+        val h = a.height
+        val y0 = maxOf(0, dy)
+        val y1 = minOf(h, h + dy)
+        val rows = y1 - y0
+        if (rows < h / 2) return 0f
+        var meanA = 0.0
+        var meanB = 0.0
+        for (y in y0 until y1) {
+            val offA = y * w
+            val offB = (y - dy) * w
+            for (x in 0 until w) {
+                meanA += a.data[offA + x].toInt() and 0xFF
+                meanB += b.data[offB + x].toInt() and 0xFF
+            }
+        }
+        val n = (rows * w).toDouble()
+        meanA /= n
+        meanB /= n
+        var dot = 0.0
+        var normA = 0.0
+        var normB = 0.0
+        for (y in y0 until y1) {
+            val offA = y * w
+            val offB = (y - dy) * w
+            for (x in 0 until w) {
+                val da = (a.data[offA + x].toInt() and 0xFF) - meanA
+                val db = (b.data[offB + x].toInt() and 0xFF) - meanB
+                dot += da * db
+                normA += da * da
+                normB += db * db
+            }
+        }
+        val denom = sqrt(normA) * sqrt(normB)
+        return if (denom > 0) (dot / denom).toFloat() else 0f
+    }
+
     private fun resolveRoi(gray: GrayImage, roi: Rect?): Rect? {
         if (roi == null) return Rect(0, 0, gray.width, gray.height)
         val r = Rect(roi)
