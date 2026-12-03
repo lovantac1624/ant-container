@@ -38,10 +38,13 @@ import vn.antcontainer.LaunchDiagnostics
  *
  * The session is PINNED to this window's region: the controller installs
  * the Studio pin (VirtualDisplayTargetManager.setStudioPin) while the
- * window is open, and the content runs in embedded mode — its Run flow
- * starts this region's [AutoMateMultiRunner] instance directly and its
- * pause/resume/stop act on that instance (no system-overlay execution
- * service, no assignment step).
+ * window is open, and the content runs in embedded mode — no pinned bar
+ * and no multi-instance bar (the machine is implicit here), and its Run
+ * flow starts the macro through the original ExecutionOverlayService so
+ * the macro's own native floating control appears over the machine
+ * (pause/resume/stop live there); the window hides on a successful
+ * start. The legacy engine resolves the pin, so the run still acts on
+ * this machine's VD frame only.
  *
  * Compose hosting outside an activity needs the androidx view-tree
  * owners installed manually — see [StudioWindowOwners]. The owners —
@@ -66,7 +69,7 @@ import vn.antcontainer.LaunchDiagnostics
  * state survives close/reopen within the window's lifetime; [destroy]
  * tears everything down and restores the root view's previous tags.
  * Hiding/destroying this window NEVER stops a running macro — the
- * runner owns execution.
+ * runner / execution service owns execution.
  *
  * Proportional rendering ("tỉ lệ với màn ảo"): the embedded content
  * does NOT compose with the host display's density. The window's root

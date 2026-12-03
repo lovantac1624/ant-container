@@ -376,9 +376,11 @@ private fun MultiInstanceBar(
                             Text("Chạy máy này")
                         }
                     }
-                    // Pause/resume for THIS machine's live instance (the
-                    // execution controls of the in-window Studio): they act
-                    // on the region's MultiRunner instance directly.
+                    // Pause/resume for THIS machine's live instance: they
+                    // act on the region's MultiRunner instance directly.
+                    // (This bar renders in the activity session only; the
+                    // embedded Studio hides it — its run controls are the
+                    // macro's native floating control.)
                     val selectedStatus = statuses[selectedRegionId]
                     if (selectedStatus?.state == AutoMateInstanceRegistry.State.RUNNING) {
                         TextButton(onClick = { onPauseRegion(selectedRegionId) }) {
@@ -444,13 +446,20 @@ private fun MultiInstanceBar(
  * The full Studio UI. Rendered full-screen by [AutoMateStudioActivity],
  * and — with [embedded] = true — inside a machine's Virtual Display
  * window by [AutoMateStudioWindow]. Embedded sessions are always pinned
- * to their window's region and differ from the activity session in three
+ * to their window's region and differ from the activity session in these
  * ways: (1) there is no ActivityResultRegistryOwner in the window hosts,
- * so the media-projection launcher is not registered (embedded runs
- * always resolve the VD target directly and never need it); (2) Run
- * starts the region's [AutoMateMultiRunner] instance directly instead of
- * the legacy ExecutionOverlayService; (3) the host surface is never
- * moved to back — the Studio window simply closes on a successful run.
+ * so the media-projection launcher is not registered (embedded flows
+ * always resolve the VD target directly and never need it); (2) Run goes
+ * through the legacy [ExecutionOverlayService] — the macro's own native
+ * floating control, exactly like the standalone app — gated by the
+ * draw-overlays permission, a live VD target and the Web Control
+ * interlock (see [AutoMateEmbeddedRunPolicy]); the Studio window hides
+ * on a successful start so the machine and the floating control are
+ * visible; (3) neither the pinned-target bar nor the multi-instance bar
+ * is shown — the machine is implicit (this window IS that machine's
+ * Studio), assignments and per-region runner controls belong to the
+ * activity session, and run controls live on the floating control;
+ * (4) the host surface is never moved to back.
  */
 @Composable
 internal fun AutoMateStudioContent(
@@ -588,35 +597,89 @@ internal fun AutoMateStudioContent(
     }
 
     /**
-     * Embedded (in-window) run: starts [macroId] on the pinned region's
-     * MultiRunner instance directly — no assignment lookup, no overlay
-     * permission, no ExecutionOverlayService. Group-run overrides
-     * (threshold/source size/extra delay) do not apply to runner
-     * instances and are dropped in this mode. On success the Studio
-     * window closes (via onExitStudio) so the user watches the macro run
-     * inside the machine; pause/resume/stop then live in the Studio's
-     * MultiInstanceBar, and the window header 🤖 tint mirrors the
-     * region's run state.
+     * Embedded (in-window) run: starts [macroId] through the ORIGINAL
+     * [ExecutionOverlayService] path — the same start entries the activity
+     * Studio's legacy single-run uses — so the macro's own native
+     * floating control appears over the machine (floating button → Run
+     * Macro Variables/Configuration panel → pause/resume/stop while
+     * running), exactly like the standalone AutoMate app. NOT the
+     * MultiRunner: the legacy engine is a single global instance, but its
+     * capture/gesture layers resolve
+     * [VirtualDisplayTargetManager.effectiveRegionId], and this session's
+     * Studio pin makes that THIS window's region, so the run acts on this
+     * machine's VD frame only.
+     *
+     * Gates (see [AutoMateEmbeddedRunPolicy.startGate], first failure
+     * wins): the floating control is a system overlay, so without the
+     * draw-overlays permission it cannot appear — the embedded host has
+     * no Activity to route the system permission screen, so the user is
+     * told to grant it from the full Studio instead of being sent there
+     * blindly; a macro already executing through the legacy engine blocks
+     * a second start (the single engine's overlay would otherwise be
+     * re-targeted mid-run); then the same live-VD and Web Control
+     * interlock checks as every other start path. Group-run overrides
+     * are forwarded to [ExecutionOverlayService.startForGroup]. On a
+     * successful start the Studio window hides (via onExitStudio) so the
+     * machine and the floating control are visible.
      */
-    fun launchEmbeddedRun(macroId: String) {
-        val regionId = pinnedRegionId ?: return
-        if (!checkLiveVirtualDisplayOrWarn()) {
-            return
-        }
-        if (!checkWebControlInterlockOrWarn()) {
-            return
-        }
-        val started = AutoMateMultiRunner.start(regionId, macroId)
-        if (started) {
-            onExitStudio()
-        } else {
-            scope.launch {
-                snackbarHostState.showSnackbar(
-                    message = "Không khởi động được macro trên máy $regionId",
-                    duration = SnackbarDuration.Short
-                )
+    fun launchEmbeddedLegacyRun(
+        macroId: String,
+        groupThreshold: Float? = null,
+        sourceWidth: Int? = null,
+        sourceHeight: Int? = null,
+        extraPostDelay: Long = 0L
+    ) {
+        // Embedded sessions are always pinned; without a pin there is no
+        // machine to run on.
+        if (pinnedRegionId == null) return
+        val gate = AutoMateEmbeddedRunPolicy.startGate(
+            canDrawOverlays = Settings.canDrawOverlays(context),
+            legacyAlreadyExecuting = ExecutionOverlayService.isExecuting,
+            hasLiveVdTarget = VirtualDisplayTargetManager.hasLiveVirtualDisplayTarget(),
+            viewerActive = VirtualDisplayTargetManager.legacyTargetRegionId()
+                ?.let { WebControlLiveGate.isRegionViewerActive(it) } ?: false
+        )
+        when (gate) {
+            AutoMateEmbeddedRunPolicy.StartGate.NEEDS_OVERLAY_PERMISSION -> {
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        message = "Nút nổi AutoMate cần quyền hiển thị trên ứng dụng khác — " +
+                            "hãy mở Studio toàn màn hình (nhấn giữ nút 🤖) để cấp quyền",
+                        duration = SnackbarDuration.Long
+                    )
+                }
+                return
             }
+            AutoMateEmbeddedRunPolicy.StartGate.LEGACY_ALREADY_EXECUTING -> {
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        message = "Đang có macro chạy bằng nút nổi AutoMate — hãy dừng macro đó trước",
+                        duration = SnackbarDuration.Short
+                    )
+                }
+                return
+            }
+            AutoMateEmbeddedRunPolicy.StartGate.VD_NOT_LIVE -> {
+                // Renders the established "VD closed" warning.
+                checkLiveVirtualDisplayOrWarn()
+                return
+            }
+            AutoMateEmbeddedRunPolicy.StartGate.VIEWER_ACTIVE -> {
+                // Renders the established Web Control interlock warning.
+                checkWebControlInterlockOrWarn()
+                return
+            }
+            AutoMateEmbeddedRunPolicy.StartGate.START -> Unit
         }
+        when (AutoMateEmbeddedRunPolicy.serviceEntry(groupThreshold, sourceWidth, extraPostDelay)) {
+            AutoMateEmbeddedRunPolicy.ServiceEntry.GROUP ->
+                ExecutionOverlayService.startForGroup(
+                    context, macroId, groupThreshold, sourceWidth, sourceHeight, extraPostDelay
+                )
+            AutoMateEmbeddedRunPolicy.ServiceEntry.PLAIN ->
+                ExecutionOverlayService.start(context, macroId)
+        }
+        onExitStudio()
     }
 
     fun launchWithAccessibilityAndProjection(
@@ -626,8 +689,10 @@ internal fun AutoMateStudioContent(
         sourceHeight: Int? = null,
         extraPostDelay: Long = 0L
     ) {
-        if (embedded) {
-            launchEmbeddedRun(macroId)
+        if (AutoMateEmbeddedRunPolicy.runPath(embedded) ==
+            AutoMateEmbeddedRunPolicy.RunPath.EMBEDDED_LEGACY_SERVICE
+        ) {
+            launchEmbeddedLegacyRun(macroId, groupThreshold, sourceWidth, sourceHeight, extraPostDelay)
             return
         }
         if (!Settings.canDrawOverlays(context)) {
@@ -798,7 +863,12 @@ internal fun AutoMateStudioContent(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            if (isMainTab) {
+            // Embedded (in-window) Studio shows NEITHER bar: the pinned
+            // bar is redundant (this window is that machine's Studio) and
+            // the multi-instance bar's assignment/run controls belong to
+            // the activity session — embedded run controls live on the
+            // macro's native floating control instead.
+            if (isMainTab && !embedded) {
                 Column {
                     if (pinnedRegionId != null) {
                         PinnedTargetBar(

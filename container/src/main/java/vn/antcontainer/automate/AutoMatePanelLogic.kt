@@ -5,8 +5,10 @@ package vn.antcontainer.automate
  * run it on THIS machine — no assignment step). Deliberately free of
  * Android dependencies so the start/switch rules are JVM-unit-testable;
  * [AutoMateMultiRunner.start] (direct start) drives its behaviour from
- * these functions. Used by every direct-start entry point: the in-window
- * Studio's Run flow and any future per-machine macro list.
+ * these functions. (The in-window Studio's Run flow no longer uses this:
+ * it starts macros through the native ExecutionOverlayService floating
+ * control — see [AutoMateEmbeddedRunPolicy]. The direct-start API stays
+ * for its other callers.)
  */
 object AutoMatePanelLogic {
 
