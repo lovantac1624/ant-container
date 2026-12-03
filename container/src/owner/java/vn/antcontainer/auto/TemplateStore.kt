@@ -29,6 +29,12 @@ class TemplateStore(
     /** Directory the dump/harvest modes write full frames into. */
     val framesDir: File = File(externalBase, "antauto/frames")
 
+    /**
+     * Band-relative row-title templates (M2 harvest v2):
+     * `templates_vn/rowtitles/rt_<seq>.png`, seq = panel traversal order.
+     */
+    val rowTitlesDir: File = File(templatesVnDir, "rowtitles")
+
     /** True when [name] exists as a harvested file in templates_vn. */
     fun hasExternal(name: String): Boolean = File(templatesVnDir, name).isFile
 
@@ -58,6 +64,40 @@ class TemplateStore(
 
     /** Digit glyph templates still ship only as assets. */
     fun loadDigitGlyphs(): Int = AutoVision.loadDigitGlyphs(assets)
+
+    /**
+     * All harvested row-title templates as seq -> grayscale, in seq
+     * order. Empty when harvest v2 has not run yet — identification
+     * then reports every row's title as unmatched.
+     */
+    fun loadRowTitles(): Map<Int, GrayImage> {
+        val out = java.util.TreeMap<Int, GrayImage>()
+        val files = rowTitlesDir.listFiles()
+        if (files == null) {
+            log("rowtitle templates: ${rowTitlesDir.absolutePath} does not exist — run harvest (v2) first")
+            return out
+        }
+        val nameRx = Regex("""rt_(\d+)\.png""")
+        for (f in files) {
+            val m = nameRx.matchEntire(f.name) ?: continue
+            val seq = m.groupValues[1].toIntOrNull() ?: continue
+            val gray = grayFromFile(f)
+            if (gray != null) out[seq] = gray
+            else log("rowtitle template ${f.name}: failed to decode — skipped")
+        }
+        log("rowtitle templates loaded: ${out.size} from ${rowTitlesDir.absolutePath}")
+        return out
+    }
+
+    /** Raw text of the bundled quest catalog asset; null when unreadable. */
+    fun questCatalogText(): String? {
+        return try {
+            assets.open("antauto/quests_vn.json").bufferedReader().use { it.readText() }
+        } catch (error: Throwable) {
+            log("quest catalog asset antauto/quests_vn.json unreadable: ${error.message}")
+            null
+        }
+    }
 
     private fun grayFromFile(file: File): GrayImage? {
         val bmp = try {

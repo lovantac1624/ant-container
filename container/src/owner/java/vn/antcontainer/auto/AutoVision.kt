@@ -140,6 +140,41 @@ object AutoVision {
         return out
     }
 
+    /**
+     * Normalized cross-correlation of two SAME-SIZE grayscale images
+     * (1.0 = identical). Returns 0 when the sizes differ. Used for
+     * crop-vs-crop comparisons where no search is involved — the
+     * harvest's row-title dedup compares a fresh band-relative title
+     * crop against the already-saved ones, all cut with identical
+     * geometry, so a direct NCC is exact and far cheaper than a
+     * template search.
+     */
+    fun nccSameSize(a: GrayImage, b: GrayImage): Float {
+        if (a.width != b.width || a.height != b.height || a.data.size != b.data.size) return 0f
+        val n = a.data.size
+        if (n == 0) return 0f
+        var meanA = 0.0
+        var meanB = 0.0
+        for (i in 0 until n) {
+            meanA += a.data[i].toInt() and 0xFF
+            meanB += b.data[i].toInt() and 0xFF
+        }
+        meanA /= n
+        meanB /= n
+        var dot = 0.0
+        var normA = 0.0
+        var normB = 0.0
+        for (i in 0 until n) {
+            val da = (a.data[i].toInt() and 0xFF) - meanA
+            val db = (b.data[i].toInt() and 0xFF) - meanB
+            dot += da * db
+            normA += da * da
+            normB += db * db
+        }
+        val denom = sqrt(normA) * sqrt(normB)
+        return if (denom > 0) (dot / denom).toFloat() else 0f
+    }
+
     private fun resolveRoi(gray: GrayImage, roi: Rect?): Rect? {
         if (roi == null) return Rect(0, 0, gray.width, gray.height)
         val r = Rect(roi)

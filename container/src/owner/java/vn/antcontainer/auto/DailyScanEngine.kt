@@ -56,6 +56,19 @@ import hieu9779.automate.core.detection.model.GrayImage
  * restricted to the y-window an upward scroll can actually reach, and
  * a measured shift is accepted only at conf >= 0.85 with the shift in
  * [80, 1300] reference px.
+ *
+ * Phase H (M2 phase A): row identification for the top-down run model
+ * (DESIGN 2.3, Joshua 2026-12-03). [detectBands] finds the quest rows
+ * STRUCTURALLY — green "Tới" / gold "Nhận" button bands in the button
+ * column, the same HSV test the harvest uses — because a row's button
+ * band is the one stable per-row landmark (the old fixed-grid title
+ * crops caught the title line or the reward line depending on the
+ * scroll phase). [identifyRows] then names each band by matching its
+ * BAND-RELATIVE title crop (rect (48, bandTop+2, 320, 30) reference
+ * geometry, see [titleRectFor]) against the harvest-v2 row-title
+ * templates (templates_vn/rowtitles/rt_<seq>.png); the seq maps to a
+ * catalog quest via [QuestCatalog] (verified screen-1 prefix only —
+ * the catalog file order is alphabetical, NOT panel order).
  */
 class DailyScanEngine(
     private val driver: AntDriver,
@@ -382,6 +395,205 @@ class DailyScanEngine(
         return hits
     }
 
+    // -- structural band detection + row identification (M2) -----------------------------
+
+    /** One quest row's action-button band, found structurally by color. */
+    data class Band(val kind: String, val rect: Rect)
+
+    /**
+     * One visible quest row: its button [band], the button kind
+     * ([KIND_GO] / [KIND_CLAIM]), the button center (the tap target),
+     * and the identified row-title seq (null when no harvested title
+     * template matched at >= [TITLE_ACCEPT_CONF]).
+     */
+    data class VisibleRow(
+        val band: Rect,
+        val kind: String,
+        val centerX: Int,
+        val centerY: Int,
+        val titleSeq: Int?,
+        val titleConf: Float
+    )
+
+    /**
+     * Finds every quest-row button band on one panel frame by color:
+     * rows of the button column (x 480..640 reference) are classified
+     * green ("Tới") or gold ("Nhận") by HSV ratio — the same test and
+     * thresholds as the harvest's structural scans — and consecutive
+     * same-kind rows >= [BAND_MIN_PX] tall form a band. The band's
+     * x-extent comes from the matching pixels of its middle row over
+     * x 470..660. No templates are involved, so this works before any
+     * button template exists and never confuses the two button kinds
+     * by artwork similarity.
+     */
+    fun detectBands(img: Bitmap): List<Band> {
+        val w = img.width
+        val h = img.height
+        val sampleX0 = BAND_SAMPLE_X0 * w / REF_W
+        val sampleX1 = minOf(BAND_SAMPLE_X1 * w / REF_W, w)
+        val scanX0 = BAND_SCAN_X0 * w / REF_W
+        val scanX1 = minOf(BAND_SCAN_X1 * w / REF_W, w)
+        val y0 = LIST_TOP * h / REF_H
+        val minBandPx = maxOf(8, BAND_MIN_PX * h / REF_H)
+        if (sampleX1 - sampleX0 < 40 || h - y0 < minBandPx) return emptyList()
+        val rowW = sampleX1 - sampleX0
+        val rowPx = IntArray(rowW)
+        val rowKinds = ArrayList<Pair<Int, String>>()
+        var y = y0
+        while (y < h) {
+            img.getPixels(rowPx, 0, rowW, sampleX0, y, rowW, 1)
+            var green = 0
+            var gold = 0
+            for (p in rowPx) {
+                if (AutoVision.hsvMatches(p, GREEN_HSV_LO, GREEN_HSV_HI)) green++
+                else if (AutoVision.hsvMatches(p, GOLD_HSV_LO, GOLD_HSV_HI)) gold++
+            }
+            val greenRatio = green.toFloat() / rowW
+            val goldRatio = gold.toFloat() / rowW
+            val kind = when {
+                greenRatio >= BAND_ROW_RATIO && greenRatio >= goldRatio -> KIND_GO
+                goldRatio >= BAND_ROW_RATIO -> KIND_CLAIM
+                else -> null
+            }
+            if (kind != null) rowKinds.add(Pair(y, kind))
+            y += BAND_ROW_STEP
+        }
+        val bands = ArrayList<Band>()
+        var i = 0
+        while (i < rowKinds.size) {
+            val kind = rowKinds[i].second
+            val top = rowKinds[i].first
+            var j = i
+            while (j + 1 < rowKinds.size &&
+                rowKinds[j + 1].second == kind &&
+                rowKinds[j + 1].first - rowKinds[j].first <= BAND_ROW_STEP * 2
+            ) {
+                j++
+            }
+            val height = rowKinds[j].first - top + BAND_ROW_STEP
+            if (height >= minBandPx) {
+                val midY = (top + height / 2).coerceAtMost(h - 1)
+                val midW = scanX1 - scanX0
+                val midPx = IntArray(midW)
+                img.getPixels(midPx, 0, midW, scanX0, midY, midW, 1)
+                val lo = if (kind == KIND_GO) GREEN_HSV_LO else GOLD_HSV_LO
+                val hi = if (kind == KIND_GO) GREEN_HSV_HI else GOLD_HSV_HI
+                var left = -1
+                var right = -1
+                for (k in midPx.indices) {
+                    if (AutoVision.hsvMatches(midPx[k], lo, hi)) {
+                        if (left < 0) left = scanX0 + k
+                        right = scanX0 + k
+                    }
+                }
+                if (left >= 0) {
+                    bands.add(Band(kind, Rect(left, top, right + 1, top + height)))
+                } else {
+                    log("band detect: $kind band top=$top height=$height but no matching pixel on its middle row — skipped")
+                }
+            }
+            i = j + 1
+        }
+        bands.sortBy { it.rect.top }
+        return bands
+    }
+
+    /**
+     * The band-relative title crop rect for a row whose button band
+     * starts at [bandTop]: reference rect (48, bandTop+2, 320, 30) —
+     * the title line's ink starts ~5 px below the band top and the
+     * reward line sits ~30 px below it, so a 30 px window from +2
+     * holds the title line. x/w scale with the frame width, the y
+     * offset and height with the frame height. This ONE geometry is
+     * shared by harvest v2 (which cuts the templates) and
+     * [identifyRows] (which matches against them).
+     */
+    fun titleRectFor(bandTop: Int, frameW: Int, frameH: Int): Rect {
+        val x = TITLE_X * frameW / REF_W
+        val y = bandTop + TITLE_DY * frameH / REF_H
+        val tw = TITLE_W * frameW / REF_W
+        val th = TITLE_H * frameH / REF_H
+        return Rect(x, y, x + tw, y + th)
+    }
+
+    private var rowTitleTpls: Map<Int, GrayImage>? = null
+    private var catalog: QuestCatalog? = null
+    private var catalogTried = false
+
+    /** The quest catalog (parsed once; null when the asset is unreadable). */
+    fun questCatalog(): QuestCatalog? {
+        if (!catalogTried) {
+            catalogTried = true
+            catalog = store.questCatalogText()?.let { QuestCatalog.parse(it, log) }
+            if (catalog == null) log("quest catalog unavailable — seq->quest mapping disabled")
+        }
+        return catalog
+    }
+
+    /** Catalog quest key for a traversal seq, or null (see [QuestCatalog]). */
+    fun questKeyForSeq(seq: Int): String? = questCatalog()?.questForSeq(seq)
+
+    /** Catalog reward (points) for a quest key, or null. */
+    fun questRewardFor(key: String): Int? = questCatalog()?.rewardFor(key)
+
+    /**
+     * Identifies the visible quest rows of one panel frame, top to
+     * bottom: structural bands from [detectBands], each named by the
+     * best-matching harvested row-title template inside a small padded
+     * ROI around its band-relative title rect. A title counts as
+     * identified at conf >= [TITLE_ACCEPT_CONF]; on rejection the top-3
+     * candidate seqs are logged so a bad template set is diagnosable
+     * from the log alone.
+     */
+    fun identifyRows(img: Bitmap): List<VisibleRow> {
+        noteFrame(img)
+        if (rowTitleTpls == null) rowTitleTpls = store.loadRowTitles()
+        val tpls = rowTitleTpls ?: emptyMap()
+        val gray = AutoVision.toGray(img)
+        val bands = detectBands(img)
+        val out = ArrayList<VisibleRow>(bands.size)
+        for (band in bands) {
+            val rect = titleRectFor(band.rect.top, img.width, img.height)
+            var bestSeq: Int? = null
+            var bestConf = 0f
+            val scored = ArrayList<Pair<Int, Float>>()
+            if (tpls.isNotEmpty()) {
+                val padX = TITLE_SEARCH_PAD_X * img.width / REF_W
+                val padY = TITLE_SEARCH_PAD_Y * img.height / REF_H
+                val roi = Rect(
+                    maxOf(0, rect.left - padX), maxOf(0, rect.top - padY),
+                    minOf(img.width, rect.right + padX), minOf(img.height, rect.bottom + padY)
+                )
+                for ((seq, tpl) in tpls) {
+                    val m = AutoVision.findBest(gray, tpl, roi) ?: continue
+                    scored.add(Pair(seq, m.confidence))
+                    if (m.confidence > bestConf) {
+                        bestConf = m.confidence
+                        bestSeq = seq
+                    }
+                }
+                scored.sortByDescending { it.second }
+            }
+            val acceptedSeq = if (bestSeq != null && bestConf >= TITLE_ACCEPT_CONF) bestSeq else null
+            if (acceptedSeq != null) {
+                log(
+                    "identify: band kind=${band.kind} rect=${band.rect} titleSeq=$acceptedSeq " +
+                        "conf=${fmt(bestConf)} quest=${questKeyForSeq(acceptedSeq) ?: "unknown"}"
+                )
+            } else {
+                val top3 = scored.take(3).joinToString(", ") { "seq=${it.first}:${fmt(it.second)}" }
+                log("identify: band kind=${band.kind} rect=${band.rect} title UNMATCHED best=${fmt(bestConf)} top3=[$top3]")
+            }
+            out.add(
+                VisibleRow(
+                    band.rect, band.kind, band.rect.centerX(), band.rect.centerY(),
+                    acceptedSeq, bestConf
+                )
+            )
+        }
+        return out
+    }
+
     // -- stationarity (port of engine._stationary) ----------------------------------------------
 
     /** True when the list area of two frames is (nearly) identical: mean abs diff < 0.6. */
@@ -705,6 +917,41 @@ class DailyScanEngine(
 
         /** Band-dedup row estimate: two absolute bands closer than this are one row. */
         private const val SAME_ROW_TOL = 40
+
+        /**
+         * Structural band scan (M2): the button column is sampled over
+         * x 480..640 and a row counts as a button row when >= 55% of it
+         * matches the kind's HSV range; band x-extents are measured
+         * over x 470..660. Same ranges as the harvest's gold/green
+         * scans (OpenCV scale H 0..179 / S,V 0..255): gold is the
+         * yellow "Nhận" gradient, green the saturated "Tới" gradient.
+         */
+        private const val BAND_SAMPLE_X0 = 480
+        private const val BAND_SAMPLE_X1 = 640
+        private const val BAND_SCAN_X0 = 470
+        private const val BAND_SCAN_X1 = 660
+        private const val BAND_ROW_STEP = 2
+        private const val BAND_ROW_RATIO = 0.55f
+        private const val BAND_MIN_PX = 24
+        private val GOLD_HSV_LO = floatArrayOf(15f, 100f, 120f)
+        private val GOLD_HSV_HI = floatArrayOf(35f, 255f, 255f)
+        private val GREEN_HSV_LO = floatArrayOf(35f, 80f, 80f)
+        private val GREEN_HSV_HI = floatArrayOf(85f, 255f, 255f)
+
+        /**
+         * Band-relative title crop (M2): reference rect
+         * (48, bandTop+2, 320, 30); the live crop is searched with a
+         * small pad ([TITLE_SEARCH_PAD_X]/[TITLE_SEARCH_PAD_Y]) to
+         * absorb band-detection jitter, and a title is identified at
+         * conf >= [TITLE_ACCEPT_CONF].
+         */
+        private const val TITLE_X = 48
+        private const val TITLE_DY = 2
+        private const val TITLE_W = 320
+        private const val TITLE_H = 30
+        private const val TITLE_SEARCH_PAD_X = 8
+        private const val TITLE_SEARCH_PAD_Y = 6
+        private const val TITLE_ACCEPT_CONF = 0.85f
 
         private const val ANCHOR_THRESHOLD = 0.85f
         private const val BUTTON_THRESHOLD = 0.85f

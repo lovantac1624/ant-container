@@ -7,6 +7,7 @@ import android.graphics.Rect
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
+import hieu9779.automate.core.detection.model.GrayImage
 import java.io.File
 import java.io.FileOutputStream
 import vn.antcontainer.LaunchDiagnostics
@@ -31,6 +32,24 @@ import vn.antcontainer.LaunchDiagnostics
  *   row-title crops from every panel frame. The only taps are the panel
  *   back arrow, the bottom-bar quests button and the Daily tab — a quest
  *   row button is NEVER tapped.
+ *   Harvest v2 (M2) additionally writes BAND-RELATIVE row-title
+ *   templates to templates_vn/rowtitles/rt_<seq>.png: for every
+ *   structurally detected row band (green "Tới" / gold "Nhận") on every
+ *   panel frame, the title line is cropped at the band-relative rect
+ *   (48, bandTop+2, 320, 30) — the old titles/ grid is kept as raw
+ *   material but its geometry caught title or reward lines depending
+ *   on the scroll phase, so identification never uses it. Crops are
+ *   deduplicated across overlapping screens by same-size NCC against
+ *   the already-saved crops (conf >= 0.90 = same quest); seq is the
+ *   panel traversal order.
+ * - mode=run: the top-down run skeleton (DESIGN 2.3). Walks the panel
+ *   from the top: CLAIM rows are tapped FOR REAL (a claimed quest
+ *   leaves/sinks and the list pushes up, so a log-only dry run could
+ *   never validate the flow) — after each claim the pass restarts on a
+ *   fresh frame and points are re-read to verify. GO rows are log-only
+ *   this phase (TARGET-FOUND for the five M2 target quests, "pass" for
+ *   the rest); handlers land next phase. Navigation taps and scroll
+ *   swipes are the only other inputs.
  * - mode=probe: navigate to the Daily panel with the same flow as
  *   harvest, capture one frame and save two narrow crops of the points
  *   line area into getExternalFilesDir/antauto/frames/ (probe_a.png at
@@ -65,12 +84,13 @@ class AntAutoScanActivity : Activity() {
                 MODE_DUMP -> runDump(driver, engine, store, log)
                 MODE_HARVEST -> runHarvest(driver, engine, store, log)
                 MODE_PROBE -> runProbe(driver, store, log)
+                MODE_RUN -> runRun(driver, engine, log)
                 MODE_SCAN -> {
                     val report = engine.scan()
                     "scan region=$region ${report.summaryLine()}"
                 }
                 else -> {
-                    log("unknown mode '$mode' — expected '$MODE_SCAN', '$MODE_DUMP', '$MODE_HARVEST' or '$MODE_PROBE'")
+                    log("unknown mode '$mode' — expected '$MODE_SCAN', '$MODE_DUMP', '$MODE_HARVEST', '$MODE_PROBE' or '$MODE_RUN'")
                     "unknown mode=$mode region=$region"
                 }
             }
@@ -258,6 +278,20 @@ class AntAutoScanActivity : Activity() {
         titlesDir.mkdirs()
         val written = ArrayList<String>()
 
+        // Harvest v2 state: band-relative row-title templates in
+        // traversal order. Dedup compares each fresh crop against ALL
+        // crops saved earlier in this traversal (a row stays visible
+        // across several overlapping screens, not just the previous
+        // one) with a same-size NCC; >= RT_DEDUP_CONF means same quest.
+        val rowTitlesDir = store.rowTitlesDir
+        rowTitlesDir.mkdirs()
+        val existingRt = rowTitlesDir.listFiles()?.count { it.name.matches(Regex("""rt_\d+\.png""")) } ?: 0
+        if (existingRt > 0) {
+            log("harvest rowtitles: $existingRt existing rt_<seq>.png file(s) — this traversal overwrites them in order")
+        }
+        val savedRowTitles = ArrayList<GrayImage>()
+        var rtSeq = 0
+
         fun save(bmp: Bitmap, dir: File, name: String): File {
             val file = savePng(bmp, dir, name)
             written.add("${file.absolutePath} (${file.length()} bytes)")
@@ -281,6 +315,51 @@ class AntAutoScanActivity : Activity() {
             val file = save(crop, dir, name)
             crop.recycle()
             return file
+        }
+
+        /**
+         * Band-relative row titles of one panel frame (harvest v2):
+         * every structurally detected band contributes its title-line
+         * crop at [DailyScanEngine.titleRectFor]; a crop that NCC-matches
+         * an already-saved one at >= [RT_DEDUP_CONF] is the same quest
+         * seen again on an overlapping screen and is skipped, otherwise
+         * it is saved as the next rt_<seq>.png.
+         */
+        fun cropRowTitles(src: Bitmap, frameIdx: Int) {
+            val bands = engine.detectBands(src)
+            log("harvest rowtitles: frame $frameIdx bands=${bands.size}")
+            for (band in bands) {
+                val rect = engine.titleRectFor(band.rect.top, src.width, src.height)
+                val cx = rect.left.coerceIn(0, maxOf(0, src.width - 1))
+                val cy = rect.top.coerceIn(0, maxOf(0, src.height - 1))
+                val cw = rect.width().coerceAtMost(src.width - cx)
+                val ch = rect.height().coerceAtMost(src.height - cy)
+                if (cw <= 0 || ch <= 0) continue
+                val crop = Bitmap.createBitmap(src, cx, cy, cw, ch)
+                val gray = AutoVision.toGray(crop)
+                var dupSeq = -1
+                var dupConf = 0f
+                for ((idx, saved) in savedRowTitles.withIndex()) {
+                    val conf = AutoVision.nccSameSize(gray, saved)
+                    if (conf > dupConf) {
+                        dupConf = conf
+                        dupSeq = idx
+                    }
+                }
+                if (dupSeq >= 0 && dupConf >= RT_DEDUP_CONF) {
+                    log(
+                        "harvest rowtitle dedup: frame $frameIdx kind=${band.kind} bandTop=${band.rect.top} " +
+                            "matches rt_$dupSeq conf=${String.format(java.util.Locale.US, "%.3f", dupConf)} — skipped"
+                    )
+                    crop.recycle()
+                    continue
+                }
+                val file = save(crop, rowTitlesDir, "rt_$rtSeq.png")
+                log("harvest rowtitle saved seq=$rtSeq kind=${band.kind} bandTop=${band.rect.top} file=${file.absolutePath}")
+                savedRowTitles.add(gray)
+                rtSeq++
+                crop.recycle()
+            }
         }
 
         if (!driver.ensureGameRunning()) {
@@ -352,6 +431,7 @@ class AntAutoScanActivity : Activity() {
             cropSave(panel0, tplDir, "go_btn_vn.png", 488, 383, 145, 62)
         }
         cropTitles(panel0, 0, titlesDir, log, record)
+        cropRowTitles(panel0, 0)
         if (!claimSaved) {
             claimSaved = detectGoldClaim(panel0, tplDir, log, goldCropper) != null
         }
@@ -387,6 +467,7 @@ class AntAutoScanActivity : Activity() {
                 claimSaved = detectGoldClaim(copy, tplDir, log, goldCropper) != null
             }
             cropTitles(copy, frameIdx, titlesDir, log, record)
+            cropRowTitles(copy, frameIdx)
             copy.recycle()
             prevGray = gray
         }
@@ -395,7 +476,204 @@ class AntAutoScanActivity : Activity() {
         log("harvest summary: ${written.size} files written")
         for (line in written) log("  written: $line")
         return "harvest region=${driver.regionId} frames=${frameIdx + 1} scrolls=$scrolls " +
-            "claimSaved=$claimSaved files=${written.size} tplDir=${tplDir.absolutePath}"
+            "claimSaved=$claimSaved rowTitles=$rtSeq files=${written.size} tplDir=${tplDir.absolutePath}"
+    }
+
+    // -- run (top-down skeleton, M2 phase A) --------------------------------------
+
+    /**
+     * The top-down run loop (DESIGN 2.3) with REAL claim taps and
+     * log-only GO rows.
+     *
+     * Why claims are real already: in the game a claimed quest leaves
+     * or sinks and the rows below push up, so a log-only dry run never
+     * changes the list state and cannot validate the flow. Claiming a
+     * completed quest is always the desired action, so CLAIM rows are
+     * tapped for real: tap the gold band's center, wait, then RE-READ
+     * the panel from the top of the current view (fresh frame, fresh
+     * identification — stale row coordinates are never reused) and
+     * verify via the button's disappearance and/or a points increase.
+     * A button that survives gets ONE retry, then a warning, and the
+     * row is left alone for the rest of the run.
+     *
+     * GO rows are only logged (handlers land next phase): TARGET-FOUND
+     * for the five M2 target quests, "pass" otherwise. Rows already
+     * logged in the current pass are tracked by titleId and not
+     * re-logged; the passed-set resets after any claim or scroll, so
+     * each fresh view is judged on what it actually shows.
+     *
+     * The pass ends at the list bottom (two consecutive stationary
+     * scrolls, or two consecutive scrolls revealing no new rows), the
+     * iteration cap, or the time cap — whichever comes first. The
+     * panel is closed on the way out. Interlock refusals propagate to
+     * the caller's ABORTED handling.
+     */
+    private fun runRun(
+        driver: AntAutoDriver,
+        engine: DailyScanEngine,
+        log: (String) -> Unit
+    ): String {
+        val region = driver.regionId
+        if (!driver.ensureGameRunning()) {
+            log("run aborted: no live session for region $region")
+            return "run region=$region aborted=no-session claims=0"
+        }
+        val startMs = SystemClock.elapsedRealtime()
+        var claims = 0
+        var iterations = 0
+        var pointsStart: Int? = null
+        var pointsNow: Int? = null
+        val rowsSeen = LinkedHashSet<Int>()
+        val targetsFound = LinkedHashSet<String>()
+        val claimAttempts = HashMap<String, Int>()
+        var aborted: String? = null
+        try {
+            var img = engine.openDailyPanel()
+            val (pts0, _) = engine.readPoints(img)
+            pointsStart = pts0
+            pointsNow = pts0
+            log("run: panel open, points=${pts0 ?: "?"} — top-down pass begins (claims REAL, GO rows log-only)")
+            val passed = HashSet<String>()
+            var stillStreak = 0
+            var noNewStreak = 0
+            var done = false
+            while (!done) {
+                if (iterations >= RUN_MAX_ITERATIONS) {
+                    log("run: iteration cap $RUN_MAX_ITERATIONS reached — pass ends")
+                    break
+                }
+                if (SystemClock.elapsedRealtime() - startMs >= RUN_MAX_MS) {
+                    log("run: time cap ${RUN_MAX_MS}ms reached — pass ends")
+                    break
+                }
+                iterations++
+                val rows = engine.identifyRows(img)
+                log("run pass $iterations: ${rows.size} visible row(s)")
+                var claimedThisPass = false
+                for (row in rows) {
+                    val seq = row.titleSeq
+                    if (seq != null) rowsSeen.add(seq)
+                    val key = seq?.let { engine.questKeyForSeq(it) }
+                    // Passed-set / attempt key: the titleId when known;
+                    // unmatched rows fall back to a coarse band-position
+                    // key (positions are only stable within one view,
+                    // and the set resets on claim/scroll anyway).
+                    val passKey = seq?.toString() ?: "band@${row.centerY / 65}"
+                    if (row.kind == DailyScanEngine.KIND_CLAIM) {
+                        val attemptsSoFar = claimAttempts.getOrDefault(passKey, 0)
+                        if (attemptsSoFar >= RUN_MAX_CLAIM_ATTEMPTS) {
+                            if (passKey !in passed) {
+                                log("pass seq=${seq ?: "?"} quest=${key ?: "unknown"} kind=claim (claim attempts exhausted)")
+                                passed.add(passKey)
+                            }
+                            continue
+                        }
+                        // REAL claim: tap, wait, re-read from the top
+                        // of the current view, verify.
+                        val (before, _) = engine.readPoints(img)
+                        if (before != null) pointsNow = before
+                        var success = false
+                        var attempt = attemptsSoFar
+                        while (attempt < RUN_MAX_CLAIM_ATTEMPTS && !success) {
+                            attempt++
+                            claimAttempts[passKey] = attempt
+                            log("run: claiming seq=${seq ?: "?"} quest=${key ?: "unknown"} attempt $attempt/$RUN_MAX_CLAIM_ATTEMPTS — tap (${row.centerX},${row.centerY})")
+                            driver.tap(row.centerX, row.centerY)
+                            SystemClock.sleep(RUN_CLAIM_WAIT_MS)
+                            img = driver.shot()
+                            val (after, _) = engine.readPoints(img)
+                            if (after != null) pointsNow = after
+                            val rowsAfter = engine.identifyRows(img)
+                            val stillThere = if (seq != null) {
+                                rowsAfter.any { it.kind == DailyScanEngine.KIND_CLAIM && it.titleSeq == seq }
+                            } else {
+                                rowsAfter.any {
+                                    it.kind == DailyScanEngine.KIND_CLAIM &&
+                                        Math.abs(it.centerY - row.centerY) <= 65
+                                }
+                            }
+                            val gained = before != null && after != null && after > before
+                            success = !stillThere || gained
+                            log(
+                                "run: claim attempt $attempt result: goldStillThere=$stillThere " +
+                                    "points ${before ?: "?"} -> ${after ?: "?"} success=$success"
+                            )
+                            if (!success && attempt < RUN_MAX_CLAIM_ATTEMPTS) {
+                                log("run: claim not confirmed — retrying once")
+                            }
+                        }
+                        if (success) {
+                            claims++
+                            log("CLAIMED seq=${seq ?: "?"} quest=${key ?: "unknown"} pointsBefore=${before ?: "?"} pointsAfter=${pointsNow ?: "?"}")
+                        } else {
+                            log("run: CLAIM-WARN seq=${seq ?: "?"} quest=${key ?: "unknown"} gold button still present after $attempt attempt(s) — moving on")
+                        }
+                        claimedThisPass = true
+                        break // restart the pass on the fresh frame
+                    }
+                    // GO row: log-only this phase.
+                    if (passKey in passed) continue
+                    passed.add(passKey)
+                    if (key != null && key in QuestCatalog.M2_TARGETS) {
+                        targetsFound.add(key)
+                        log("TARGET-FOUND seq=${seq ?: "?"} quest=$key at (${row.centerX},${row.centerY})")
+                    } else {
+                        log("pass seq=${seq ?: "?"} quest=${key ?: "unknown"} kind=${row.kind}")
+                    }
+                }
+                if (claimedThisPass) {
+                    passed.clear()
+                    stillStreak = 0
+                    noNewStreak = 0
+                    continue
+                }
+                // Everything visible has been logged this pass: one
+                // short scroll step (~400 reference px), then judge the
+                // new view.
+                val preGray = AutoVision.toGray(img)
+                val seenBefore = HashSet(rowsSeen)
+                val sx = 360 * img.width / 720
+                val sy1 = 1150 * img.height / 1600
+                val sy2 = 750 * img.height / 1600
+                log("run: pass complete — short scroll ($sx,$sy1)->($sx,$sy2)")
+                driver.swipe(sx, sy1, sx, sy2, 450)
+                SystemClock.sleep(RUN_SETTLE_MS)
+                img = driver.shot()
+                passed.clear()
+                if (engine.stationary(preGray, AutoVision.toGray(img))) {
+                    stillStreak++
+                    log("run: scroll left the frame stationary (streak $stillStreak/2)")
+                } else {
+                    stillStreak = 0
+                }
+                val newSeqs = engine.identifyRows(img)
+                    .mapNotNull { it.titleSeq }
+                    .filter { it !in seenBefore }
+                if (newSeqs.isEmpty()) {
+                    noNewStreak++
+                    log("run: scroll revealed no new rows (streak $noNewStreak/2)")
+                } else {
+                    noNewStreak = 0
+                    log("run: scroll revealed new seqs $newSeqs")
+                }
+                if (stillStreak >= 2 || noNewStreak >= 2) {
+                    log("run: list bottom reached (stationary streak=$stillStreak, no-new streak=$noNewStreak) — pass ends")
+                    done = true
+                }
+            }
+        } catch (error: AutoInterlockException) {
+            // Safety stop: propagate to the entry point's ABORTED handling.
+            throw error
+        } catch (error: Throwable) {
+            aborted = "${error.javaClass.simpleName}: ${error.message}"
+            log("run aborted: $aborted")
+        } finally {
+            engine.closePanel()
+        }
+        return "run region=$region points=${pointsStart ?: "?"}->${pointsNow ?: "?"} " +
+            "rowsSeen=${rowsSeen.size} targetsFound=[${targetsFound.joinToString(",")}] " +
+            "claims=$claims iterations=$iterations" +
+            (aborted?.let { " aborted=$it" } ?: "")
     }
 
     /**
@@ -615,6 +893,20 @@ class AntAutoScanActivity : Activity() {
         private const val MODE_DUMP = "dump"
         private const val MODE_HARVEST = "harvest"
         private const val MODE_PROBE = "probe"
+        private const val MODE_RUN = "run"
+
+        // Run skeleton caps (M2 phase A): the pass is bounded in both
+        // iterations and wall time; a claim gets at most 2 taps total
+        // per row for the whole run.
+        private const val RUN_MAX_ITERATIONS = 40
+        private const val RUN_MAX_MS = 20 * 60 * 1000L
+        private const val RUN_MAX_CLAIM_ATTEMPTS = 2
+        private const val RUN_CLAIM_WAIT_MS = 1_200L
+        private const val RUN_SETTLE_MS = 1_600L
+
+        // Harvest v2 row-title dedup: same-size NCC at or above this
+        // against an already-saved crop means the same quest.
+        private const val RT_DEDUP_CONF = 0.90f
 
         // Points-line probe crops (720x1600 frame measurements): the strip
         // between the chest-milestone row (y~308..352) and the first quest
