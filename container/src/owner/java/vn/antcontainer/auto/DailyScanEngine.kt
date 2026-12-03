@@ -45,6 +45,17 @@ import hieu9779.automate.core.detection.model.GrayImage
  * shift from button-band alignment (ambiguous at the ~131 px row
  * pitch); the shift is MEASURED per scroll by template-matching a
  * content strip of the pre-scroll frame in the post-scroll frame.
+ *
+ * Phase G (live-rig log evidence): the phase-F strip (0,560,720,120)
+ * was too short and too generic — it matched spuriously at conf
+ * 0.76-0.79 at impossible positions (including BELOW its origin,
+ * which an upward scroll cannot produce), so most transitions fell
+ * back to the nominal shift and estRows still undercounted (23-25 for
+ * a true 34 buttons). The strip is now (0,880,720,200) — ~1.5 rows
+ * including quest title text and the left icon column — the search is
+ * restricted to the y-window an upward scroll can actually reach, and
+ * a measured shift is accepted only at conf >= 0.85 with the shift in
+ * [80, 1300] reference px.
  */
 class DailyScanEngine(
     private val driver: AntDriver,
@@ -451,12 +462,35 @@ class DailyScanEngine(
 
     /**
      * The strip of frame content used to MEASURE one scroll's travel:
-     * reference rect (0,560,720,120) — a full-width band across the quest
-     * rows (titles + buttons, i.e. unique content, unlike the periodic
-     * button bands) — scaled to the actual frame.
+     * reference rect (0,880,720,200) — ~1.5 quest rows tall, including
+     * quest title text and the left icon column, which makes the content
+     * unique (unlike the periodic button bands or the phase-F strip's
+     * uniform row backgrounds) — scaled to the actual frame.
      */
     private fun stripRect(w: Int, h: Int) =
         Rect(0, STRIP_TOP * h / REF_H, w, (STRIP_TOP + STRIP_H) * h / REF_H)
+
+    /**
+     * Where the strip may be searched in the post-scroll frame. Scrolling
+     * up moves content only UP, so the strip's top edge can land anywhere
+     * from [STRIP_MAX_UP] px above its origin down to [STRIP_SLACK_DOWN]
+     * px below it — never lower. The rect extends one strip height past
+     * the lower bound because findBest requires the template to fit
+     * inside the ROI: with the bottom at stripBottom + STRIP_SLACK_DOWN
+     * the strip's top edge can still reach stripTop + STRIP_SLACK_DOWN.
+     * (Phase F searched the whole frame and accepted matches below the
+     * origin — geometrically impossible, and a source of bogus shifts.)
+     */
+    private fun stripSearchRoi(frameW: Int, frameH: Int, strip: Rect): Rect {
+        val maxUp = STRIP_MAX_UP * frameH / REF_H
+        val slack = STRIP_SLACK_DOWN * frameH / REF_H
+        return Rect(
+            0,
+            maxOf(0, strip.top - maxUp),
+            frameW,
+            minOf(frameH, strip.bottom + slack)
+        )
+    }
 
     /** Nominal one-scroll travel, scaled to the actual frame height. */
     private fun nominalShift(frameH: Int) = SCROLL_DELTA * frameH / REF_H
@@ -474,11 +508,17 @@ class DailyScanEngine(
      * the new frame and shift = stripCenterY(before) − matchCenterY
      * (content moves up, so a positive shift is the list travel in px).
      * The measured shift is attached to the transition when the new frame
-     * is recorded as a screen. When the strip is not found at
-     * [STRIP_MIN_CONF] or the measured shift is <= 0, the transition
-     * falls back to the stationary rule — a stationary frame records no
-     * screen at all (shift effectively 0) — or, for a non-stationary
-     * frame, to the nominal swipe travel ([nominalShift]).
+     * is recorded as a screen.
+     *
+     * Phase G: the search runs only inside [stripSearchRoi] (the strip
+     * cannot move down or more than [STRIP_MAX_UP] up), and a measurement
+     * is accepted only at conf >= [STRIP_MIN_CONF] with the shift inside
+     * [STRIP_MIN_SHIFT]..[STRIP_MAX_SHIFT]; every scroll logs the match
+     * position, its confidence and the accept/reject reason. A rejected
+     * or missing measurement falls back to the stationary rule — a
+     * stationary frame records no screen at all (shift effectively 0) —
+     * or, for a non-stationary frame, to the nominal swipe travel
+     * ([nominalShift]).
      */
     private fun scanList(firstImg: Bitmap, screens: MutableList<ScreenScan>): ListWalk {
         var img = firstImg
@@ -549,21 +589,33 @@ class DailyScanEngine(
             pendingShift = null
             if (stripTpl != null) {
                 val newGray = AutoVision.toGray(img)
-                val best = AutoVision.findBest(newGray, stripTpl, null)
-                val match = best?.takeIf { it.confidence >= STRIP_MIN_CONF }
-                if (match != null) {
-                    val measured = stripCenterY - match.centerY
-                    log(
-                        "scroll shift: strip matched conf=${fmt(match.confidence)} " +
-                            "centerY $stripCenterY -> ${match.centerY}: measured shift=$measured"
-                    )
-                    if (measured > 0) pendingShift = measured
+                val searchRoi = stripSearchRoi(img.width, img.height, sRect)
+                val best = AutoVision.findBest(newGray, stripTpl, searchRoi)
+                val minShift = STRIP_MIN_SHIFT * img.height / REF_H
+                val maxShift = STRIP_MAX_SHIFT * img.height / REF_H
+                if (best == null) {
+                    log("scroll shift: no strip candidate in roi $searchRoi — REJECTED (no match) — nominal fallback when the screen is recorded")
                 } else {
-                    log(
-                        "scroll shift: strip not matched (best=" +
-                            (best?.let { "${fmt(it.confidence)} at (${it.x},${it.y})" } ?: "none") +
-                            ", need >= $STRIP_MIN_CONF) — nominal fallback when the screen is recorded"
-                    )
+                    val measured = stripCenterY - best.centerY
+                    when {
+                        best.confidence < STRIP_MIN_CONF -> log(
+                            "scroll shift: match at (${best.x},${best.y}) conf=${fmt(best.confidence)} " +
+                                "centerY $stripCenterY -> ${best.centerY} shift=$measured — " +
+                                "REJECTED (conf < $STRIP_MIN_CONF) — nominal fallback when the screen is recorded"
+                        )
+                        measured < minShift || measured > maxShift -> log(
+                            "scroll shift: match at (${best.x},${best.y}) conf=${fmt(best.confidence)} " +
+                                "centerY $stripCenterY -> ${best.centerY} shift=$measured — " +
+                                "REJECTED (shift outside [$minShift,$maxShift]) — nominal fallback when the screen is recorded"
+                        )
+                        else -> {
+                            log(
+                                "scroll shift: match at (${best.x},${best.y}) conf=${fmt(best.confidence)} " +
+                                    "centerY $stripCenterY -> ${best.centerY} shift=$measured — ACCEPTED"
+                            )
+                            pendingShift = measured
+                        }
+                    }
                 }
             } else {
                 log("scroll shift: strip crop failed on ${img.width}x${img.height} frame — nominal fallback")
@@ -634,10 +686,22 @@ class DailyScanEngine(
         private const val POINTS_RECT_R = 384
         private const val POINTS_RECT_B = 402
 
-        /** Scroll-shift measurement strip on the reference frame + match gate. */
-        private const val STRIP_TOP = 560
-        private const val STRIP_H = 120
-        private const val STRIP_MIN_CONF = 0.7f
+        /**
+         * Scroll-shift measurement strip on the reference frame + search
+         * window + acceptance gate (phase G). The strip is ~1.5 rows at
+         * y 880..1080; after an upward scroll its top edge can only land
+         * in [STRIP_TOP - STRIP_MAX_UP, STRIP_TOP + STRIP_SLACK_DOWN],
+         * and a measurement counts only at conf >= STRIP_MIN_CONF with
+         * the shift inside [STRIP_MIN_SHIFT, STRIP_MAX_SHIFT] (reference
+         * px, scaled by frame height at the use site).
+         */
+        private const val STRIP_TOP = 880
+        private const val STRIP_H = 200
+        private const val STRIP_MAX_UP = 1250
+        private const val STRIP_SLACK_DOWN = 10
+        private const val STRIP_MIN_CONF = 0.85f
+        private const val STRIP_MIN_SHIFT = 80
+        private const val STRIP_MAX_SHIFT = 1300
 
         /** Band-dedup row estimate: two absolute bands closer than this are one row. */
         private const val SAME_ROW_TOL = 40
