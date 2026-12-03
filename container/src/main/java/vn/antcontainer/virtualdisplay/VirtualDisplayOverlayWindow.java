@@ -51,7 +51,7 @@ public class VirtualDisplayOverlayWindow {
     public static final float ASPECT_RATIO = 20f / 9f;
     public static final int VIRTUAL_WIDTH = 720;
     public static final int VIRTUAL_HEIGHT = 1600; // 720 * (20 / 9) = 1600 tròn trĩnh
-    public static final int VIRTUAL_DPI = 240;
+    public static final int VIRTUAL_DPI = 320; // 720px @320dpi = 360dp ngang, khớp logic 1080px @480dpi của màn hình thật
 
     private static final Map<Integer, VirtualDisplayOverlayWindow> sActiveWindows = new ConcurrentHashMap<>();
     private static volatile int sTopRegionId = -1;
