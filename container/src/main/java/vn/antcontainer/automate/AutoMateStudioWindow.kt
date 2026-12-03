@@ -40,9 +40,10 @@ import vn.antcontainer.LaunchDiagnostics
  * the Studio pin (VirtualDisplayTargetManager.setStudioPin) while the
  * window is open, and the content runs in embedded mode — no pinned bar
  * and no multi-instance bar (the machine is implicit here), and its Run
- * flow starts the macro through the original ExecutionOverlayService so
- * the macro's own native floating control appears over the machine
- * (pause/resume/stop live there); the window hides on a successful
+ * flow starts the macro through the original ExecutionOverlayService
+ * with the macro's own native floating control hosted inside this same
+ * VD window (in this very container, at the same VD-proportional scale;
+ * pause/resume/stop live there); the window hides on a successful
  * start. The legacy engine resolves the pin, so the run still acts on
  * this machine's VD frame only.
  *

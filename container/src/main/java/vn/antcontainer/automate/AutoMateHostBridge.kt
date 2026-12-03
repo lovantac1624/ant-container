@@ -20,6 +20,7 @@ import hieu9779.automate.core.domain.monitor.OrientationChangeDetector
 import hieu9779.automate.core.domain.monitor.ScreenStateMonitor
 import hieu9779.automate.core.domain.service.AccessibilityServiceState
 import hieu9779.automate.core.ui.util.ScreenSizeUtils
+import hieu9779.automate.core.ui.window.OverlayHosts
 import hieu9779.automate.feature.execution.di.executionModule
 import hieu9779.automate.feature.execution.gesture.AccessibilityGestureDispatcher
 import hieu9779.automate.feature.execution.monitor.AndroidAccessibilityMonitor
@@ -122,6 +123,10 @@ object AutoMateHostBridge {
                     VirtualDisplayTargetManager.releaseOffscreenCapture()
                 }
             }
+            // In-app overlay hosts: runs started from a machine's
+            // embedded Studio host their floating control inside that
+            // region's VD window (fed by the per-window controllers).
+            OverlayHosts.provider = AutoMateOverlayHostRegistry
             VirtualDisplayManager.addSessionListener { _ ->
                 VirtualDisplayTargetManager.refreshActiveRegions(app)
             }

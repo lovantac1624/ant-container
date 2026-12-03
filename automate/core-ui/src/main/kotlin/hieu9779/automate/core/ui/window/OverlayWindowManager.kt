@@ -2,14 +2,41 @@ package hieu9779.automate.core.ui.window
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.FrameLayout
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import timber.log.Timber
+import java.util.Locale
 import kotlin.math.abs
 
+/**
+ * Owns the single overlay view of a Compose overlay service: its
+ * position, size, window mode (collapsed / expanded) and drag physics.
+ *
+ * By default the view is hosted by the system [WindowManager]
+ * (TYPE_APPLICATION_OVERLAY) — the historical behaviour, unchanged.
+ * When [setHostRegion] selects a region, the SAME view is instead
+ * hosted inside the app-owned container that [OverlayHosts]' provider
+ * supplies for that region (in the container app: that region's Virtual
+ * Display window). Nothing is added to the system WindowManager in that
+ * mode; position is applied as FrameLayout size + translation inside
+ * the container, clamped to the container's bounds, and the published
+ * [inAppDensityFactor] lets the hosted composition render at the
+ * container's own proportional scale. If the region's container goes
+ * away (window closed / host recreated) the view detaches and hides;
+ * it re-attaches when a container for the region registers again.
+ *
+ * All methods are main-thread, like the service / Compose call sites
+ * that drive this class.
+ */
 class OverlayWindowManager(
     private val context: Context,
     private val windowManager: WindowManager,
@@ -17,6 +44,226 @@ class OverlayWindowManager(
 ) {
     private var overlayParams: WindowManager.LayoutParams? = null
     private var overlayView: View? = null
+
+    // ---- In-app hosting state (all unused while hostRegionId == null) ----
+
+    /** Region whose container hosts the view, or null for the system WindowManager. */
+    private var hostRegionId: Int? = null
+
+    /** The container the view is currently attached into (in-app mode). */
+    private var attachedContainer: ViewGroup? = null
+
+    /** True while the view is added to the system WindowManager. */
+    private var attachedToSystem = false
+
+    /** True while the current window mode is the expanded (panel) mode. */
+    private var expandedMode = false
+
+    /** Region the host-change listener is registered for, if any. */
+    private var hostListenerRegion: Int? = null
+
+    /** True while [viewLayoutListener] is registered on the overlay view. */
+    private var viewListenerAttached = false
+
+    /** Guards the one-shot "execution control hosted" log per attach. */
+    private var hostLogPending = false
+
+    private val _inAppDensityFactor = MutableStateFlow<Float?>(null)
+
+    /**
+     * Density factor the hosted composition must render with while
+     * in-app hosted (see [OverlayHostProvider.densityFactorFor]); null
+     * while system-hosted or detached, meaning "use the ambient
+     * density". Updated on every in-app layout pass, so the hosted UI
+     * tracks the container's size live.
+     */
+    val inAppDensityFactor: StateFlow<Float?> = _inAppDensityFactor
+
+    private val hostChangeListener: () -> Unit = { onHostContainerChanged() }
+
+    private val containerLayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        if (hostRegionId != null) applyInAppLayout()
+    }
+
+    private val viewLayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        if (hostRegionId != null) applyInAppLayout()
+    }
+
+    private fun isInApp(): Boolean = hostRegionId != null
+
+    /**
+     * Selects where the overlay view lives: a region's in-app container
+     * ([regionId] != null, resolved through [OverlayHosts]) or the
+     * system WindowManager (null). An already-attached view is moved to
+     * the new host; selecting the current host is a no-op, so plain
+     * system starts never disturb an existing system overlay.
+     */
+    fun setHostRegion(regionId: Int?) {
+        if (hostRegionId == regionId) return
+        val view = overlayView
+        if (view != null) detachView(view)
+        unregisterHostListener()
+        hostRegionId = regionId
+        if (regionId != null) {
+            OverlayHosts.provider?.addListener(regionId, hostChangeListener)
+            hostListenerRegion = regionId
+        }
+        if (view != null) {
+            if (regionId != null) {
+                attachInApp(view)
+            } else {
+                try {
+                    windowManager.addView(view, overlayParams)
+                    attachedToSystem = true
+                } catch (e: Exception) {
+                    Timber.e(e, "Failed to add overlay view")
+                }
+            }
+        }
+    }
+
+    private fun unregisterHostListener() {
+        val region = hostListenerRegion ?: return
+        hostListenerRegion = null
+        OverlayHosts.provider?.removeListener(region, hostChangeListener)
+    }
+
+    /** The region's container was registered / replaced / removed: follow it. */
+    private fun onHostContainerChanged() {
+        val view = overlayView ?: return
+        if (hostRegionId == null) return
+        detachView(view)
+        attachInApp(view)
+    }
+
+    /**
+     * Attaches [view] into the current container for the host region.
+     * With no live container the view stays detached (hidden) until the
+     * host listener fires again — it never falls back to the system
+     * WindowManager.
+     */
+    private fun attachInApp(view: View) {
+        val region = hostRegionId ?: return
+        val container = OverlayHosts.provider?.containerFor(region)
+        if (container == null) {
+            attachedContainer = null
+            _inAppDensityFactor.value = null
+            return
+        }
+        if (view.parent !== container) {
+            (view.parent as? ViewGroup)?.removeView(view)
+            container.addView(view)
+        }
+        if (attachedContainer !== container) {
+            attachedContainer?.removeOnLayoutChangeListener(containerLayoutListener)
+            attachedContainer = container
+            container.addOnLayoutChangeListener(containerLayoutListener)
+        }
+        if (!viewListenerAttached) {
+            view.addOnLayoutChangeListener(viewLayoutListener)
+            viewListenerAttached = true
+        }
+        // Above the Studio window if both live in the same container —
+        // the Studio auto-hides on Run, so the control stays reachable.
+        view.bringToFront()
+        hostLogPending = true
+        applyInAppLayout()
+    }
+
+    /** Detaches [view] from whichever host currently holds it. */
+    private fun detachView(view: View) {
+        (view.parent as? ViewGroup)?.removeView(view)
+        if (attachedToSystem) {
+            try {
+                windowManager.removeView(view)
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to remove overlay view")
+            }
+            attachedToSystem = false
+        }
+        attachedContainer?.removeOnLayoutChangeListener(containerLayoutListener)
+        attachedContainer = null
+        if (viewListenerAttached) {
+            view.removeOnLayoutChangeListener(viewLayoutListener)
+            viewListenerAttached = false
+        }
+        _inAppDensityFactor.value = null
+    }
+
+    /**
+     * Applies [overlayParams] to the in-app hosted view: FrameLayout
+     * size plus translation, clamped to the container's bounds (the
+     * collapsed position is also written back into the params, so a
+     * drag that hits an edge responds immediately when it reverses and
+     * a container shrink pulls the view back inside). In expanded mode
+     * the view fills the container and gets a dim scrim behind the
+     * panel, mirroring the system overlay's FLAG_DIM_BEHIND.
+     */
+    private fun applyInAppLayout() {
+        val view = overlayView ?: return
+        val params = overlayParams ?: return
+        val container = attachedContainer ?: return
+        val containerWidth = container.width
+        val containerHeight = container.height
+
+        if (expandedMode) {
+            setFrameSize(view, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            if (view.translationX != 0f) view.translationX = 0f
+            if (view.translationY != 0f) view.translationY = 0f
+            setScrim(view, true)
+        } else {
+            setFrameSize(view, params.width, params.height)
+            setScrim(view, false)
+            if (containerWidth > 0 && containerHeight > 0) {
+                if (view.width > 0 && view.height > 0) {
+                    params.x = params.x.coerceIn(0, (containerWidth - view.width).coerceAtLeast(0))
+                    params.y = params.y.coerceIn(0, (containerHeight - view.height).coerceAtLeast(0))
+                }
+                val tx = params.x.coerceIn(0, containerWidth).toFloat()
+                val ty = params.y.coerceIn(0, containerHeight).toFloat()
+                if (view.translationX != tx) view.translationX = tx
+                if (view.translationY != ty) view.translationY = ty
+            }
+        }
+
+        val region = hostRegionId
+        val factor = if (region != null && containerWidth > 0) {
+            OverlayHosts.provider?.densityFactorFor(region, containerWidth)
+        } else {
+            null
+        }
+        _inAppDensityFactor.value = factor
+        if (hostLogPending && factor != null) {
+            hostLogPending = false
+            Timber.i(
+                "AutoMateVD execution control hosted: region=%d scale=%s",
+                region ?: -1,
+                String.format(Locale.US, "%.2f", factor)
+            )
+        }
+    }
+
+    private fun setFrameSize(view: View, width: Int, height: Int) {
+        val current = view.layoutParams as? FrameLayout.LayoutParams
+        if (current != null && current.width == width && current.height == height) return
+        view.layoutParams = FrameLayout.LayoutParams(width, height, Gravity.TOP or Gravity.START)
+    }
+
+    private fun setScrim(view: View, on: Boolean) {
+        val current = view.background
+        if (on) {
+            if (current !is ColorDrawable || current.color != SCRIM_COLOR) {
+                view.background = ColorDrawable(SCRIM_COLOR)
+            }
+        } else if (current != null) {
+            view.background = null
+        }
+    }
+
+    private companion object {
+        /** Dim behind the expanded panel, matching the system overlay's 0.5 dim. */
+        val SCRIM_COLOR: Int = Color.argb(128, 0, 0, 0)
+    }
     
     // Trash View
     private var trashView: View? = null
@@ -83,28 +330,39 @@ class OverlayWindowManager(
         
         overlayView = view
         overlayParams = createLayoutParams(x ?: getSavedX(), y ?: getSavedY())
-        
+
         if (isCentered) {
             overlayParams?.gravity = Gravity.CENTER
             overlayParams?.x = 0
             overlayParams?.y = 0
         }
 
-        try {
-            windowManager.addView(view, overlayParams)
-            Timber.d("Overlay view added to WindowManager")
-        } catch (e: Exception) {
-            Timber.e(e, "Failed to add overlay view")
+        if (isInApp()) {
+            attachInApp(view)
+        } else {
+            try {
+                windowManager.addView(view, overlayParams)
+                attachedToSystem = true
+                Timber.d("Overlay view added to WindowManager")
+            } catch (e: Exception) {
+                Timber.e(e, "Failed to add overlay view")
+            }
         }
     }
 
     fun removeView() {
         overlayView?.let {
-            try {
-                windowManager.removeView(it)
-                Timber.d("Overlay view removed from WindowManager")
-            } catch (e: Exception) {
-                Timber.e(e, "Failed to remove overlay view")
+            if (isInApp() || attachedContainer != null) {
+                unregisterHostListener()
+                detachView(it)
+            } else {
+                try {
+                    windowManager.removeView(it)
+                    Timber.d("Overlay view removed from WindowManager")
+                } catch (e: Exception) {
+                    Timber.e(e, "Failed to remove overlay view")
+                }
+                attachedToSystem = false
             }
             overlayView = null
             overlayParams = null
@@ -113,11 +371,16 @@ class OverlayWindowManager(
 
     fun updateViewLayout() {
         if (overlayView != null && overlayParams != null) {
-            windowManager.updateViewLayout(overlayView, overlayParams)
+            if (isInApp()) {
+                applyInAppLayout()
+            } else {
+                windowManager.updateViewLayout(overlayView, overlayParams)
+            }
         }
     }
 
     fun setFullScreen(isFullScreen: Boolean) {
+        expandedMode = isFullScreen
         overlayParams?.let { params ->
             if (isFullScreen) {
                 params.width = WindowManager.LayoutParams.MATCH_PARENT
@@ -265,17 +528,33 @@ class OverlayWindowManager(
     }
 
     fun snapToEdge() {
+        if (isInApp()) {
+            // Snap against the hosting container's edges, not the host screen.
+            val container = attachedContainer ?: return
+            val containerWidth = container.width
+            if (containerWidth <= 0) return
+            val currentX = overlayParams?.x ?: 0
+            val viewWidth = overlayView?.width ?: 0
+            val targetX = if (currentX < containerWidth / 2) {
+                0
+            } else {
+                (containerWidth - viewWidth).coerceAtLeast(0)
+            }
+            overlayParams?.x = targetX
+            updateViewLayout()
+            return
+        }
         val displayMetrics = context.resources.displayMetrics
         val screenWidth = displayMetrics.widthPixels
         val currentX = overlayParams?.x ?: 0
         val viewWidth = overlayView?.width ?: 0
-        
+
         val targetX = if (currentX < screenWidth / 2) {
             0
         } else {
             screenWidth - viewWidth
         }
-        
+
         overlayParams?.x = targetX
         updateViewLayout()
     }
@@ -329,6 +608,7 @@ class OverlayWindowManager(
     }
 
     fun setWindowMode(mode: WindowMode) {
+        expandedMode = mode == WindowMode.EXPANDED
         overlayParams?.let { params ->
             when (mode) {
                 WindowMode.COLLAPSED -> {

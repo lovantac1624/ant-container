@@ -7,10 +7,13 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
@@ -90,6 +93,18 @@ class ExecutionOverlayService : ComposeOverlayService() {
         const val EXTRA_SOURCE_SCREEN_HEIGHT = "extra_source_screen_height"
         const val EXTRA_POST_DELAY = "extra_post_delay"
         const val EXTRA_AUTO_START = "extra_auto_start"
+
+        /**
+         * Optional region id binding the run's floating control to that
+         * region's in-app window (see
+         * [hieu9779.automate.core.ui.window.OverlayWindowManager.setHostRegion]).
+         * Starts carrying this extra host ALL overlay UI — collapsed
+         * button, expanded controls and the runtime variable panel —
+         * inside the region's own window at that window's proportional
+         * scale, and never touch the system WindowManager. Starts
+         * without it keep the system overlay, exactly as before.
+         */
+        const val EXTRA_HOST_REGION_ID = "extra_host_region_id"
         
         /**
          * Track if service is currently running.
@@ -199,22 +214,104 @@ class ExecutionOverlayService : ComposeOverlayService() {
         fun stop(context: Context) {
             context.stopService(Intent(context, ExecutionOverlayService::class.java))
         }
+
+        /**
+         * Start the execution service with the floating control hosted
+         * INSIDE [regionId]'s own window (in-app host) instead of the
+         * system overlay. Used by the embedded (in-window) Studio: the
+         * region is bound at start, so the control attaches to that
+         * machine even if the caller's target later moves elsewhere.
+         */
+        fun startInWindow(context: Context, macroId: String?, regionId: Int) {
+            val intent = Intent(context, ExecutionOverlayService::class.java).apply {
+                if (macroId != null) {
+                    putExtra(EXTRA_MACRO_ID, macroId)
+                }
+                putExtra(EXTRA_HOST_REGION_ID, regionId)
+            }
+            launch(context, intent)
+        }
+
+        /**
+         * [startForGroup] with the floating control hosted inside
+         * [regionId]'s own window — see [startInWindow].
+         */
+        fun startForGroupInWindow(
+            context: Context,
+            macroId: String,
+            regionId: Int,
+            groupThreshold: Float? = null,
+            sourceScreenWidth: Int? = null,
+            sourceScreenHeight: Int? = null,
+            extraPostDelay: Long = 0L
+        ) {
+            Timber.d("ExecutionOverlayService.startForGroupInWindow: macroId=$macroId, regionId=$regionId, groupThreshold=$groupThreshold, sourceScreen=${sourceScreenWidth}x${sourceScreenHeight}, extraPostDelay=${extraPostDelay}ms")
+            val intent = Intent(context, ExecutionOverlayService::class.java).apply {
+                putExtra(EXTRA_MACRO_ID, macroId)
+                putExtra(EXTRA_HOST_REGION_ID, regionId)
+                if (groupThreshold != null) {
+                    putExtra(EXTRA_GROUP_THRESHOLD, groupThreshold)
+                }
+                if (sourceScreenWidth != null && sourceScreenHeight != null) {
+                    putExtra(EXTRA_SOURCE_SCREEN_WIDTH, sourceScreenWidth)
+                    putExtra(EXTRA_SOURCE_SCREEN_HEIGHT, sourceScreenHeight)
+                }
+                if (extraPostDelay > 0) {
+                    putExtra(EXTRA_POST_DELAY, extraPostDelay)
+                }
+            }
+            launch(context, intent)
+        }
+
+        private fun launch(context: Context, intent: Intent) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
     }
 
     override fun onServiceCreated() {
         isRunning = true
         engineRef = executionEngine
         createNotificationChannel()
-        showOverlay()
+        // The overlay view is NOT attached here: which host it belongs
+        // to (system WindowManager vs a region's in-app window) is only
+        // known once the first start intent arrives — see
+        // ensureOverlayShown in onStartCommand. Attaching here first
+        // would briefly put an in-window run's control on the system
+        // overlay before the intent could move it.
         onServiceLifecycleChanged?.invoke(true)
+    }
+
+    /** Builds and attaches the overlay view on first use. */
+    private fun ensureOverlayShown() {
+        if (composeView == null) {
+            showOverlay()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        
+
         val notification = createNotification()
         startForeground(NOTIFICATION_ID, notification)
-        
+
+        // Host selection follows the LATEST start intent: a region
+        // extra binds the floating control to that region's in-app
+        // window; a plain start (re)selects the system overlay. A null
+        // intent (sticky restart) leaves the current host untouched.
+        if (intent != null) {
+            val hostRegion = if (intent.hasExtra(EXTRA_HOST_REGION_ID)) {
+                intent.getIntExtra(EXTRA_HOST_REGION_ID, -1).takeIf { it >= 0 }
+            } else {
+                null
+            }
+            overlayWindowManager.setHostRegion(hostRegion)
+        }
+        ensureOverlayShown()
+
         val macroId = intent?.getStringExtra(EXTRA_MACRO_ID)
         val runtimeVariablesBundle = intent?.getBundleExtra(EXTRA_RUNTIME_VARIABLES)
         
@@ -316,7 +413,19 @@ class ExecutionOverlayService : ComposeOverlayService() {
             setContent {
                 val executionState by executionEngine.executionState.collectAsState()
                 val overlayState by _overlayState.collectAsState()
-                
+                // While hosted inside a region's window, compose at
+                // that window's proportional (VD) density instead of
+                // the host display's — the same treatment the in-window
+                // Studio gets. The factor is null while system-hosted,
+                // which keeps the ambient density (and the user's font
+                // scale is always taken from the ambient density).
+                val inAppDensityFactor by overlayWindowManager.inAppDensityFactor.collectAsState()
+                val ambientDensity = LocalDensity.current
+                val effectiveDensity = inAppDensityFactor
+                    ?.let { factor -> Density(factor, ambientDensity.fontScale) }
+                    ?: ambientDensity
+
+                CompositionLocalProvider(LocalDensity provides effectiveDensity) {
                 when (val state = overlayState) {
                     is OverlayState.Configuring -> {
                         // Load cached variable values for this macro
@@ -512,9 +621,10 @@ class ExecutionOverlayService : ComposeOverlayService() {
                         // Optional: Show loading spinner
                     }
                 }
+                }
             }
         }
-        
+
         overlayWindowManager.addView(composeView!!)
     }
 

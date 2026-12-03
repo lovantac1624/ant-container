@@ -451,9 +451,11 @@ private fun MultiInstanceBar(
  * so the media-projection launcher is not registered (embedded flows
  * always resolve the VD target directly and never need it); (2) Run goes
  * through the legacy [ExecutionOverlayService] — the macro's own native
- * floating control, exactly like the standalone app — gated by the
- * draw-overlays permission, a live VD target and the Web Control
- * interlock (see [AutoMateEmbeddedRunPolicy]); the Studio window hides
+ * floating control, exactly like the standalone app, but hosted INSIDE
+ * this machine's VD window at the VD-proportional scale — gated by a
+ * live VD target and the Web Control interlock (see
+ * [AutoMateEmbeddedRunPolicy]); no draw-overlays permission is involved,
+ * the control never touches the system overlay; the Studio window hides
  * on a successful start so the machine and the floating control are
  * visible; (3) neither the pinned-target bar nor the multi-instance bar
  * is shown — the machine is implicit (this window IS that machine's
@@ -598,11 +600,16 @@ internal fun AutoMateStudioContent(
 
     /**
      * Embedded (in-window) run: starts [macroId] through the ORIGINAL
-     * [ExecutionOverlayService] path — the same start entries the activity
-     * Studio's legacy single-run uses — so the macro's own native
-     * floating control appears over the machine (floating button → Run
-     * Macro Variables/Configuration panel → pause/resume/stop while
-     * running), exactly like the standalone AutoMate app. NOT the
+     * [ExecutionOverlayService], so the macro's own native floating
+     * control appears (floating button → Run Macro Variables/Configuration
+     * panel → pause/resume/stop while running), exactly like the
+     * standalone AutoMate app — except the control is hosted INSIDE this
+     * machine's VD window at the VD-proportional scale, via the
+     * startInWindow entries: the region is bound into the start intent,
+     * so the control attaches to THIS window even if the Studio pin
+     * later moves to another machine, and nothing is added to the
+     * system WindowManager. Hosting in-app needs no draw-overlays
+     * permission, so there is no permission gate here. NOT the
      * MultiRunner: the legacy engine is a single global instance, but its
      * capture/gesture layers resolve
      * [VirtualDisplayTargetManager.effectiveRegionId], and this session's
@@ -610,17 +617,13 @@ internal fun AutoMateStudioContent(
      * machine's VD frame only.
      *
      * Gates (see [AutoMateEmbeddedRunPolicy.startGate], first failure
-     * wins): the floating control is a system overlay, so without the
-     * draw-overlays permission it cannot appear — the embedded host has
-     * no Activity to route the system permission screen, so the user is
-     * told to grant it from the full Studio instead of being sent there
-     * blindly; a macro already executing through the legacy engine blocks
+     * wins): a macro already executing through the legacy engine blocks
      * a second start (the single engine's overlay would otherwise be
      * re-targeted mid-run); then the same live-VD and Web Control
      * interlock checks as every other start path. Group-run overrides
-     * are forwarded to [ExecutionOverlayService.startForGroup]. On a
-     * successful start the Studio window hides (via onExitStudio) so the
-     * machine and the floating control are visible.
+     * are forwarded to [ExecutionOverlayService.startForGroupInWindow].
+     * On a successful start the Studio window hides (via onExitStudio)
+     * so the machine and the floating control are visible.
      */
     fun launchEmbeddedLegacyRun(
         macroId: String,
@@ -631,25 +634,14 @@ internal fun AutoMateStudioContent(
     ) {
         // Embedded sessions are always pinned; without a pin there is no
         // machine to run on.
-        if (pinnedRegionId == null) return
+        val regionId = pinnedRegionId ?: return
         val gate = AutoMateEmbeddedRunPolicy.startGate(
-            canDrawOverlays = Settings.canDrawOverlays(context),
             legacyAlreadyExecuting = ExecutionOverlayService.isExecuting,
             hasLiveVdTarget = VirtualDisplayTargetManager.hasLiveVirtualDisplayTarget(),
             viewerActive = VirtualDisplayTargetManager.legacyTargetRegionId()
                 ?.let { WebControlLiveGate.isRegionViewerActive(it) } ?: false
         )
         when (gate) {
-            AutoMateEmbeddedRunPolicy.StartGate.NEEDS_OVERLAY_PERMISSION -> {
-                scope.launch {
-                    snackbarHostState.showSnackbar(
-                        message = "Nút nổi AutoMate cần quyền hiển thị trên ứng dụng khác — " +
-                            "hãy mở Studio toàn màn hình (nhấn giữ nút 🤖) để cấp quyền",
-                        duration = SnackbarDuration.Long
-                    )
-                }
-                return
-            }
             AutoMateEmbeddedRunPolicy.StartGate.LEGACY_ALREADY_EXECUTING -> {
                 scope.launch {
                     snackbarHostState.showSnackbar(
@@ -673,11 +665,11 @@ internal fun AutoMateStudioContent(
         }
         when (AutoMateEmbeddedRunPolicy.serviceEntry(groupThreshold, sourceWidth, extraPostDelay)) {
             AutoMateEmbeddedRunPolicy.ServiceEntry.GROUP ->
-                ExecutionOverlayService.startForGroup(
-                    context, macroId, groupThreshold, sourceWidth, sourceHeight, extraPostDelay
+                ExecutionOverlayService.startForGroupInWindow(
+                    context, macroId, regionId, groupThreshold, sourceWidth, sourceHeight, extraPostDelay
                 )
             AutoMateEmbeddedRunPolicy.ServiceEntry.PLAIN ->
-                ExecutionOverlayService.start(context, macroId)
+                ExecutionOverlayService.startInWindow(context, macroId, regionId)
         }
         onExitStudio()
     }

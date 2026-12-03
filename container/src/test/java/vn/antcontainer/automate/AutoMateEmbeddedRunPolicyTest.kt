@@ -2,15 +2,18 @@ package vn.antcontainer.automate
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import vn.antcontainer.automate.AutoMateEmbeddedRunPolicy.HostMode
 import vn.antcontainer.automate.AutoMateEmbeddedRunPolicy.RunPath
 import vn.antcontainer.automate.AutoMateEmbeddedRunPolicy.ServiceEntry
 import vn.antcontainer.automate.AutoMateEmbeddedRunPolicy.StartGate
 
 /**
  * The embedded (in-window) Studio's Run routing: embedded runs go through
- * the macro's native ExecutionOverlayService floating control; activity
- * runs keep the existing flow. The embedded start gates fire in a fixed
- * precedence so the user sees the most fundamental blocker first.
+ * the macro's native ExecutionOverlayService floating control, hosted
+ * inside the machine's own VD window (so no overlay permission is
+ * involved); activity runs keep the existing flow and the system
+ * overlay. The embedded start gates fire in a fixed precedence so the
+ * user sees the most fundamental blocker first.
  */
 class AutoMateEmbeddedRunPolicyTest {
 
@@ -25,11 +28,20 @@ class AutoMateEmbeddedRunPolicyTest {
     }
 
     @Test
+    fun `embedded runs host the control inside the machine window`() {
+        assertEquals(HostMode.IN_WINDOW, AutoMateEmbeddedRunPolicy.hostMode(embedded = true))
+    }
+
+    @Test
+    fun `activity runs keep the system overlay host`() {
+        assertEquals(HostMode.SYSTEM_OVERLAY, AutoMateEmbeddedRunPolicy.hostMode(embedded = false))
+    }
+
+    @Test
     fun `all gates passing starts`() {
         assertEquals(
             StartGate.START,
             AutoMateEmbeddedRunPolicy.startGate(
-                canDrawOverlays = true,
                 legacyAlreadyExecuting = false,
                 hasLiveVdTarget = true,
                 viewerActive = false
@@ -38,29 +50,17 @@ class AutoMateEmbeddedRunPolicyTest {
     }
 
     @Test
-    fun `missing overlay permission blocks first`() {
-        // Even with every other gate also failing, permission wins: the
-        // floating control cannot appear at all without it.
-        assertEquals(
-            StartGate.NEEDS_OVERLAY_PERMISSION,
-            AutoMateEmbeddedRunPolicy.startGate(
-                canDrawOverlays = false,
-                legacyAlreadyExecuting = true,
-                hasLiveVdTarget = false,
-                viewerActive = true
-            )
-        )
-    }
-
-    @Test
-    fun `legacy engine already executing blocks a second embedded start`() {
+    fun `legacy engine already executing blocks first`() {
+        // Even with every other gate also failing, the busy engine wins:
+        // a second start would re-target the single engine's control.
+        // (There is no permission gate at all — the control is hosted
+        // in-app, inside the machine's window.)
         assertEquals(
             StartGate.LEGACY_ALREADY_EXECUTING,
             AutoMateEmbeddedRunPolicy.startGate(
-                canDrawOverlays = true,
                 legacyAlreadyExecuting = true,
-                hasLiveVdTarget = true,
-                viewerActive = false
+                hasLiveVdTarget = false,
+                viewerActive = true
             )
         )
     }
@@ -70,7 +70,6 @@ class AutoMateEmbeddedRunPolicyTest {
         assertEquals(
             StartGate.VD_NOT_LIVE,
             AutoMateEmbeddedRunPolicy.startGate(
-                canDrawOverlays = true,
                 legacyAlreadyExecuting = false,
                 hasLiveVdTarget = false,
                 viewerActive = true
@@ -83,7 +82,6 @@ class AutoMateEmbeddedRunPolicyTest {
         assertEquals(
             StartGate.VIEWER_ACTIVE,
             AutoMateEmbeddedRunPolicy.startGate(
-                canDrawOverlays = true,
                 legacyAlreadyExecuting = false,
                 hasLiveVdTarget = true,
                 viewerActive = true

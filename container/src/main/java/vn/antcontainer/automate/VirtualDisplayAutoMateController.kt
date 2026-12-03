@@ -33,6 +33,12 @@ import vn.antcontainer.WebControlLiveGate
  * is a single process-wide slot shared with the pinned activity Studio
  * (see afce6e2), so a second Studio opening moves the pin.
  *
+ * The controller also feeds [AutoMateOverlayHostRegistry] with its
+ * window's overlay container, so a run started from the embedded Studio
+ * can host the macro's floating control inside THIS window (the control
+ * follows the region across window close / recreate through the
+ * registry, independently of this controller's lifetime).
+ *
  * Lifecycle note: [destroy] cancels ONLY the status observation and
  * removes the Studio view. It must never stop the runner — a
  * windowed view is destroyed during fullscreen transitions while its
@@ -87,6 +93,9 @@ class VirtualDisplayAutoMateController(
     private val studioWindow = AutoMateStudioWindow(regionId) {
         hideStudioWindow()
     }
+
+    /** The overlay container this window last handed over (for registry bookkeeping). */
+    private var panelContainer: FrameLayout? = null
 
     init {
         // Notify the initial state right away, then follow status changes.
@@ -143,6 +152,11 @@ class VirtualDisplayAutoMateController(
 
     /** The hosting window hands over the overlay container the Studio lives in. */
     fun setPanelContainer(container: FrameLayout?) {
+        if (panelContainer !== container) {
+            panelContainer?.let { AutoMateOverlayHostRegistry.unregister(regionId, it) }
+            panelContainer = container
+            container?.let { AutoMateOverlayHostRegistry.register(regionId, it) }
+        }
         studioWindow.setContainer(container)
     }
 
@@ -187,6 +201,10 @@ class VirtualDisplayAutoMateController(
     fun destroy() {
         hideStudioWindow()
         studioWindow.destroy()
+        // Instance-checked: a successor window for this region may
+        // already have registered its own container — never remove that.
+        panelContainer?.let { AutoMateOverlayHostRegistry.unregister(regionId, it) }
+        panelContainer = null
         scope.cancel()
     }
 
