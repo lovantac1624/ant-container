@@ -113,10 +113,10 @@ class AntAutoSpikeActivity : Activity() {
                 val frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                 frame.copyPixelsFromBuffer(rgba)
 
-                visionSelfTest(frame, log)
+                visionSelfTest(frame, ::log)
 
                 if (tapX >= 0 && tapY >= 0) {
-                    tap(display, tapX, tapY, width, height, log)
+                    tap(display, tapX, tapY, width, height, ::log)
                 } else {
                     log("tap skipped (no tap_x/tap_y extras)")
                 }

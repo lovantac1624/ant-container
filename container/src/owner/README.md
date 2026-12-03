@@ -4,20 +4,27 @@ This source set belongs to the private `owner` build flavor (see the design
 doc `~/workspace/blackbox-auto/DESIGN.md` in Muse's workspace). The customer
 build must never contain this code.
 
-## Status: wired (M0) — flavors + spike, code not yet build-verified
+## Status: wired (M0) — flavors + spike, BUILD-VERIFIED 2026-12-03
 
-- `container/build.gradle` now declares flavor dimension `edition` with
+- `container/build.gradle` declares flavor dimension `edition` with
   `customer` and `owner` flavors. Neither overrides the applicationId
   (`vn.antcontainer.experimental`), so the owner build installs over the
-  existing host app. Only the `owner` flavor has an `externalNativeBuild`
-  (cmake → `src/owner/cpp/CMakeLists.txt`, builds `libautomate_vision.so`)
-  and compiles this source set; the customer build contains none of it.
-- Per Joshua's rule these changes were committed **without running a
-  build**. The first owner build must confirm: the flavor DSL and the
-  flavor-level cmake wiring compile, `libautomate_vision.so` is produced
-  for arm64-v8a, the owner APK installs over the current host app, and a
-  customer APK contains no `vn.antcontainer.auto` / `hieu9779.automate`
-  classes and no `libautomate_vision.so`.
+  existing host app. Only the `owner` flavor compiles this source set; the
+  customer build contains none of it.
+- Native library: AGP 8.13's flavor-level cmake DSL has no `path`
+  property, so instead of an `externalNativeBuild` wiring,
+  `libautomate_vision.so` ships as a **prebuilt** in
+  `src/owner/jniLibs/arm64-v8a/` (26 KB, built from `src/owner/cpp`).
+  Source-set rules then package it for owner variants only. Rebuild it
+  after changing `automate_vision.c` (NDK 27, from `container/`):
+  `aarch64-linux-android26-clang -std=c11 -O3 -fvisibility=hidden -ffunction-sections -fdata-sections -shared -o src/owner/jniLibs/arm64-v8a/libautomate_vision.so src/owner/cpp/automate_vision.c -ljnigraphics -lm -llog -Wl,--gc-sections -Wl,-z,max-page-size=16384`
+- Verified on Muse's VM (Gradle 8.14.5, lint-vital tasks excluded — the
+  VM's proxy could not download the lint artifact; unrelated to the code):
+  `assembleOwnerRelease` and `assembleCustomerRelease` both succeed; the
+  owner APK contains `lib/arm64-v8a/libautomate_vision.so` plus the
+  `NativeVision` / `AntAutoSpike` classes; the customer APK contains
+  **none** of them. The APKs come out of this repo's Gradle config
+  unsigned — sign with the usual release flow before installing.
 - Known follow-up: the `jacocoTestReport` task in `container/build.gradle`
   still references the pre-flavor task name `testDebugUnitTest` (now
   `testCustomerDebugUnitTest` / `testOwnerDebugUnitTest`); it only matters
