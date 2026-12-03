@@ -257,13 +257,29 @@ object AutoVision {
      * per-component glyph NCC. Returns (value, mean glyph score); the value
      * is null (and score 0) when nothing readable is found. Callers apply
      * the acceptance threshold (engine.read_points uses mean score >= 0.65).
+     *
+     * The mask is a LUMA threshold, exactly like the Python original
+     * (cv2.threshold over cv2.COLOR_BGR2GRAY): a pixel counts when
+     * 0.299R + 0.587G + 0.114B > thresh. This matters on the VN panel,
+     * whose points digits are saturated YELLOW (measured (235,210,3) on
+     * the live frame): the blue channel is ~0, so any near-white /
+     * all-channels-high test misses the digits entirely, while their
+     * luma is ~194 and passes easily.
      */
     fun readNumberWithScore(bitmap: Bitmap, rect: Rect, threshMask: Int = 110): Pair<Int?, Float> {
-        val gray = toGray(bitmap, rect) ?: return Pair(null, 0f)
-        val w = gray.width
-        val h = gray.height
-        // cv2.threshold(crop, 110, 255, THRESH_BINARY): pixel > thresh -> on.
-        val binary = IntArray(w * h) { i -> if ((gray.data[i].toInt() and 0xFF) > threshMask) 1 else 0 }
+        val r = clampRect(bitmap, rect) ?: return Pair(null, 0f)
+        val w = r.width()
+        val h = r.height()
+        val px = IntArray(w * h)
+        bitmap.getPixels(px, 0, w, r.left, r.top, w, h)
+        // cv2.threshold(gray, 110, 255, THRESH_BINARY): luma > thresh -> on.
+        val binary = IntArray(w * h) { i ->
+            val c = px[i]
+            val luma = 0.299 * ((c ushr 16) and 0xFF) +
+                0.587 * ((c ushr 8) and 0xFF) +
+                0.114 * (c and 0xFF)
+            if (luma > threshMask) 1 else 0
+        }
         val comps = components(binary, w, h)
         if (comps.isEmpty()) return Pair(null, 0f)
         if (glyphs.isEmpty()) return Pair(null, 0f)
@@ -289,10 +305,18 @@ object AutoVision {
 
     private data class Component(val x: Int, val y: Int, val w: Int, val h: Int)
 
+    /** Minimum plausible digit width; narrower components are edge slivers. */
+    private const val MIN_DIGIT_W = 6
+
     /**
      * 8-connected components of a binary image, filtered and sorted by x —
      * port of vision.components (min_h=10, max_h=30, min_w=3, max_w=22,
-     * area >= 20 pixels).
+     * area >= 20 pixels), plus one phase-F guard: components narrower
+     * than [MIN_DIGIT_W] px are dropped as edge slivers (a read region
+     * that clips a neighbouring glyph — e.g. the "R" of "Reset" beside
+     * the points number — otherwise yields a thin vertical fragment that
+     * glyph-matching can mistake for a digit). Real digit strokes in
+     * this UI are 12-18 px wide, well above the cut.
      */
     private fun components(binary: IntArray, w: Int, h: Int): List<Component> {
         val labels = IntArray(w * h) { -1 }
@@ -336,7 +360,15 @@ object AutoVision {
             val bw = maxX - minX + 1
             val bh = maxY - minY + 1
             if (bh in 10..30 && bw in 3..22 && area >= 20) {
-                out.add(Component(minX, minY, bw, bh))
+                if (bw < MIN_DIGIT_W) {
+                    Log.d(
+                        TAG,
+                        "digit component dropped as sliver box=($minX,$minY ${bw}x$bh) area=$area " +
+                            "(width < $MIN_DIGIT_W)"
+                    )
+                } else {
+                    out.add(Component(minX, minY, bw, bh))
+                }
             }
         }
         out.sortBy { it.x }

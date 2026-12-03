@@ -23,17 +23,28 @@ import hieu9779.automate.core.detection.model.GrayImage
  * exist, with the EN templates as logged provisional fallbacks. Geometry
  * is the VN layout measured on the real 720x1600 frame: quests button
  * (283, h-35), Daily tab center (326, 89), panel back arrow (48, 50),
- * points number at the absolute rect (322,360)-(390,402), row buttons in
+ * points number at the absolute rect (300,360)-(384,402), row buttons in
  * x 460..700 from list top y=330.
  *
  * Phase E (after probe crops exported from the live panel): the template
  * harvested as pts_label_vn.png does NOT contain the points label — it
  * contains the chest milestone numbers ("30", "60", …). It is still a
  * valid, stable panel landmark, so it is kept as the PANEL ANCHOR; the
- * points value itself (yellow digits after "Điểm N.Vụ Hằng Ngày:", ink
- * starting at frame x≈326, "Reset" text from x≈390) is read from the
- * absolute rect above. The real points label text is harvested separately
- * as pts_text_vn.png.
+ * points value itself (yellow digits after "Điểm N.Vụ Hằng Ngày:") is
+ * read from the absolute rect above. The real points label text is
+ * harvested separately as pts_text_vn.png.
+ *
+ * Phase F (pixel-level re-measurement of the exported probe crop
+ * probe_a.png, frame-native pixels): the phase-E points rect was ~20 px
+ * too far right — the label ink ends at x≈295, a single "0" spans
+ * x≈305..325 (luma>110 core 307..318, y 368..384) and the "R" of
+ * "Reset" starts at x≈386 — so the rect is (300,360)-(384,402). The
+ * digits are saturated yellow ((235,210,3), blue ≈ 0): readNumber's
+ * mask is now an explicit luma threshold (see AutoVision) and sliver
+ * components are dropped. Row counting no longer estimates the scroll
+ * shift from button-band alignment (ambiguous at the ~131 px row
+ * pitch); the shift is MEASURED per scroll by template-matching a
+ * content strip of the pre-scroll frame in the post-scroll frame.
  */
 class DailyScanEngine(
     private val driver: AntDriver,
@@ -284,15 +295,18 @@ class DailyScanEngine(
     /**
      * Port of engine.read_points, re-based on probe ground truth from the
      * live VN panel: the points value is the yellow digit run right after
-     * "Điểm N.Vụ Hằng Ngày:" — ink starts at frame x≈326 (a single "0"
-     * spans ≈ x 328..345, y 367..394) and the "Reset" text starts at
-     * x≈390, so the number lives in the ABSOLUTE rect (322,360)-(390,402)
-     * on the 720x1600 reference frame, scaled by (frameW/720, frameH/1600)
-     * like the tap geometry. The panel anchor (pts_label_vn = the chest
-     * milestone numbers, see panelAnchorTpl) is matched only to confirm
-     * the panel is the expected one; it no longer positions the read —
-     * the previous anchor-relative window sat on the milestone row and
-     * read the "90" milestone as points ("80" for a ground-truth 0).
+     * "Điểm N.Vụ Hằng Ngày:". Pixel measurement of the exported probe
+     * crop (phase F): the label ink ends at x≈295, a single "0" spans
+     * x≈305..325 (luma>110 core 307..318, y 368..384) and the "R" of
+     * "Reset" starts at x≈386, so the number lives in the ABSOLUTE rect
+     * (300,360)-(384,402) on the 720x1600 reference frame, scaled by
+     * (frameW/720, frameH/1600) like the tap geometry. The panel anchor
+     * (pts_label_vn = the chest milestone numbers, see panelAnchorTpl)
+     * is matched only to confirm the panel is the expected one; it no
+     * longer positions the read — the previous anchor-relative window
+     * sat on the milestone row and read the "90" milestone as points
+     * ("80" for a ground-truth 0), and the first absolute rect (322..390)
+     * still missed the digits, catching only the "R" sliver of "Reset".
      * Accepts only mean glyph score >= 0.65.
      */
     fun readPoints(img: Bitmap): Pair<Int?, Float> {
@@ -392,6 +406,7 @@ class DailyScanEngine(
         var points: Int? = null
         var pointsScore = 0f
         var scrollsUsed = 0
+        var rowShifts: List<Int> = emptyList()
         var aborted = false
         var abortReason: String? = null
         try {
@@ -402,7 +417,9 @@ class DailyScanEngine(
             val (pts, score) = readPoints(first)
             points = pts
             pointsScore = score
-            scrollsUsed = scanList(first, screens)
+            val walk = scanList(first, screens)
+            scrollsUsed = walk.scrolls
+            rowShifts = walk.shifts
         } catch (error: AutoInterlockException) {
             aborted = true
             abortReason = "interlock: ${error.message}"
@@ -422,26 +439,55 @@ class DailyScanEngine(
         val claimRows = screens.sumOf { it.claimCount }
         val goRows = screens.sumOf { it.goCount }
         val report = ScanReport(
-            points, pointsScore, screens, totalHits, estimateTotalRows(screens),
+            points, pointsScore, screens, totalHits, estimateTotalRows(screens, rowShifts),
             claimRows, goRows, scrollsUsed, aborted, abortReason
         )
         log("scan report: ${report.summaryLine()}")
         return report
     }
 
+    /** Outcome of the list walk: scrolls performed + measured per-transition shifts. */
+    private data class ListWalk(val scrolls: Int, val shifts: List<Int>)
+
+    /**
+     * The strip of frame content used to MEASURE one scroll's travel:
+     * reference rect (0,560,720,120) — a full-width band across the quest
+     * rows (titles + buttons, i.e. unique content, unlike the periodic
+     * button bands) — scaled to the actual frame.
+     */
+    private fun stripRect(w: Int, h: Int) =
+        Rect(0, STRIP_TOP * h / REF_H, w, (STRIP_TOP + STRIP_H) * h / REF_H)
+
+    /** Nominal one-scroll travel, scaled to the actual frame height. */
+    private fun nominalShift(frameH: Int) = SCROLL_DELTA * frameH / REF_H
+
     /**
      * Walks the list from [firstImg] to the bottom, one ScreenScan per
      * distinct frame. Stops after two consecutive stationary comparisons
      * (the Python bottom confirmation) or [MAX_SCROLLS] scrolls. A frame
      * whose panel anchors are missing counts as unexpected; two in a row
-     * abort the scan (2-strike rule). Returns the number of scrolls used.
+     * abort the scan (2-strike rule).
+     *
+     * Phase F: the travel of every scroll is MEASURED from frame content.
+     * Before scrolling, a strip ([stripRect]) of the current frame is
+     * kept as a template; right after the scroll the strip is searched in
+     * the new frame and shift = stripCenterY(before) − matchCenterY
+     * (content moves up, so a positive shift is the list travel in px).
+     * The measured shift is attached to the transition when the new frame
+     * is recorded as a screen. When the strip is not found at
+     * [STRIP_MIN_CONF] or the measured shift is <= 0, the transition
+     * falls back to the stationary rule — a stationary frame records no
+     * screen at all (shift effectively 0) — or, for a non-stationary
+     * frame, to the nominal swipe travel ([nominalShift]).
      */
-    private fun scanList(firstImg: Bitmap, screens: MutableList<ScreenScan>): Int {
+    private fun scanList(firstImg: Bitmap, screens: MutableList<ScreenScan>): ListWalk {
         var img = firstImg
         var prevGray: GrayImage? = null
         var still = 0
         var scrolls = 0
         var unexpected = 0
+        val shifts = ArrayList<Int>()
+        var pendingShift: Int? = null
         while (true) {
             noteFrame(img)
             val gray = AutoVision.toGray(img)
@@ -466,6 +512,18 @@ class DailyScanEngine(
                 // scroll once more to confirm the bottom.
             } else {
                 still = 0
+                if (screens.isNotEmpty()) {
+                    // The scroll that produced this frame becomes a screen
+                    // transition: attach its measured shift, or fall back
+                    // to the nominal travel when measurement failed.
+                    val shift = pendingShift ?: nominalShift(gray.height)
+                    shifts.add(shift)
+                    log(
+                        "scanList: transition to screen ${screens.size}: shift=$shift " +
+                            if (pendingShift != null) "(measured)" else "(nominal fallback)"
+                    )
+                }
+                pendingShift = null
                 val rows = detectRows(gray)
                 val screen = ScreenScan(screens.size, rows)
                 screens.add(screen)
@@ -479,68 +537,73 @@ class DailyScanEngine(
                 log("scanList: scroll cap reached ($MAX_SCROLLS)")
                 break
             }
+            // Crop the measurement strip from the CURRENT frame before
+            // scrolling; it is matched against the post-scroll frame.
+            val sRect = stripRect(img.width, img.height)
+            val stripTpl = AutoVision.toGray(img, sRect)
+            val stripCenterY = sRect.centerY()
             swipeListUp()
             scrolls++
             SystemClock.sleep(SETTLE_MS)
             img = driver.shot()
+            pendingShift = null
+            if (stripTpl != null) {
+                val newGray = AutoVision.toGray(img)
+                val best = AutoVision.findBest(newGray, stripTpl, null)
+                val match = best?.takeIf { it.confidence >= STRIP_MIN_CONF }
+                if (match != null) {
+                    val measured = stripCenterY - match.centerY
+                    log(
+                        "scroll shift: strip matched conf=${fmt(match.confidence)} " +
+                            "centerY $stripCenterY -> ${match.centerY}: measured shift=$measured"
+                    )
+                    if (measured > 0) pendingShift = measured
+                } else {
+                    log(
+                        "scroll shift: strip not matched (best=" +
+                            (best?.let { "${fmt(it.confidence)} at (${it.x},${it.y})" } ?: "none") +
+                            ", need >= $STRIP_MIN_CONF) — nominal fallback when the screen is recorded"
+                    )
+                }
+            } else {
+                log("scroll shift: strip crop failed on ${img.width}x${img.height} frame — nominal fallback")
+            }
         }
-        return scrolls
+        return ListWalk(scrolls, shifts)
     }
 
     /**
-     * Distinct-row estimate by band dedup. Each screen contributes the
-     * y-centers of its detected row buttons ("bands"; Claim and Go hits
-     * are already merged per row by detectRows). Between consecutive
-     * screens the scroll shift s is estimated by alignment: try s in
-     * 300..900 step 10 and score how many previous-screen bands have a
-     * counterpart in the current screen — content moves UP when the list
-     * scrolls, so a band at prevY reappears at prevY - s (within ±18 px);
-     * the best-scoring s wins, ties go to the smallest s. A screen pair
-     * with no aligned band at all falls back to the nominal swipe travel
-     * (SCROLL_DELTA) so the absolute positions stay sane. Absolute band
-     * position = screen y + cumulative shift; estRows counts the distinct
-     * absolute bands, two bands within 40 px counting as the same row.
-     * (The old bottom-band heuristic undercounted badly — 23 for a true
-     * 34 buttons — because the real swipe travel varies per scroll.)
+     * Distinct-row estimate by band dedup over MEASURED scroll shifts.
+     * Each screen contributes the y-centers of its detected row buttons
+     * ("bands"; Claim and Go hits are already merged per row by
+     * detectRows). Absolute band position = screen y + the cumulative
+     * shift measured by scanList's strip matching (shifts[i] is the
+     * travel between screens i and i+1; a missing entry falls back to
+     * the nominal SCROLL_DELTA). estRows counts the distinct absolute
+     * bands, two bands within 40 px counting as the same row.
+     *
+     * Phase F replaced the phase-E band-alignment shift search: button
+     * bands repeat at the ~131 px row pitch, so many candidate shifts
+     * align equally well and the estimate collapsed (15-17 for a true
+     * 34 buttons). The strip match measures the travel from the rows'
+     * unique title/button content instead and is unambiguous.
      */
-    private fun estimateTotalRows(screens: List<ScreenScan>): Int {
+    private fun estimateTotalRows(screens: List<ScreenScan>, shifts: List<Int>): Int {
         if (screens.isEmpty()) return 0
         val absolute = ArrayList<Int>()
         var cumulativeShift = 0
-        var prevBands: List<Int>? = null
         for ((index, screen) in screens.withIndex()) {
-            val bands = screen.rows.map { it.centerY }.sorted()
-            val prev = prevBands
-            if (prev != null) {
-                var bestShift = -1
-                var bestScore = 0
-                var s = SHIFT_MIN
-                while (s <= SHIFT_MAX) {
-                    var score = 0
-                    for (p in prev) {
-                        val target = p - s
-                        if (bands.any { Math.abs(it - target) <= SHIFT_TOL }) score++
-                    }
-                    if (score > bestScore) {
-                        bestScore = score
-                        bestShift = s
-                    }
-                    s += SHIFT_STEP
-                }
-                val shift: Int
-                if (bestShift >= 0 && bestScore > 0) {
-                    shift = bestShift
-                } else {
-                    shift = SCROLL_DELTA
-                    log("estRows: screen $index: no band alignment with previous screen — nominal shift $SCROLL_DELTA assumed")
+            if (index > 0) {
+                val shift = shifts.getOrElse(index - 1) {
+                    log("estRows: screen $index: no recorded shift — nominal $SCROLL_DELTA assumed")
+                    SCROLL_DELTA
                 }
                 cumulativeShift += shift
-                log("estRows: screen $index: shift=$shift (aligned $bestScore/${prev.size} prev bands) cumulative=$cumulativeShift bands=${bands.size}")
+                log("estRows: screen $index: shift=$shift cumulative=$cumulativeShift bands=${screen.rows.size}")
             } else {
-                log("estRows: screen $index: first screen, bands=${bands.size}")
+                log("estRows: screen $index: first screen, bands=${screen.rows.size}")
             }
-            for (b in bands) absolute.add(b + cumulativeShift)
-            prevBands = bands
+            for (row in screen.rows) absolute.add(row.centerY + cumulativeShift)
         }
         absolute.sort()
         var distinct = 0
@@ -566,16 +629,17 @@ class DailyScanEngine(
         private const val SCROLL_DELTA = 700
 
         /** Absolute points-number rect on the 720x1600 reference frame. */
-        private const val POINTS_RECT_L = 322
+        private const val POINTS_RECT_L = 300
         private const val POINTS_RECT_T = 360
-        private const val POINTS_RECT_R = 390
+        private const val POINTS_RECT_R = 384
         private const val POINTS_RECT_B = 402
 
-        /** Band-dedup row estimate: scroll-shift search range and tolerances. */
-        private const val SHIFT_MIN = 300
-        private const val SHIFT_MAX = 900
-        private const val SHIFT_STEP = 10
-        private const val SHIFT_TOL = 18
+        /** Scroll-shift measurement strip on the reference frame + match gate. */
+        private const val STRIP_TOP = 560
+        private const val STRIP_H = 120
+        private const val STRIP_MIN_CONF = 0.7f
+
+        /** Band-dedup row estimate: two absolute bands closer than this are one row. */
         private const val SAME_ROW_TOL = 40
 
         private const val ANCHOR_THRESHOLD = 0.85f
