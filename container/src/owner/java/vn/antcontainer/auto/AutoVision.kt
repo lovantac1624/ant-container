@@ -82,11 +82,21 @@ object AutoVision {
      * [threshold]; null when the best score is below it. Port of vision.find.
      */
     fun find(gray: GrayImage, tpl: GrayImage, roi: Rect? = null, threshold: Float = 0.85f): Match? {
+        val best = findBest(gray, tpl, roi) ?: return null
+        return if (best.confidence >= threshold) best else null
+    }
+
+    /**
+     * The best-scoring match of [tpl] inside [roi] REGARDLESS of threshold
+     * (null only when no candidate exists at all: bad roi or template larger
+     * than the roi). Callers that need diagnostics — "how close did we get,
+     * and where" — use this and compare the confidence themselves.
+     */
+    fun findBest(gray: GrayImage, tpl: GrayImage, roi: Rect? = null): Match? {
         val r = resolveRoi(gray, roi) ?: return null
         if (tpl.width > r.width() || tpl.height > r.height()) return null
         val raw = NativeVision.matchTemplateBest(gray, r.left, r.top, r.width(), r.height(), tpl)
             ?: return null
-        if (raw.confidence < threshold) return null
         val ax = r.left + raw.x
         val ay = r.top + raw.y
         return Match(ax, ay, ax + tpl.width / 2, ay + tpl.height / 2, raw.confidence, tpl.width, tpl.height)
@@ -151,21 +161,31 @@ object AutoVision {
         val h = r.height()
         val px = IntArray(w * h)
         bitmap.getPixels(px, 0, w, r.left, r.top, w, h)
-        val hsv = FloatArray(3)
         var inside = 0
         for (p in px) {
-            Color.RGBToHSV(Color.red(p), Color.green(p), Color.blue(p), hsv)
-            val hh = hsv[0] / 2f          // 0..360 -> 0..180 (OpenCV scale)
-            val ss = hsv[1] * 255f
-            val vv = hsv[2] * 255f
-            val hueOk = if (hsvLo[0] <= hsvHi[0]) {
-                hh >= hsvLo[0] && hh <= hsvHi[0]
-            } else {
-                hh >= hsvLo[0] || hh <= hsvHi[0]
-            }
-            if (hueOk && ss >= hsvLo[1] && ss <= hsvHi[1] && vv >= hsvLo[2] && vv <= hsvHi[2]) inside++
+            if (hsvMatches(p, hsvLo, hsvHi)) inside++
         }
         return inside.toFloat() / px.size
+    }
+
+    /**
+     * True when one ARGB pixel's HSV (OpenCV scale: H 0..179, S/V 0..255)
+     * falls inside [hsvLo]..[hsvHi]; hue wraps when lo > hi. The per-pixel
+     * test behind [colorRatio], exposed for structural color scans (e.g.
+     * the harvest mode's gold-button band detection).
+     */
+    fun hsvMatches(argb: Int, hsvLo: FloatArray, hsvHi: FloatArray): Boolean {
+        val hsv = FloatArray(3)
+        Color.RGBToHSV(Color.red(argb), Color.green(argb), Color.blue(argb), hsv)
+        val hh = hsv[0] / 2f          // 0..360 -> 0..180 (OpenCV scale)
+        val ss = hsv[1] * 255f
+        val vv = hsv[2] * 255f
+        val hueOk = if (hsvLo[0] <= hsvHi[0]) {
+            hh >= hsvLo[0] && hh <= hsvHi[0]
+        } else {
+            hh >= hsvLo[0] || hh <= hsvHi[0]
+        }
+        return hueOk && ss >= hsvLo[1] && ss <= hsvHi[1] && vv >= hsvLo[2] && vv <= hsvHi[2]
     }
 
     // -- assets --------------------------------------------------------------------

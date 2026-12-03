@@ -2,6 +2,8 @@ package vn.antcontainer.auto
 
 import android.app.Activity
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
@@ -10,10 +12,10 @@ import java.io.FileOutputStream
 import vn.antcontainer.LaunchDiagnostics
 
 /**
- * M1 phase A entry point for the in-app auto (owner build only).
+ * M1 entry point for the in-app auto (owner build only).
  *
- * Two read-only modes, both fully logged to logcat under tag "AntAutoScan"
- * and summarized in one line via LaunchDiagnostics:
+ * Three modes, all fully logged to logcat under tag "AntAutoScan" and
+ * summarized in one line via LaunchDiagnostics:
  *
  * - mode=scan (default): run [DailyScanEngine] — open the Daily Quest
  *   panel, read the points, count quest rows screen by screen. No Claim
@@ -21,12 +23,18 @@ import vn.antcontainer.LaunchDiagnostics
  * - mode=dump: capture calibration frames to
  *   getExternalFilesDir/antauto/frames/ — nest.png, panel_00.png, then one
  *   panel_NN.png per scroll until the list is stationary or 12 scrolls —
- *   then Back out to the nest. Used to calibrate the 720x1600 layout and
- *   harvest Vietnamese templates (design section 4).
+ *   then close the panel. Used to calibrate the layout (design section 4).
+ * - mode=harvest: build the Vietnamese template set in
+ *   getExternalFilesDir/antauto/templates_vn/ from the live panel: fixed
+ *   crops of panel_00 (points label, Daily tab, first row's Go button),
+ *   a structurally detected gold Claim button while scrolling, and raw
+ *   row-title crops from every panel frame. The only taps are the panel
+ *   back arrow, the bottom-bar quests button and the Daily tab — a quest
+ *   row button is NEVER tapped.
  *
  * Trigger (host phone, region running):
  *   adb shell am start -n vn.antcontainer.experimental/vn.antcontainer.auto.AntAutoScanActivity
- *   adb shell am start -n ... --es mode dump --ei region 1
+ *   adb shell am start -n ... --es mode harvest --ei region 1
  */
 class AntAutoScanActivity : Activity() {
 
@@ -44,15 +52,18 @@ class AntAutoScanActivity : Activity() {
         val driver = AntAutoDriver(region, log)
         try {
             log("AntAutoScan start mode=$mode region=$region")
-            val engine = DailyScanEngine(driver, assets, log)
+            val base = getExternalFilesDir(null) ?: filesDir
+            val store = TemplateStore(assets, base, log)
+            val engine = DailyScanEngine(driver, store, log)
             summary = when (mode) {
-                MODE_DUMP -> runDump(driver, engine, log)
+                MODE_DUMP -> runDump(driver, engine, store, log)
+                MODE_HARVEST -> runHarvest(driver, engine, store, log)
                 MODE_SCAN -> {
                     val report = engine.scan()
                     "scan region=$region ${report.summaryLine()}"
                 }
                 else -> {
-                    log("unknown mode '$mode' — expected '$MODE_SCAN' or '$MODE_DUMP'")
+                    log("unknown mode '$mode' — expected '$MODE_SCAN', '$MODE_DUMP' or '$MODE_HARVEST'")
                     "unknown mode=$mode region=$region"
                 }
             }
@@ -74,16 +85,26 @@ class AntAutoScanActivity : Activity() {
         }
     }
 
+    /** Saves [bmp] as PNG into [dir]/[name]; returns the file. */
+    private fun savePng(bmp: Bitmap, dir: File, name: String): File {
+        val file = File(dir, name)
+        FileOutputStream(file).use { out -> bmp.compress(Bitmap.CompressFormat.PNG, 100, out) }
+        return file
+    }
+
     /** Calibration frame dump; returns the one-line summary. */
-    private fun runDump(driver: AntAutoDriver, engine: DailyScanEngine, log: (String) -> Unit): String {
-        val base = getExternalFilesDir(null) ?: filesDir
-        val dir = File(base, "antauto/frames")
+    private fun runDump(
+        driver: AntAutoDriver,
+        engine: DailyScanEngine,
+        store: TemplateStore,
+        log: (String) -> Unit
+    ): String {
+        val dir = store.framesDir
         if (!dir.exists()) dir.mkdirs()
         val saved = ArrayList<String>()
 
         fun save(bmp: Bitmap, name: String) {
-            val file = File(dir, name)
-            FileOutputStream(file).use { out -> bmp.compress(Bitmap.CompressFormat.PNG, 100, out) }
+            val file = savePng(bmp, dir, name)
             saved.add(file.absolutePath)
             log("dump saved ${file.absolutePath} (${bmp.width}x${bmp.height}, ${file.length()} bytes)")
         }
@@ -126,13 +147,319 @@ class AntAutoScanActivity : Activity() {
         return "dump region=${driver.regionId} saved=${saved.size} scrolls=$scrolls dir=${dir.absolutePath}"
     }
 
+    // -- harvest -----------------------------------------------------------------
+
+    /**
+     * Harvests the VN template set from the live daily panel. Returns the
+     * one-line summary. See the class doc for the safety contract: the only
+     * taps are back-arrow / quests / Daily tab.
+     */
+    private fun runHarvest(
+        driver: AntAutoDriver,
+        engine: DailyScanEngine,
+        store: TemplateStore,
+        log: (String) -> Unit
+    ): String {
+        val framesDir = store.framesDir
+        val tplDir = store.templatesVnDir
+        val titlesDir = File(tplDir, "titles")
+        framesDir.mkdirs()
+        tplDir.mkdirs()
+        titlesDir.mkdirs()
+        val written = ArrayList<String>()
+
+        fun save(bmp: Bitmap, dir: File, name: String): File {
+            val file = savePng(bmp, dir, name)
+            written.add("${file.absolutePath} (${file.length()} bytes)")
+            log("harvest saved ${file.absolutePath} (${bmp.width}x${bmp.height}, ${file.length()} bytes)")
+            return file
+        }
+
+        fun cropSave(src: Bitmap, dir: File, name: String, x: Int, y: Int, w: Int, h: Int): File? {
+            val cx = x.coerceIn(0, maxOf(0, src.width - 1))
+            val cy = y.coerceIn(0, maxOf(0, src.height - 1))
+            val cw = w.coerceAtMost(src.width - cx)
+            val ch = h.coerceAtMost(src.height - cy)
+            if (cw <= 0 || ch <= 0) {
+                log("harvest crop $name: rect ($x,$y ${w}x$h) outside frame ${src.width}x${src.height} — skipped")
+                return null
+            }
+            if (cx != x || cy != y || cw != w || ch != h) {
+                log("harvest crop $name: rect clamped to ($cx,$cy ${cw}x$ch)")
+            }
+            val crop = Bitmap.createBitmap(src, cx, cy, cw, ch)
+            val file = save(crop, dir, name)
+            crop.recycle()
+            return file
+        }
+
+        if (!driver.ensureGameRunning()) {
+            log("harvest aborted: no live session for region ${driver.regionId}")
+            return "harvest region=${driver.regionId} aborted=no-session files=0"
+        }
+
+        var img = driver.shot()
+        val w = img.width
+        val h = img.height
+        log("harvest start: frame ${w}x$h hash=${frameHash(img)}")
+
+        // 1. Back to the nest: two taps on the panel back-arrow position.
+        val bx = 48 * w / 720
+        val by = 50
+        for (i in 1..2) {
+            log("harvest: back-arrow tap $i at ($bx,$by)")
+            driver.tap(bx, by)
+            SystemClock.sleep(HARVEST_BACK_WAIT_MS)
+        }
+        img = driver.shot()
+        log("harvest: after back taps hash=${frameHash(img)}")
+
+        // 2. Open the panel: quests button, then the Daily tab.
+        val qx = 283 * w / 720
+        val qy = h - 35
+        log("harvest: quests tap at ($qx,$qy)")
+        driver.tap(qx, qy)
+        SystemClock.sleep(HARVEST_OPEN_WAIT_MS)
+        val tx = 326 * w / 720
+        val ty = 89
+        log("harvest: daily tab tap at ($tx,$ty)")
+        driver.tap(tx, ty)
+        SystemClock.sleep(HARVEST_TAB_WAIT_MS)
+
+        // 3. Panel frame 0 — copy it: the driver reuses its frame bitmap.
+        img = driver.shot()
+        val panel0 = img.copy(Bitmap.Config.ARGB_8888, false)
+        save(panel0, framesDir, "panel_00.png")
+
+        // 4. Fixed template crops from panel_00 (VN layout measured on the
+        // real 720x1600 frame; the follow-up scan validates them by match
+        // confidence).
+        cropSave(panel0, tplDir, "pts_label_vn.png", 15, 308, 235, 44)
+        cropSave(panel0, tplDir, "tab_daily_vn.png", 245, 55, 165, 55)
+        val goAvg = avgColor(panel0, 488, 383, 145, 62)
+        log(
+            "harvest: go_btn_vn crop (488,383 145x62) avg RGB=(${goAvg.first},${goAvg.second},${goAvg.third})" +
+                " greenDominance=${goAvg.second - (goAvg.first + goAvg.third) / 2}"
+        )
+        cropSave(panel0, tplDir, "go_btn_vn.png", 488, 383, 145, 62)
+
+        var claimSaved = File(tplDir, "claim_btn_vn.png").isFile
+        if (claimSaved) log("harvest: claim_btn_vn.png already exists — keeping it")
+        val record: (File) -> Unit = { f -> written.add("${f.absolutePath} (${f.length()} bytes)") }
+        val goldCropper: (Bitmap, File, String, Int, Int, Int, Int) -> File? =
+            { b, d, n, x, y, cw, ch -> cropSave(b, d, n, x, y, cw, ch) }
+        cropTitles(panel0, 0, titlesDir, log, record)
+        if (!claimSaved) {
+            claimSaved = detectGoldClaim(panel0, tplDir, log, goldCropper) != null
+        }
+        var prevGray = AutoVision.toGray(panel0)
+        panel0.recycle()
+
+        // 5. Scroll series: save each frame, hunt the gold Claim button,
+        // crop row titles. Stop at two consecutive stationary comparisons
+        // or 10 scrolls.
+        var still = 0
+        var scrolls = 0
+        var frameIdx = 0
+        while (scrolls < MAX_HARVEST_SCROLLS) {
+            driver.scrollList()
+            scrolls++
+            SystemClock.sleep(HARVEST_SCROLL_WAIT_MS)
+            img = driver.shot()
+            val gray = AutoVision.toGray(img)
+            if (engine.stationary(prevGray, gray)) {
+                still++
+                log("harvest: stationary pair #$still at scroll $scrolls")
+                if (still >= 2) {
+                    log("harvest: list bottom reached")
+                    break
+                }
+            } else {
+                still = 0
+            }
+            frameIdx++
+            val copy = img.copy(Bitmap.Config.ARGB_8888, false)
+            save(copy, framesDir, String.format(java.util.Locale.US, "panel_%02d.png", frameIdx))
+            if (!claimSaved) {
+                claimSaved = detectGoldClaim(copy, tplDir, log, goldCropper) != null
+            }
+            cropTitles(copy, frameIdx, titlesDir, log, record)
+            copy.recycle()
+            prevGray = gray
+        }
+
+        // 6. Summary of everything written.
+        log("harvest summary: ${written.size} files written")
+        for (line in written) log("  written: $line")
+        return "harvest region=${driver.regionId} frames=${frameIdx + 1} scrolls=$scrolls " +
+            "claimSaved=$claimSaved files=${written.size} tplDir=${tplDir.absolutePath}"
+    }
+
+    /**
+     * Row-title raw material from one panel frame: crops of x 50..485,
+     * every 131 px starting at y=395, height 44, while the crop fits above
+     * y=1560. Each written file is logged and passed to [record] for the
+     * caller's harvest summary.
+     */
+    private fun cropTitles(
+        src: Bitmap,
+        frameIdx: Int,
+        titlesDir: File,
+        log: (String) -> Unit,
+        record: (File) -> Unit
+    ) {
+        var idx = 0
+        var y = TITLE_FIRST_Y
+        while (y + TITLE_H < TITLE_MAX_BOTTOM) {
+            val name = "title_f${frameIdx}_r${idx}.png"
+            val cx = TITLE_X.coerceIn(0, maxOf(0, src.width - 1))
+            val cy = y.coerceIn(0, maxOf(0, src.height - 1))
+            val cw = TITLE_W.coerceAtMost(src.width - cx)
+            val ch = TITLE_H.coerceAtMost(src.height - cy)
+            if (cw > 0 && ch > 0) {
+                val crop = Bitmap.createBitmap(src, cx, cy, cw, ch)
+                val file = savePng(crop, titlesDir, name)
+                crop.recycle()
+                record(file)
+                log("harvest saved ${file.absolutePath} (${cw}x$ch, ${file.length()} bytes)")
+            }
+            idx++
+            y += TITLE_PITCH
+        }
+    }
+
+    /**
+     * Structural gold-Claim detection on one panel frame: scans the button
+     * column ROI (x 480..640, list height) for a horizontal band whose
+     * rows are predominantly gold/yellow in HSV. On the first qualifying
+     * band, crops (bandX-5, bandY-5, 150, 55) via [cropper] as
+     * claim_btn_vn.png and returns the file; null when no band qualifies.
+     */
+    private fun detectGoldClaim(
+        src: Bitmap,
+        tplDir: File,
+        log: (String) -> Unit,
+        cropper: (Bitmap, File, String, Int, Int, Int, Int) -> File?
+    ): File? {
+        val x0 = GOLD_ROI_X0
+        val x1 = minOf(GOLD_ROI_X1, src.width)
+        val y0 = GOLD_ROI_Y0
+        val y1 = src.height
+        if (x1 - x0 < 100 || y1 - y0 < GOLD_BAND_MIN_PX) return null
+        var runStart = -1
+        var y = y0
+        while (y < y1) {
+            val rowH = minOf(GOLD_ROW_H, y1 - y)
+            val ratio = AutoVision.colorRatio(src, Rect(x0, y, x1, y + rowH), GOLD_HSV_LO, GOLD_HSV_HI)
+            if (ratio >= GOLD_ROW_RATIO) {
+                if (runStart < 0) runStart = y
+            } else {
+                if (runStart >= 0 && y - runStart >= GOLD_BAND_MIN_PX) {
+                    return cropGoldBand(src, tplDir, log, cropper, x0, x1, runStart, y - runStart)
+                }
+                runStart = -1
+            }
+            y += GOLD_ROW_STEP
+        }
+        if (runStart >= 0 && y1 - runStart >= GOLD_BAND_MIN_PX) {
+            return cropGoldBand(src, tplDir, log, cropper, x0, x1, runStart, y1 - runStart)
+        }
+        return null
+    }
+
+    private fun cropGoldBand(
+        src: Bitmap,
+        tplDir: File,
+        log: (String) -> Unit,
+        cropper: (Bitmap, File, String, Int, Int, Int, Int) -> File?,
+        x0: Int,
+        x1: Int,
+        bandTop: Int,
+        bandHeight: Int
+    ): File? {
+        // Leftmost gold pixel on the band's middle row = the button's left edge.
+        val midY = (bandTop + bandHeight / 2).coerceAtMost(src.height - 1)
+        val rowPx = IntArray(x1 - x0)
+        src.getPixels(rowPx, 0, x1 - x0, x0, midY, x1 - x0, 1)
+        var bandX = x0
+        for (i in rowPx.indices) {
+            if (AutoVision.hsvMatches(rowPx[i], GOLD_HSV_LO, GOLD_HSV_HI)) {
+                bandX = x0 + i
+                break
+            }
+        }
+        log("harvest: gold band top=$bandTop height=$bandHeight leftEdge=$bandX — cropping claim_btn_vn.png")
+        return cropper(src, tplDir, "claim_btn_vn.png", bandX - 5, bandTop - 5, 150, 55)
+    }
+
+    /** Mean RGB of a rect (diagnostics for the fixed Go-button crop). */
+    private fun avgColor(bmp: Bitmap, x: Int, y: Int, w: Int, h: Int): Triple<Int, Int, Int> {
+        val cx = x.coerceIn(0, maxOf(0, bmp.width - 1))
+        val cy = y.coerceIn(0, maxOf(0, bmp.height - 1))
+        val cw = w.coerceAtMost(bmp.width - cx)
+        val ch = h.coerceAtMost(bmp.height - cy)
+        if (cw <= 0 || ch <= 0) return Triple(0, 0, 0)
+        val px = IntArray(cw * ch)
+        bmp.getPixels(px, 0, cw, cx, cy, cw, ch)
+        var r = 0L
+        var g = 0L
+        var b = 0L
+        for (p in px) {
+            r += Color.red(p)
+            g += Color.green(p)
+            b += Color.blue(p)
+        }
+        val n = px.size.toLong()
+        return Triple((r / n).toInt(), (g / n).toInt(), (b / n).toInt())
+    }
+
+    /** Cheap FNV-1a hash over a strided grayscale sample — frame identity for logs. */
+    private fun frameHash(bmp: Bitmap): String {
+        val gray = AutoVision.toGray(bmp)
+        var hash = -3750763034362895579L // FNV-1a 64-bit offset basis
+        val data = gray.data
+        var i = 0
+        while (i < data.size) {
+            hash = (hash xor (data[i].toInt() and 0xFF).toLong()) * 1099511628211L
+            i += 61
+        }
+        return String.format(java.util.Locale.US, "%016x", hash)
+    }
+
     companion object {
         private const val TAG = "AntAutoScan"
         private const val EXTRA_REGION = "region"
         private const val EXTRA_MODE = "mode"
         private const val MODE_SCAN = "scan"
         private const val MODE_DUMP = "dump"
+        private const val MODE_HARVEST = "harvest"
         private const val MAX_DUMP_SCROLLS = 12
         private const val SETTLE_MS = 1_600L
+
+        private const val MAX_HARVEST_SCROLLS = 10
+        private const val HARVEST_BACK_WAIT_MS = 1_500L
+        private const val HARVEST_OPEN_WAIT_MS = 3_000L
+        private const val HARVEST_TAB_WAIT_MS = 2_500L
+        private const val HARVEST_SCROLL_WAIT_MS = 1_200L
+
+        // Row-title crop grid (720x1600 frame measurements).
+        private const val TITLE_X = 50
+        private const val TITLE_W = 435
+        private const val TITLE_FIRST_Y = 395
+        private const val TITLE_H = 44
+        private const val TITLE_PITCH = 131
+        private const val TITLE_MAX_BOTTOM = 1560
+
+        // Gold Claim band scan (button column ROI + HSV gold range,
+        // OpenCV scale H 0..179 / S,V 0..255).
+        private const val GOLD_ROI_X0 = 480
+        private const val GOLD_ROI_X1 = 640
+        private const val GOLD_ROI_Y0 = 330
+        private const val GOLD_ROW_STEP = 2
+        private const val GOLD_ROW_H = 4
+        private const val GOLD_ROW_RATIO = 0.55f
+        private const val GOLD_BAND_MIN_PX = 24
+        private val GOLD_HSV_LO = floatArrayOf(15f, 100f, 120f)
+        private val GOLD_HSV_HI = floatArrayOf(35f, 255f, 255f)
     }
 }

@@ -1,31 +1,34 @@
 package vn.antcontainer.auto
 
-import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.SystemClock
 import hieu9779.automate.core.detection.model.GrayImage
 
 /**
- * READ-ONLY daily-quest panel scan — M1 phase A port of the navigation and
+ * READ-ONLY daily-quest panel scan — M1 port of the navigation and
  * scanning parts of `~/workspace/vmos-auto/engine.py`.
  *
  * It opens the Daily Quest panel, reads the points counter and walks the
  * quest list counting rows by their Claim/Go buttons. It NEVER taps a Claim
  * button and NEVER taps a quest's Go button; the only inputs are the
- * bottom-bar quests button, the Daily tab, list swipes and Back.
+ * bottom-bar quests button, the Daily tab, list scrolls and the panel's
+ * own back arrow.
  *
- * Layout model (to be calibrated from dump-mode frames): the game canvas
- * scales by width, so on the 720x1600 region-1 frame top-anchored elements
- * keep their 720x1280 pixel positions (list top y=330, points label, daily
- * tab at (360, 92)) while bottom-anchored elements shift down (quests
- * button at (283, 1565) = frame height - 35). The copied templates are
- * 720x1280-era English-UI crops running against the Vietnamese UI, so every
- * match is provisional: confidences are logged, threshold 0.85.
+ * Phase B (after the first live test on the Vietnamese UI): the English
+ * anchors copied from the VMOS build do NOT describe the VN panel (the EN
+ * pts_label even false-matched a nest element), so panel verification,
+ * points reading and row detection now run on the harvested VN templates
+ * (`*_vn.png` in templates_vn, written by harvest mode) whenever they
+ * exist, with the EN templates as logged provisional fallbacks. Geometry
+ * is the VN layout measured on the real 720x1600 frame: quests button
+ * (283, h-35), Daily tab center (326, 89), panel back arrow (48, 50),
+ * points number at label anchor + (200, 2) size 75x38, row buttons in
+ * x 460..700 from list top y=330.
  */
 class DailyScanEngine(
     private val driver: AntDriver,
-    private val assets: AssetManager,
+    private val store: TemplateStore,
     private val log: (String) -> Unit
 ) {
 
@@ -69,52 +72,73 @@ class DailyScanEngine(
     private var templatesLoaded = false
     private var templatesOk = false
 
+    /** True when both row-button templates resolved to harvested VN crops. */
+    private var buttonsVn = false
+
     private fun loadTemplates(): Boolean {
         if (templatesLoaded) return templatesOk
         templatesLoaded = true
         AutoVision.initialize()
-        claimTpl = loadTpl("claim_btn.png")
-        goTpl = loadTpl("go_btn.png")
-        ptsTpl = loadTpl("pts_label.png")
-        panelTopTpl = loadTpl("panel_top.png")
-        tabDailyTpl = loadTpl("tab_daily.png")
+        ptsTpl = loadPreferred("pts_label_vn.png", "pts_label.png", "pts anchor")
+        tabDailyTpl = loadPreferred("tab_daily_vn.png", "tab_daily.png", "daily tab anchor")
+        goTpl = loadPreferred("go_btn_vn.png", "go_btn.png", "go button")
+        claimTpl = loadPreferred("claim_btn_vn.png", "claim_btn.png", "claim button")
+        buttonsVn = store.hasExternal("go_btn_vn.png") && store.hasExternal("claim_btn_vn.png")
+        log(
+            if (buttonsVn) "row buttons: VN template set (go_btn_vn + claim_btn_vn)"
+            else "row buttons: VN set incomplete — EN buttons in use are PROVISIONAL"
+        )
+        panelTopTpl = store.load("panel_top.png")
         // Loaded and logged for the future safety gate; unused by the scan.
-        loadTpl("gem_icon.png")
-        val glyphCount = AutoVision.loadDigitGlyphs(assets)
+        store.load("gem_icon.png")
+        val glyphCount = store.loadDigitGlyphs()
         log("digit glyphs loaded: $glyphCount (need 10 for read_points)")
         templatesOk = claimTpl != null && goTpl != null && ptsTpl != null
-        if (!templatesOk) log("FATAL: claim_btn/go_btn/pts_label template missing — scan cannot run")
+        if (!templatesOk) log("FATAL: claim/go/pts template missing from every source — scan cannot run")
         return templatesOk
     }
 
-    private fun loadTpl(name: String): GrayImage? {
-        val g = AutoVision.grayFromAsset(assets, "antauto/templates/$name")
-        if (g == null) log("template $name: FAILED to load")
-        else log("template $name: ${g.width}x${g.height}")
-        return g
+    /**
+     * Loads [vnName] (harvested) when present; otherwise falls back to the
+     * bundled EN [enName] with a logged warning — EN matches against the VN
+     * UI are provisional until the follow-up scan validates the VN crops.
+     */
+    private fun loadPreferred(vnName: String, enName: String, role: String): GrayImage? {
+        if (store.hasExternal(vnName)) {
+            val g = store.load(vnName)
+            if (g != null) return g
+            log("$role: harvested $vnName failed to decode — falling back to EN $enName")
+        } else {
+            log("WARNING: $role template $vnName not harvested yet — using EN $enName (provisional)")
+        }
+        return store.load(enName)
     }
 
-    // -- geometry (720x1280 reference, width-scaled canvas model) -----------------
+    // -- geometry (VN layout measured on the 720x1600 frame) -----------------
 
     private fun questsButton(w: Int, h: Int) = Pair(283 * w / REF_W, h - 35)
-    private fun dailyTab(w: Int) = Pair(w / 2, 92)
-    private fun listRect(w: Int, h: Int) = Rect(0, LIST_TOP, w, h)
-    private fun swipeDelta(h: Int) = (h - 330) - SWIPE_END_Y
+    private fun dailyTab(w: Int) = Pair(326 * w / REF_W, 89)
+    private fun backArrow(w: Int) = Pair(48 * w / REF_W, 50)
+    private fun buttonRoi(w: Int, h: Int) = Rect(460 * w / REF_W, LIST_TOP, minOf(700 * w / REF_W, w), h)
 
     // -- panel anchors ---------------------------------------------------------------
 
     /**
-     * Checks the three panel anchors and logs each one's outcome. The panel
-     * counts as open when ANY anchor matches (the Python code used pts_label
-     * alone; panel_top/tab_daily are the alternates named for this port).
+     * Checks the panel anchors and logs each one's outcome, including the
+     * best sub-threshold score on a miss. The panel counts as open when a
+     * PRIMARY anchor matches: pts_label_vn or tab_daily_vn (whichever
+     * template each slot resolved to — VN preferred, EN provisional). The
+     * EN panel_top is logged as a diagnostic only and never opens the gate:
+     * on the VN panel it matches nothing, and EN anchors have already
+     * false-matched nest elements once.
      */
     fun panelAnchors(gray: GrayImage): Map<String, AutoVision.Match?> {
         val w = gray.width
         val h = gray.height
         val out = LinkedHashMap<String, AutoVision.Match?>()
-        out["pts_label"] = matchLogged("pts_label", gray, ptsTpl, Rect(0, 100, w, minOf(h, 760)))
-        out["panel_top"] = matchLogged("panel_top", gray, panelTopTpl, Rect(80, 30, w - 40, minOf(h, 480)))
-        out["tab_daily"] = matchLogged("tab_daily", gray, tabDailyTpl, Rect(120, 30, w - 40, minOf(h, 240)))
+        out["pts_label_vn"] = matchLogged("pts_label_vn", gray, ptsTpl, Rect(0, 100, w, minOf(h, 760)))
+        out["tab_daily_vn"] = matchLogged("tab_daily_vn", gray, tabDailyTpl, Rect(120, 30, w - 40, minOf(h, 240)))
+        out["panel_top"] = matchLogged("panel_top(en-diag)", gray, panelTopTpl, Rect(80, 30, w - 40, minOf(h, 480)))
         return out
     }
 
@@ -123,13 +147,23 @@ class DailyScanEngine(
             log("anchor $name: template not loaded")
             return null
         }
-        val m = AutoVision.find(gray, tpl, roi, ANCHOR_THRESHOLD)
-        if (m == null) log("anchor $name: not found (best < $ANCHOR_THRESHOLD in roi $roi)")
-        else log("anchor $name: MATCH conf=${fmt(m.confidence)} at (${m.x},${m.y}) size=${m.tplWidth}x${m.tplHeight}")
-        return m
+        val best = AutoVision.findBest(gray, tpl, roi)
+        if (best == null) {
+            log("anchor $name: no candidate in roi $roi (template ${tpl.width}x${tpl.height} larger than roi?)")
+            return null
+        }
+        if (best.confidence < ANCHOR_THRESHOLD) {
+            log("anchor $name: best ${fmt(best.confidence)} at (${best.x},${best.y}) < $ANCHOR_THRESHOLD")
+            return null
+        }
+        log("anchor $name: MATCH conf=${fmt(best.confidence)} at (${best.x},${best.y}) size=${best.tplWidth}x${best.tplHeight}")
+        return best
     }
 
-    fun isPanelOpen(gray: GrayImage): Boolean = panelAnchors(gray).values.any { it != null }
+    fun isPanelOpen(gray: GrayImage): Boolean {
+        val anchors = panelAnchors(gray)
+        return anchors["pts_label_vn"] != null || anchors["tab_daily_vn"] != null
+    }
 
     // -- navigation --------------------------------------------------------------------
 
@@ -145,12 +179,13 @@ class DailyScanEngine(
         var gray = AutoVision.toGray(img)
         if (isPanelOpen(gray)) {
             log("panel already open; closing it so the reopen starts at the list top")
-            driver.back()
+            val (ax, ay) = backArrow(gray.width)
+            driver.tap(ax, ay)
             SystemClock.sleep(BACK_WAIT_MS)
             img = driver.shot()
             gray = AutoVision.toGray(img)
             if (isPanelOpen(gray)) {
-                log("panel still open after Back; scanning from the current scroll position")
+                log("panel still open after back-arrow tap; scanning from the current scroll position")
                 noteFrame(img)
                 return img
             }
@@ -177,42 +212,50 @@ class DailyScanEngine(
         return img
     }
 
-    /** One forward scroll of the quest list (port of Ctx.swipe_list up). */
+    /** One forward scroll of the quest list (the driver's strengthened profile). */
     fun swipeListUp() {
-        val w = driverFrameWidth()
-        val h = driverFrameHeight()
-        val x = 360 * w / REF_W
-        val y1 = h - 330
-        val y2 = SWIPE_END_Y
-        log("swipe list up: ($x,$y1) -> ($x,$y2)")
-        driver.swipe(x, y1, x, y2, SWIPE_DURATION_MS)
+        log("scroll list (driver.scrollList)")
+        driver.scrollList()
     }
 
     private var lastFrameW = REF_W
     private var lastFrameH = REF_H
-    private fun driverFrameWidth() = lastFrameW
-    private fun driverFrameHeight() = lastFrameH
     private fun noteFrame(img: Bitmap) {
         lastFrameW = img.width
         lastFrameH = img.height
     }
 
-    /** Best-effort panel close via Back; never fights an interlock stop. */
+    /**
+     * Best-effort panel close via the panel's own back arrow at (48, 50) —
+     * KEYCODE_BACK does not close game panels reliably, so it is kept as a
+     * single last resort when the arrow taps leave the panel open. Never
+     * fights an interlock stop.
+     */
     fun closePanel() {
         try {
             var img = driver.shot()
             noteFrame(img)
             var gray = AutoVision.toGray(img)
-            var backs = 0
-            while (isPanelOpen(gray) && backs < 2) {
-                log("closing panel via Back (${backs + 1})")
-                driver.back()
-                backs++
+            var taps = 0
+            while (isPanelOpen(gray) && taps < 2) {
+                val (ax, ay) = backArrow(gray.width)
+                log("closing panel via back-arrow tap at ($ax,$ay) (${taps + 1})")
+                driver.tap(ax, ay)
+                taps++
                 SystemClock.sleep(BACK_WAIT_MS)
                 img = driver.shot()
+                noteFrame(img)
                 gray = AutoVision.toGray(img)
             }
-            log(if (isPanelOpen(gray)) "closePanel: panel still open after $backs Back presses" else "closePanel: panel closed")
+            if (isPanelOpen(gray)) {
+                log("closePanel: back-arrow taps left the panel open; last-resort KEYCODE_BACK")
+                driver.back()
+                SystemClock.sleep(BACK_WAIT_MS)
+                img = driver.shot()
+                noteFrame(img)
+                gray = AutoVision.toGray(img)
+            }
+            log(if (isPanelOpen(gray)) "closePanel: panel STILL open after $taps arrow taps + 1 Back" else "closePanel: panel closed")
         } catch (error: Throwable) {
             log("closePanel: stopped (${error.javaClass.simpleName}: ${error.message})")
         }
@@ -221,37 +264,45 @@ class DailyScanEngine(
     // -- points ---------------------------------------------------------------------------
 
     /**
-     * Port of engine.read_points: locate the pts_label anchor, then read the
-     * number at the harvest-relative offset (+194, +10, 46x24 — pts_label was
-     * cropped at (22,280) and PTS_REGION was (216,290,262,314) in the
-     * 720x1280 reference). Falls back to the absolute reference region when
-     * the anchor is not found. Accepts only mean glyph score >= 0.65.
+     * Port of engine.read_points, re-based on the VN layout: locate the
+     * pts_label_vn anchor ("Điểm N.Vụ Hằng Ngày:", harvested at ~(15,308)
+     * on the 720x1600 frame), then read the number at anchor + (200, 2)
+     * with size 75x38 (the measured number span ~(215..285, 312..350)
+     * relative to a label at x=21). Falls back to that absolute span when
+     * the anchor does not match. Accepts only mean glyph score >= 0.65.
      */
     fun readPoints(img: Bitmap): Pair<Int?, Float> {
         noteFrame(img)
         val gray = AutoVision.toGray(img)
-        val anchor = ptsTpl?.let {
-            AutoVision.find(gray, it, Rect(0, 100, gray.width, minOf(gray.height, 760)), ANCHOR_THRESHOLD)
+        val best = ptsTpl?.let {
+            AutoVision.findBest(gray, it, Rect(0, 100, gray.width, minOf(gray.height, 760)))
         }
+        val anchor = best?.takeIf { it.confidence >= ANCHOR_THRESHOLD }
         val rect: Rect
         if (anchor != null) {
-            rect = Rect(anchor.x + 194, anchor.y + 10, anchor.x + 194 + 46, anchor.y + 10 + 24)
-            log("read_points: pts_label anchor at (${anchor.x},${anchor.y}) conf=${fmt(anchor.confidence)}; number region=$rect (harvest-relative)")
+            rect = Rect(anchor.x + 200, anchor.y + 2, anchor.x + 200 + 75, anchor.y + 2 + 38)
+            log("read_points: pts_label_vn anchor at (${anchor.x},${anchor.y}) conf=${fmt(anchor.confidence)}; number region=$rect (anchor + (200,2), 75x38)")
         } else {
-            rect = Rect(216, 290, 262, 314)
-            log("read_points: pts_label anchor NOT found; falling back to absolute reference region $rect (only valid if the header sits at its 720x1280 position)")
+            rect = Rect(215, 312, 290, 350)
+            val bestNote = best?.let { "best ${fmt(it.confidence)} at (${it.x},${it.y}) < $ANCHOR_THRESHOLD" } ?: "no candidate"
+            log("read_points: pts_label_vn anchor NOT matched ($bestNote); falling back to absolute VN region $rect")
         }
         val (value, score) = AutoVision.readNumberWithScore(img, rect)
         val accepted = value != null && score >= POINTS_MIN_SCORE
-        log("read_points: rawValue=$value meanGlyphScore=${fmt(score)} accepted=$accepted (min score $POINTS_MIN_SCORE)")
+        log("read_points: rawValue=$value meanGlyphScore=${fmt(score)} accepted=$accepted (min score $POINTS_MIN_SCORE) rect=$rect")
         return Pair(if (accepted) value else null, score)
     }
 
     // -- row detection -----------------------------------------------------------------------
 
-    /** Finds Claim/Go buttons in the list ROI of one frame (no tapping, ever). */
+    /**
+     * Finds Claim/Go buttons in the button-column ROI of one frame
+     * (x 460..700, list top to frame bottom; no tapping, ever). Uses the
+     * VN button templates when harvested, the EN ones (provisional)
+     * otherwise — the set in use is logged at template load.
+     */
     fun detectRows(gray: GrayImage): List<RowHit> {
-        val roi = listRect(gray.width, gray.height)
+        val roi = buttonRoi(gray.width, gray.height)
         val claims = claimTpl?.let { AutoVision.findAll(gray, it, roi, BUTTON_THRESHOLD, MAX_ROW_HITS, ROW_MIN_DIST) }
             ?: emptyList()
         val gos = goTpl?.let { AutoVision.findAll(gray, it, roi, BUTTON_THRESHOLD, MAX_ROW_HITS, ROW_MIN_DIST) }
@@ -305,7 +356,8 @@ class DailyScanEngine(
 
     /**
      * Full read-only scan. Never throws: failures land in the report's
-     * aborted/abortReason, and the panel is closed via Back on the way out.
+     * aborted/abortReason, and the panel is closed via its back arrow on
+     * the way out.
      */
     fun scan(): ScanReport {
         val screens = ArrayList<ScreenScan>()
@@ -315,7 +367,7 @@ class DailyScanEngine(
         var aborted = false
         var abortReason: String? = null
         try {
-            if (!loadTemplates()) throw ScanAbort("essential templates missing from assets")
+            if (!loadTemplates()) throw ScanAbort("essential templates missing from every source")
             if (!driver.ensureGameRunning()) throw ScanAbort("region session not running (ensureGameRunning=false)")
             val first = openDailyPanel()
             noteFrame(first)
@@ -415,8 +467,7 @@ class DailyScanEngine(
      */
     private fun estimateTotalRows(screens: List<ScreenScan>): Int {
         if (screens.isEmpty()) return 0
-        val delta = swipeDelta(lastFrameH)
-        val bandTop = lastFrameH - delta
+        val bandTop = lastFrameH - SCROLL_DELTA
         var total = screens[0].rows.size
         for (i in 1 until screens.size) {
             total += screens[i].rows.count { it.centerY >= bandTop }
@@ -429,10 +480,10 @@ class DailyScanEngine(
         const val KIND_GO = "go"
 
         private const val REF_W = 720
-        private const val REF_H = 1280
+        private const val REF_H = 1600
         private const val LIST_TOP = 330
-        private const val SWIPE_END_Y = 420
-        private const val SWIPE_DURATION_MS = 350L
+        /** Vertical travel of one driver.scrollList() on the 720x1600 frame. */
+        private const val SCROLL_DELTA = 700
 
         private const val ANCHOR_THRESHOLD = 0.85f
         private const val BUTTON_THRESHOLD = 0.85f

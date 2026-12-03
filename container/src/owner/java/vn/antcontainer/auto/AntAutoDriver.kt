@@ -43,6 +43,12 @@ interface AntDriver {
     /** Swipe: down -> interpolated moves -> up on the same bridge client. */
     fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long = 300): Boolean
 
+    /**
+     * One forward scroll of the quest list (canonical 720x1600-frame
+     * geometry; implementations may scale to the bound frame).
+     */
+    fun scrollList(): Boolean = swipe(360, 1250, 360, 550, 450)
+
     /** True when the region's virtual-display session exists and is valid.
      *  Never launches anything (design 2.1 as scoped for M1). */
     fun ensureGameRunning(): Boolean
@@ -224,11 +230,18 @@ class AntAutoDriver(
         }
         fun nx(x: Int) = ((x + 0.5f) / frameWidth).coerceIn(0f, 1f)
         fun ny(y: Int) = ((y + 0.5f) / frameHeight).coerceIn(0f, 1f)
-        val steps = (durationMs / 50).toInt().coerceIn(4, 16)
-        val stepMs = durationMs / steps
+        // Strengthened profile (phase B): the phase A profile (few fast
+        // steps) did not move the VN quest list at all — the game needs a
+        // press-and-drag: hold briefly after touch-down so the list grabs,
+        // then a dense ~14-step drag over at least ~420 ms.
+        val steps = SWIPE_STEPS
+        val moveMs = maxOf(durationMs, SWIPE_MIN_MOVE_MS)
+        val stepMs = moveMs / steps
         try {
             client.sendTouchDown(nx(x1), ny(y1))
-            for (i in 1 until steps) {
+            SystemClock.sleep(SWIPE_HOLD_MS)
+            checkGate("swipe(hold)")
+            for (i in 1..steps) {
                 SystemClock.sleep(stepMs)
                 // A customer grabbing the region mid-gesture cancels it.
                 checkGate("swipe(move $i)")
@@ -236,7 +249,6 @@ class AntAutoDriver(
                 val fy = y1 + (y2 - y1) * i / steps
                 client.sendTouchMove(nx(fx), ny(fy))
             }
-            SystemClock.sleep(stepMs)
             checkGate("swipe(up)")
             client.sendTouchUp(nx(x2), ny(y2))
         } catch (error: AutoInterlockException) {
@@ -252,6 +264,22 @@ class AntAutoDriver(
         // brief moment to flush before the caller reads the next frame.
         SystemClock.sleep(60)
         return true
+    }
+
+    /**
+     * One forward scroll of the quest list, scaled to the bound frame from
+     * the canonical 720x1600 geometry (360,1250) -> (360,550) over 450 ms.
+     */
+    override fun scrollList(): Boolean {
+        if (frameWidth <= 0 || frameHeight <= 0) {
+            log("scrollList refused: frame size unknown (no successful bind/shot yet)")
+            return false
+        }
+        val x = 360 * frameWidth / 720
+        val y1 = 1250 * frameHeight / 1600
+        val y2 = 550 * frameHeight / 1600
+        log("scrollList: ($x,$y1) -> ($x,$y2)")
+        return swipe(x, y1, x, y2, 450)
     }
 
     override fun back(): Boolean {
@@ -271,5 +299,8 @@ class AntAutoDriver(
         private const val CAPTURE_RETRY_MS = 300L
         private const val TAP_DURATION_MS = 50L
         private const val TAP_TIMEOUT_MS = 2_000L
+        private const val SWIPE_STEPS = 14
+        private const val SWIPE_HOLD_MS = 60L
+        private const val SWIPE_MIN_MOVE_MS = 420L
     }
 }
