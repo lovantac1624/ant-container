@@ -7,16 +7,22 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import hieu9779.automate.core.ui.theme.AutoMateTheme
+import java.util.Locale
 import timber.log.Timber
 import vn.antcontainer.LaunchDiagnostics
 
@@ -61,6 +67,19 @@ import vn.antcontainer.LaunchDiagnostics
  * tears everything down and restores the root view's previous tags.
  * Hiding/destroying this window NEVER stops a running macro — the
  * runner owns execution.
+ *
+ * Proportional rendering ("tỉ lệ với màn ảo"): the embedded content
+ * does NOT compose with the host display's density. The window's root
+ * fills the VD overlay container, which on a high-density host is only
+ * a few hundred px wide — at host density the Studio would lay out on
+ * a tiny dp canvas and render oversized and cramped. Instead the
+ * composition is wrapped in a LocalDensity provider whose density is
+ * derived from the ComposeView's laid-out width (see
+ * [studioVdDensity]): the Studio always lays out on the VD's own
+ * 360dp-wide logical canvas and scales uniformly as the window is
+ * resized / maximized / moved between the windowed and fullscreen
+ * hosts. The standalone [AutoMateStudioActivity] is unaffected — it
+ * keeps the host density.
  */
 class AutoMateStudioWindow(
     private val regionId: Int,
@@ -70,6 +89,20 @@ class AutoMateStudioWindow(
     private var root: FrameLayout? = null
     private var owners: StudioWindowOwners? = null
     private var showing = false
+
+    /**
+     * Laid-out width (px) of the Studio ComposeView, fed by its layout
+     * listener and read by the composition: the embedded content
+     * composes with the density derived from it (see [studioVdDensity])
+     * so the Studio always lays out on the VD's own 360dp-wide logical
+     * canvas and scales uniformly with the window. 0 until the first
+     * measurement, which makes the composition fall back to the host
+     * density for the very first frame.
+     */
+    private var vdContentWidthPx by mutableStateOf(0)
+
+    /** Guards the one-shot global-layout listener that logs "shown". */
+    private var shownLogPending = false
 
     /**
      * The host root view currently carrying this window's owner tags,
@@ -123,7 +156,44 @@ class AutoMateStudioWindow(
         rootView.visibility = View.VISIBLE
         showing = true
         owners?.resume()
-        LaunchDiagnostics.record("AutoMateVD studio window shown: region=$regionId")
+        recordShownWhenLaidOut(rootView)
+    }
+
+    /**
+     * Records the "studio window shown" line once the window has
+     * actually been laid out, including the density scale the Studio
+     * composes with (see [studioVdDensity]) so a field log check can
+     * confirm the proportional rendering, not just the open. Deferred
+     * to the next global layout because at [show] time the ComposeView
+     * may not have been measured yet (first open, host switch) and its
+     * width — the input of the scale — would still be 0 or stale.
+     */
+    private fun recordShownWhenLaidOut(rootView: View) {
+        if (shownLogPending) return
+        shownLogPending = true
+        rootView.viewTreeObserver.addOnGlobalLayoutListener(
+            object : ViewTreeObserver.OnGlobalLayoutListener {
+                override fun onGlobalLayout() {
+                    val observer = rootView.viewTreeObserver
+                    if (observer.isAlive) {
+                        observer.removeOnGlobalLayoutListener(this)
+                    }
+                    shownLogPending = false
+                    if (!showing) return
+                    val scale = if (vdContentWidthPx > 0) {
+                        " scale=" + String.format(
+                            Locale.US, "%.2f",
+                            vdContentWidthPx / VD_LOGICAL_WIDTH_DP
+                        )
+                    } else {
+                        ""
+                    }
+                    LaunchDiagnostics.record(
+                        "AutoMateVD studio window shown: region=$regionId$scale"
+                    )
+                }
+            }
+        )
     }
 
     fun hide() {
@@ -248,6 +318,18 @@ class AutoMateStudioWindow(
         composeView.setViewTreeSavedStateRegistryOwner(windowOwners)
         composeView.setViewTreeOnBackPressedDispatcherOwner(windowOwners)
         windowOwners.create()
+        // Track the ComposeView's real width (px) live — window resize,
+        // maximize/restore and window↔fullscreen host switches all
+        // re-layout the view — and feed it to the composition below,
+        // which derives the VD-proportional density from it. Only
+        // positive widths are kept: a zero-size layout pass (e.g. while
+        // hidden) must not snap the Studio back to the host density.
+        composeView.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
+            val width = right - left
+            if (width > 0 && width != vdContentWidthPx) {
+                vdContentWidthPx = width
+            }
+        }
         composeView.setContent {
             // NavHost hard-requires LocalOnBackPressedDispatcherOwner and
             // throws without it. The view-tree tags above SHOULD surface
@@ -255,8 +337,18 @@ class AutoMateStudioWindow(
             // also provided explicitly here so the embedded composition
             // never depends on that plumbing alone — the value is the
             // same owners object either way.
+            //
+            // LocalDensity is the VD-proportional density (see
+            // studioVdDensity): reading vdContentWidthPx here makes the
+            // whole Studio recompose at the new scale whenever the
+            // window's size changes. LocalDensity.current outside the
+            // provider is the ComposeView's ambient (host) density —
+            // the fallback before the first measurement, and the source
+            // of the fontScale that must be preserved.
+            val hostDensity = LocalDensity.current
             CompositionLocalProvider(
-                LocalOnBackPressedDispatcherOwner provides windowOwners
+                LocalOnBackPressedDispatcherOwner provides windowOwners,
+                LocalDensity provides studioVdDensity(vdContentWidthPx, hostDensity)
             ) {
                 AutoMateTheme {
                     AutoMateStudioContent(
