@@ -23,8 +23,17 @@ import hieu9779.automate.core.detection.model.GrayImage
  * exist, with the EN templates as logged provisional fallbacks. Geometry
  * is the VN layout measured on the real 720x1600 frame: quests button
  * (283, h-35), Daily tab center (326, 89), panel back arrow (48, 50),
- * points number at label anchor + (209, -4) size 86x48, row buttons in
+ * points number at the absolute rect (322,360)-(390,402), row buttons in
  * x 460..700 from list top y=330.
+ *
+ * Phase E (after probe crops exported from the live panel): the template
+ * harvested as pts_label_vn.png does NOT contain the points label — it
+ * contains the chest milestone numbers ("30", "60", …). It is still a
+ * valid, stable panel landmark, so it is kept as the PANEL ANCHOR; the
+ * points value itself (yellow digits after "Điểm N.Vụ Hằng Ngày:", ink
+ * starting at frame x≈326, "Reset" text from x≈390) is read from the
+ * absolute rect above. The real points label text is harvested separately
+ * as pts_text_vn.png.
  */
 class DailyScanEngine(
     private val driver: AntDriver,
@@ -65,7 +74,15 @@ class DailyScanEngine(
 
     private var claimTpl: GrayImage? = null
     private var goTpl: GrayImage? = null
-    private var ptsTpl: GrayImage? = null
+
+    /**
+     * Panel anchor template (file pts_label_vn.png). Despite the file
+     * name, the crop holds the chest milestone numbers, not the points
+     * label — probe exports proved it. It is a stable panel landmark and
+     * is used ONLY to verify the panel is open, never to locate the
+     * points digits (those live at an absolute rect; see readPoints).
+     */
+    private var panelAnchorTpl: GrayImage? = null
     private var panelTopTpl: GrayImage? = null
     private var tabDailyTpl: GrayImage? = null
 
@@ -79,7 +96,7 @@ class DailyScanEngine(
         if (templatesLoaded) return templatesOk
         templatesLoaded = true
         AutoVision.initialize()
-        ptsTpl = loadPreferred("pts_label_vn.png", "pts_label.png", "pts anchor")
+        panelAnchorTpl = loadPreferred("pts_label_vn.png", "pts_label.png", "panel anchor (milestone numbers)")
         tabDailyTpl = loadPreferred("tab_daily_vn.png", "tab_daily.png", "daily tab anchor")
         goTpl = loadPreferred("go_btn_vn.png", "go_btn.png", "go button")
         claimTpl = loadPreferred("claim_btn_vn.png", "claim_btn.png", "claim button")
@@ -93,7 +110,7 @@ class DailyScanEngine(
         store.load("gem_icon.png")
         val glyphCount = store.loadDigitGlyphs()
         log("digit glyphs loaded: $glyphCount (need 10 for read_points)")
-        templatesOk = claimTpl != null && goTpl != null && ptsTpl != null
+        templatesOk = claimTpl != null && goTpl != null && panelAnchorTpl != null
         if (!templatesOk) log("FATAL: claim/go/pts template missing from every source — scan cannot run")
         return templatesOk
     }
@@ -126,8 +143,9 @@ class DailyScanEngine(
     /**
      * Checks the panel anchors and logs each one's outcome, including the
      * best sub-threshold score on a miss. The panel counts as open when a
-     * PRIMARY anchor matches: pts_label_vn or tab_daily_vn (whichever
-     * template each slot resolved to — VN preferred, EN provisional). The
+     * PRIMARY anchor matches: pts_label_vn (the milestone-numbers panel
+     * anchor — see panelAnchorTpl) or tab_daily_vn (whichever template
+     * each slot resolved to — VN preferred, EN provisional). The
      * EN panel_top is logged as a diagnostic only and never opens the gate:
      * on the VN panel it matches nothing, and EN anchors have already
      * false-matched nest elements once.
@@ -136,7 +154,7 @@ class DailyScanEngine(
         val w = gray.width
         val h = gray.height
         val out = LinkedHashMap<String, AutoVision.Match?>()
-        out["pts_label_vn"] = matchLogged("pts_label_vn", gray, ptsTpl, Rect(0, 100, w, minOf(h, 760)))
+        out["pts_label_vn"] = matchLogged("pts_label_vn", gray, panelAnchorTpl, Rect(0, 100, w, minOf(h, 760)))
         out["tab_daily_vn"] = matchLogged("tab_daily_vn", gray, tabDailyTpl, Rect(120, 30, w - 40, minOf(h, 240)))
         out["panel_top"] = matchLogged("panel_top(en-diag)", gray, panelTopTpl, Rect(80, 30, w - 40, minOf(h, 480)))
         return out
@@ -264,32 +282,39 @@ class DailyScanEngine(
     // -- points ---------------------------------------------------------------------------
 
     /**
-     * Port of engine.read_points, re-based on the VN layout: locate the
-     * pts_label_vn anchor ("Điểm N.Vụ Hằng Ngày:", harvested at ~(15,308)
-     * on the 720x1600 frame), then read the number at anchor + (209, -4)
-     * with size 86x48. The old (200, 2) 75x38 window started inside the
-     * label's text tail (label ink ends ~frame x=214, digits start
-     * ~x=222) and misread a ground-truth 0 as "80"; the widened window
-     * starts clear of the label. Falls back to the same absolute span
-     * (224,304)-(310,352) when the anchor does not match. Accepts only
-     * mean glyph score >= 0.65.
+     * Port of engine.read_points, re-based on probe ground truth from the
+     * live VN panel: the points value is the yellow digit run right after
+     * "Điểm N.Vụ Hằng Ngày:" — ink starts at frame x≈326 (a single "0"
+     * spans ≈ x 328..345, y 367..394) and the "Reset" text starts at
+     * x≈390, so the number lives in the ABSOLUTE rect (322,360)-(390,402)
+     * on the 720x1600 reference frame, scaled by (frameW/720, frameH/1600)
+     * like the tap geometry. The panel anchor (pts_label_vn = the chest
+     * milestone numbers, see panelAnchorTpl) is matched only to confirm
+     * the panel is the expected one; it no longer positions the read —
+     * the previous anchor-relative window sat on the milestone row and
+     * read the "90" milestone as points ("80" for a ground-truth 0).
+     * Accepts only mean glyph score >= 0.65.
      */
     fun readPoints(img: Bitmap): Pair<Int?, Float> {
         noteFrame(img)
         val gray = AutoVision.toGray(img)
-        val best = ptsTpl?.let {
+        val best = panelAnchorTpl?.let {
             AutoVision.findBest(gray, it, Rect(0, 100, gray.width, minOf(gray.height, 760)))
         }
         val anchor = best?.takeIf { it.confidence >= ANCHOR_THRESHOLD }
-        val rect: Rect
         if (anchor != null) {
-            rect = Rect(anchor.x + 209, anchor.y - 4, anchor.x + 209 + 86, anchor.y - 4 + 48)
-            log("read_points: pts_label_vn anchor at (${anchor.x},${anchor.y}) conf=${fmt(anchor.confidence)}; number region=$rect (anchor + (209,-4), 86x48)")
+            log("read_points: panel anchor (pts_label_vn, milestone numbers) at (${anchor.x},${anchor.y}) conf=${fmt(anchor.confidence)} — panel confirmed")
         } else {
-            rect = Rect(224, 304, 310, 352)
             val bestNote = best?.let { "best ${fmt(it.confidence)} at (${it.x},${it.y}) < $ANCHOR_THRESHOLD" } ?: "no candidate"
-            log("read_points: pts_label_vn anchor NOT matched ($bestNote); falling back to absolute VN region $rect")
+            log("read_points: panel anchor NOT matched ($bestNote) — reading the absolute region anyway")
         }
+        val w = gray.width
+        val h = gray.height
+        val rect = Rect(
+            POINTS_RECT_L * w / REF_W, POINTS_RECT_T * h / REF_H,
+            POINTS_RECT_R * w / REF_W, POINTS_RECT_B * h / REF_H
+        )
+        log("read_points: number region=$rect (absolute (${POINTS_RECT_L},${POINTS_RECT_T})-(${POINTS_RECT_R},${POINTS_RECT_B}) on ${REF_W}x$REF_H, scaled to ${w}x$h)")
         val (value, score) = AutoVision.readNumberWithScore(img, rect)
         val accepted = value != null && score >= POINTS_MIN_SCORE
         log("read_points: rawValue=$value meanGlyphScore=${fmt(score)} accepted=$accepted (min score $POINTS_MIN_SCORE) rect=$rect")
@@ -463,19 +488,71 @@ class DailyScanEngine(
     }
 
     /**
-     * Distinct-row estimate: all rows of the first screen, plus for each
-     * later screen only the rows in the bottom band newly scrolled into view
-     * (height = swipe delta). Overlapping rows are counted once, roughly —
-     * the number is an estimate, the per-screen hits are the raw evidence.
+     * Distinct-row estimate by band dedup. Each screen contributes the
+     * y-centers of its detected row buttons ("bands"; Claim and Go hits
+     * are already merged per row by detectRows). Between consecutive
+     * screens the scroll shift s is estimated by alignment: try s in
+     * 300..900 step 10 and score how many previous-screen bands have a
+     * counterpart in the current screen — content moves UP when the list
+     * scrolls, so a band at prevY reappears at prevY - s (within ±18 px);
+     * the best-scoring s wins, ties go to the smallest s. A screen pair
+     * with no aligned band at all falls back to the nominal swipe travel
+     * (SCROLL_DELTA) so the absolute positions stay sane. Absolute band
+     * position = screen y + cumulative shift; estRows counts the distinct
+     * absolute bands, two bands within 40 px counting as the same row.
+     * (The old bottom-band heuristic undercounted badly — 23 for a true
+     * 34 buttons — because the real swipe travel varies per scroll.)
      */
     private fun estimateTotalRows(screens: List<ScreenScan>): Int {
         if (screens.isEmpty()) return 0
-        val bandTop = lastFrameH - SCROLL_DELTA
-        var total = screens[0].rows.size
-        for (i in 1 until screens.size) {
-            total += screens[i].rows.count { it.centerY >= bandTop }
+        val absolute = ArrayList<Int>()
+        var cumulativeShift = 0
+        var prevBands: List<Int>? = null
+        for ((index, screen) in screens.withIndex()) {
+            val bands = screen.rows.map { it.centerY }.sorted()
+            val prev = prevBands
+            if (prev != null) {
+                var bestShift = -1
+                var bestScore = 0
+                var s = SHIFT_MIN
+                while (s <= SHIFT_MAX) {
+                    var score = 0
+                    for (p in prev) {
+                        val target = p - s
+                        if (bands.any { Math.abs(it - target) <= SHIFT_TOL }) score++
+                    }
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestShift = s
+                    }
+                    s += SHIFT_STEP
+                }
+                val shift: Int
+                if (bestShift >= 0 && bestScore > 0) {
+                    shift = bestShift
+                } else {
+                    shift = SCROLL_DELTA
+                    log("estRows: screen $index: no band alignment with previous screen — nominal shift $SCROLL_DELTA assumed")
+                }
+                cumulativeShift += shift
+                log("estRows: screen $index: shift=$shift (aligned $bestScore/${prev.size} prev bands) cumulative=$cumulativeShift bands=${bands.size}")
+            } else {
+                log("estRows: screen $index: first screen, bands=${bands.size}")
+            }
+            for (b in bands) absolute.add(b + cumulativeShift)
+            prevBands = bands
         }
-        return total
+        absolute.sort()
+        var distinct = 0
+        var lastKept = Int.MIN_VALUE / 2
+        for (a in absolute) {
+            if (a - lastKept >= SAME_ROW_TOL) {
+                distinct++
+                lastKept = a
+            }
+        }
+        log("estRows: ${absolute.size} band sightings -> $distinct distinct rows")
+        return distinct
     }
 
     companion object {
@@ -487,6 +564,19 @@ class DailyScanEngine(
         private const val LIST_TOP = 330
         /** Vertical travel of one driver.scrollList() on the 720x1600 frame. */
         private const val SCROLL_DELTA = 700
+
+        /** Absolute points-number rect on the 720x1600 reference frame. */
+        private const val POINTS_RECT_L = 322
+        private const val POINTS_RECT_T = 360
+        private const val POINTS_RECT_R = 390
+        private const val POINTS_RECT_B = 402
+
+        /** Band-dedup row estimate: scroll-shift search range and tolerances. */
+        private const val SHIFT_MIN = 300
+        private const val SHIFT_MAX = 900
+        private const val SHIFT_STEP = 10
+        private const val SHIFT_TOL = 18
+        private const val SAME_ROW_TOL = 40
 
         private const val ANCHOR_THRESHOLD = 0.85f
         private const val BUTTON_THRESHOLD = 0.85f

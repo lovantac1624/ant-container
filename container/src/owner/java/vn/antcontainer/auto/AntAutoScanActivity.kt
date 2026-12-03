@@ -26,7 +26,7 @@ import vn.antcontainer.LaunchDiagnostics
  *   then close the panel. Used to calibrate the layout (design section 4).
  * - mode=harvest: build the Vietnamese template set in
  *   getExternalFilesDir/antauto/templates_vn/ from the live panel: fixed
- *   crops of panel_00 (points label, Daily tab, first row's Go button),
+ *   crops of panel_00 (panel anchor, real points label, Daily tab),
  *   a structurally detected gold Claim button while scrolling, and raw
  *   row-title crops from every panel frame. The only taps are the panel
  *   back arrow, the bottom-bar quests button and the Daily tab — a quest
@@ -325,6 +325,11 @@ class AntAutoScanActivity : Activity() {
         // real 720x1600 frame; the follow-up scan validates them by match
         // confidence).
         cropSave(panel0, tplDir, "pts_label_vn.png", 15, 308, 235, 44)
+        // The REAL points label ("Điểm N.Vụ Hằng Ngày:") — probe ground
+        // truth: ink at frame ~(28,365), size ~295x30. pts_label_vn above
+        // actually holds the chest milestone numbers and serves only as
+        // the panel anchor; this crop is the label text itself.
+        cropSave(panel0, tplDir, "pts_text_vn.png", 24, 362, 300, 36)
         cropSave(panel0, tplDir, "tab_daily_vn.png", 245, 55, 165, 55)
 
         var claimSaved = File(tplDir, "claim_btn_vn.png").isFile
