@@ -2,6 +2,7 @@ package vn.antcontainer.auto
 
 import android.content.res.AssetManager
 import android.graphics.Bitmap
+import android.util.Log
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Rect
@@ -26,6 +27,8 @@ import kotlin.math.sqrt
  * plus asset decoding.
  */
 object AutoVision {
+
+    private const val TAG = "AutoVision"
 
     /** A template match in absolute frame coordinates. */
     data class Match(
@@ -270,6 +273,13 @@ object AutoVision {
             val norm = normGlyph(binary, w, comp) ?: return Pair(null, 0f)
             val (digit, score) = matchGlyph(norm)
             if (digit == null) return Pair(null, 0f)
+            // Every accepted component is logged (box relative to the read
+            // region) so a bad read is diagnosable from the log alone.
+            Log.i(
+                TAG,
+                "digit component box=(${comp.x},${comp.y} ${comp.w}x${comp.h}) digit=$digit " +
+                    "score=${String.format(java.util.Locale.US, "%.3f", score)}"
+            )
             digits.append(digit)
             scoreSum += score
         }

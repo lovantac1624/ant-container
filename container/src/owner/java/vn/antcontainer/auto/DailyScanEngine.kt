@@ -23,7 +23,7 @@ import hieu9779.automate.core.detection.model.GrayImage
  * exist, with the EN templates as logged provisional fallbacks. Geometry
  * is the VN layout measured on the real 720x1600 frame: quests button
  * (283, h-35), Daily tab center (326, 89), panel back arrow (48, 50),
- * points number at label anchor + (200, 2) size 75x38, row buttons in
+ * points number at label anchor + (209, -4) size 86x48, row buttons in
  * x 460..700 from list top y=330.
  */
 class DailyScanEngine(
@@ -266,10 +266,13 @@ class DailyScanEngine(
     /**
      * Port of engine.read_points, re-based on the VN layout: locate the
      * pts_label_vn anchor ("Điểm N.Vụ Hằng Ngày:", harvested at ~(15,308)
-     * on the 720x1600 frame), then read the number at anchor + (200, 2)
-     * with size 75x38 (the measured number span ~(215..285, 312..350)
-     * relative to a label at x=21). Falls back to that absolute span when
-     * the anchor does not match. Accepts only mean glyph score >= 0.65.
+     * on the 720x1600 frame), then read the number at anchor + (209, -4)
+     * with size 86x48. The old (200, 2) 75x38 window started inside the
+     * label's text tail (label ink ends ~frame x=214, digits start
+     * ~x=222) and misread a ground-truth 0 as "80"; the widened window
+     * starts clear of the label. Falls back to the same absolute span
+     * (224,304)-(310,352) when the anchor does not match. Accepts only
+     * mean glyph score >= 0.65.
      */
     fun readPoints(img: Bitmap): Pair<Int?, Float> {
         noteFrame(img)
@@ -280,10 +283,10 @@ class DailyScanEngine(
         val anchor = best?.takeIf { it.confidence >= ANCHOR_THRESHOLD }
         val rect: Rect
         if (anchor != null) {
-            rect = Rect(anchor.x + 200, anchor.y + 2, anchor.x + 200 + 75, anchor.y + 2 + 38)
-            log("read_points: pts_label_vn anchor at (${anchor.x},${anchor.y}) conf=${fmt(anchor.confidence)}; number region=$rect (anchor + (200,2), 75x38)")
+            rect = Rect(anchor.x + 209, anchor.y - 4, anchor.x + 209 + 86, anchor.y - 4 + 48)
+            log("read_points: pts_label_vn anchor at (${anchor.x},${anchor.y}) conf=${fmt(anchor.confidence)}; number region=$rect (anchor + (209,-4), 86x48)")
         } else {
-            rect = Rect(215, 312, 290, 350)
+            rect = Rect(224, 304, 310, 352)
             val bestNote = best?.let { "best ${fmt(it.confidence)} at (${it.x},${it.y}) < $ANCHOR_THRESHOLD" } ?: "no candidate"
             log("read_points: pts_label_vn anchor NOT matched ($bestNote); falling back to absolute VN region $rect")
         }

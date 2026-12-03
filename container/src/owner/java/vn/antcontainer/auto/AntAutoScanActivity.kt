@@ -236,18 +236,26 @@ class AntAutoScanActivity : Activity() {
         // confidence).
         cropSave(panel0, tplDir, "pts_label_vn.png", 15, 308, 235, 44)
         cropSave(panel0, tplDir, "tab_daily_vn.png", 245, 55, 165, 55)
-        val goAvg = avgColor(panel0, 488, 383, 145, 62)
-        log(
-            "harvest: go_btn_vn crop (488,383 145x62) avg RGB=(${goAvg.first},${goAvg.second},${goAvg.third})" +
-                " greenDominance=${goAvg.second - (goAvg.first + goAvg.third) / 2}"
-        )
-        cropSave(panel0, tplDir, "go_btn_vn.png", 488, 383, 145, 62)
 
         var claimSaved = File(tplDir, "claim_btn_vn.png").isFile
         if (claimSaved) log("harvest: claim_btn_vn.png already exists — keeping it")
         val record: (File) -> Unit = { f -> written.add("${f.absolutePath} (${f.length()} bytes)") }
         val goldCropper: (Bitmap, File, String, Int, Int, Int, Int) -> File? =
             { b, d, n, x, y, cw, ch -> cropSave(b, d, n, x, y, cw, ch) }
+
+        // go_btn_vn: locate the green "Tới" button STRUCTURALLY — the old
+        // fixed rect (488,383) sat ~56 px too high and cropped row
+        // background/title area, so it only ever matched its own source
+        // row. The legacy rect remains only as a logged fallback.
+        if (detectGreenGo(panel0, tplDir, log, goldCropper) == null) {
+            log("harvest: WARNING no green button band found on panel_00 — falling back to legacy fixed go_btn_vn crop (488,383 145x62)")
+            val goAvg = avgColor(panel0, 488, 383, 145, 62)
+            log(
+                "harvest: go_btn_vn fallback crop (488,383 145x62) avg RGB=(${goAvg.first},${goAvg.second},${goAvg.third})" +
+                    " greenDominance=${goAvg.second - (goAvg.first + goAvg.third) / 2}"
+            )
+            cropSave(panel0, tplDir, "go_btn_vn.png", 488, 383, 145, 62)
+        }
         cropTitles(panel0, 0, titlesDir, log, record)
         if (!claimSaved) {
             claimSaved = detectGoldClaim(panel0, tplDir, log, goldCropper) != null
@@ -297,7 +305,7 @@ class AntAutoScanActivity : Activity() {
 
     /**
      * Row-title raw material from one panel frame: crops of x 50..485,
-     * every 131 px starting at y=395, height 44, while the crop fits above
+     * every 131 px starting at y=420, height 44, while the crop fits above
      * y=1560. Each written file is logged and passed to [record] for the
      * caller's harvest summary.
      */
@@ -392,6 +400,84 @@ class AntAutoScanActivity : Activity() {
         return cropper(src, tplDir, "claim_btn_vn.png", bandX - 5, bandTop - 5, 150, 55)
     }
 
+    /**
+     * Structural green "Tới" (Go) detection on panel_00: scans the button
+     * column ROI (x 470..660, y 330..frame bottom) for horizontal bands of
+     * bright-green rows — a row counts as a button row when >= 55% of the
+     * pixels sampled in x 480..640 match the green HSV range, and a band
+     * >= 24 px tall is a button (panel_00 shows ~8-9). The FIRST band is
+     * cropped via [cropper] as go_btn_vn.png with a 3 px margin, its
+     * x-extent taken from the leftmost/rightmost green pixel on the band's
+     * middle row. Returns the file, or null when no band qualifies.
+     */
+    private fun detectGreenGo(
+        src: Bitmap,
+        tplDir: File,
+        log: (String) -> Unit,
+        cropper: (Bitmap, File, String, Int, Int, Int, Int) -> File?
+    ): File? {
+        val roiX0 = GREEN_ROI_X0
+        val roiX1 = minOf(GREEN_ROI_X1, src.width)
+        val sampleX0 = GREEN_SAMPLE_X0
+        val sampleX1 = minOf(GREEN_SAMPLE_X1, src.width)
+        val y0 = GREEN_ROI_Y0
+        val y1 = src.height
+        if (sampleX1 - sampleX0 < 100 || y1 - y0 < GREEN_BAND_MIN_PX) return null
+        val rowW = sampleX1 - sampleX0
+        val rowPx = IntArray(rowW)
+        val bands = ArrayList<Pair<Int, Int>>() // (top, height)
+        var runStart = -1
+        var y = y0
+        while (y < y1) {
+            src.getPixels(rowPx, 0, rowW, sampleX0, y, rowW, 1)
+            var match = 0
+            for (p in rowPx) if (AutoVision.hsvMatches(p, GREEN_HSV_LO, GREEN_HSV_HI)) match++
+            val isButtonRow = match.toFloat() / rowW >= GREEN_ROW_RATIO
+            if (isButtonRow) {
+                if (runStart < 0) runStart = y
+            } else {
+                if (runStart >= 0 && y - runStart >= GREEN_BAND_MIN_PX) {
+                    bands.add(Pair(runStart, y - runStart))
+                }
+                runStart = -1
+            }
+            y += GREEN_ROW_STEP
+        }
+        if (runStart >= 0 && y1 - runStart >= GREEN_BAND_MIN_PX) {
+            bands.add(Pair(runStart, y1 - runStart))
+        }
+        log("harvest: green go-button scan found ${bands.size} band(s) in ROI x $roiX0..$roiX1 y $y0..$y1")
+        if (bands.isEmpty()) return null
+        val bandTop = bands[0].first
+        val bandHeight = bands[0].second
+        // X-extent from the band's middle row over the full scan column.
+        val midY = (bandTop + bandHeight / 2).coerceAtMost(src.height - 1)
+        val midW = roiX1 - roiX0
+        val midPx = IntArray(midW)
+        src.getPixels(midPx, 0, midW, roiX0, midY, midW, 1)
+        var left = -1
+        var right = -1
+        for (i in midPx.indices) {
+            if (AutoVision.hsvMatches(midPx[i], GREEN_HSV_LO, GREEN_HSV_HI)) {
+                if (left < 0) left = roiX0 + i
+                right = roiX0 + i
+            }
+        }
+        if (left < 0) {
+            log("harvest: green band top=$bandTop height=$bandHeight but no green pixel on its middle row — no crop")
+            return null
+        }
+        val cropX = left - GREEN_CROP_MARGIN
+        val cropY = bandTop - GREEN_CROP_MARGIN
+        val cropW = (right - left + 1) + 2 * GREEN_CROP_MARGIN
+        val cropH = bandHeight + 2 * GREEN_CROP_MARGIN
+        log(
+            "harvest: green go bands=${bands.size} first bounds=($left,$bandTop ${(right - left + 1)}x$bandHeight)" +
+                " — cropping go_btn_vn.png at ($cropX,$cropY ${cropW}x$cropH) (3px margin)"
+        )
+        return cropper(src, tplDir, "go_btn_vn.png", cropX, cropY, cropW, cropH)
+    }
+
     /** Mean RGB of a rect (diagnostics for the fixed Go-button crop). */
     private fun avgColor(bmp: Bitmap, x: Int, y: Int, w: Int, h: Int): Triple<Int, Int, Int> {
         val cx = x.coerceIn(0, maxOf(0, bmp.width - 1))
@@ -445,7 +531,7 @@ class AntAutoScanActivity : Activity() {
         // Row-title crop grid (720x1600 frame measurements).
         private const val TITLE_X = 50
         private const val TITLE_W = 435
-        private const val TITLE_FIRST_Y = 395
+        private const val TITLE_FIRST_Y = 420
         private const val TITLE_H = 44
         private const val TITLE_PITCH = 131
         private const val TITLE_MAX_BOTTOM = 1560
@@ -461,5 +547,21 @@ class AntAutoScanActivity : Activity() {
         private const val GOLD_BAND_MIN_PX = 24
         private val GOLD_HSV_LO = floatArrayOf(15f, 100f, 120f)
         private val GOLD_HSV_HI = floatArrayOf(35f, 255f, 255f)
+
+        // Green Go band scan (button column ROI + HSV green range,
+        // OpenCV scale H 0..179 / S,V 0..255; the button is a saturated
+        // green gradient). Rows are sampled every 2 px over x 480..640;
+        // a band >= 24 px tall is a button.
+        private const val GREEN_ROI_X0 = 470
+        private const val GREEN_ROI_X1 = 660
+        private const val GREEN_SAMPLE_X0 = 480
+        private const val GREEN_SAMPLE_X1 = 640
+        private const val GREEN_ROI_Y0 = 330
+        private const val GREEN_ROW_STEP = 2
+        private const val GREEN_ROW_RATIO = 0.55f
+        private const val GREEN_BAND_MIN_PX = 24
+        private const val GREEN_CROP_MARGIN = 3
+        private val GREEN_HSV_LO = floatArrayOf(35f, 80f, 80f)
+        private val GREEN_HSV_HI = floatArrayOf(85f, 255f, 255f)
     }
 }
