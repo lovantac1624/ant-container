@@ -186,7 +186,7 @@ class AntAutoSpikeActivity : Activity() {
             return
         }
         // Re-check the interlock immediately before touching the bridge.
-        if (AutoOwnerGate.isRegionLive(REGION_ID) || AutoOwnerGate.areRegionsSuspended()) {
+        if (AutoOwnerGate.isCustomerConnected(REGION_ID) || AutoOwnerGate.areRegionsSuspended()) {
             log("tap REFUSED: interlock closed after capture")
             return
         }
