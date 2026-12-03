@@ -52,9 +52,14 @@ class AntAutoSpikeActivity : Activity() {
             log("spike start region=$REGION_ID tap=($tapX,$tapY)")
 
             // Interlock (design 5.3): never run on a region a buyer is
-            // controlling, and never while regions are suspended.
-            if (AutoOwnerGate.isRegionLive(REGION_ID)) {
-                log("REFUSED: Web Control session is live on region $REGION_ID")
+            // actually controlling, and never while regions are suspended.
+            // A merely published standing session does not block.
+            log(
+                "gate regionLive=${AutoOwnerGate.isRegionLive(REGION_ID)}" +
+                    " customerConnected=${AutoOwnerGate.isCustomerConnected(REGION_ID)}"
+            )
+            if (AutoOwnerGate.isCustomerConnected(REGION_ID)) {
+                log("REFUSED: a Web Control customer is controlling region $REGION_ID")
                 return
             }
             if (AutoOwnerGate.areRegionsSuspended()) {

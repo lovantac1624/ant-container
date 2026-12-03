@@ -17,6 +17,19 @@ public final class AutoOwnerGate {
         return WebControlSessions.isLive(regionId);
     }
 
+    /**
+     * True while a customer is actually attached to the region's Web
+     * Control session and able to send input. This — not mere session
+     * existence — is the auto interlock: standing sessions are always
+     * published on host machines, so gating on existence would block the
+     * auto forever, while a region with a buyer attached must never be
+     * touched.
+     */
+    public static boolean isCustomerConnected(int regionId) {
+        WebControlSession session = WebControlSessions.get(regionId);
+        return session != null && !session.finished && session.isControllerAttached();
+    }
+
     /** True while a backup/restore has all regions suspended. */
     public static boolean areRegionsSuspended() {
         return DataBackupManager.areRegionsSuspended();

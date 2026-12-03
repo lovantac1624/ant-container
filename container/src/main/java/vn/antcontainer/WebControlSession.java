@@ -1019,6 +1019,15 @@ final class WebControlSession {
         }
     }
 
+    /**
+     * True while a Web Control customer is actually attached and able to
+     * send input. A standing session that is merely published (no buyer
+     * connected) reports false. Read by the owner build's auto gate.
+     */
+    boolean isControllerAttached() {
+        return inputEnabled;
+    }
+
     private void setInputEnabled(boolean enabled) {
         if (inputEnabled != enabled) {
             inputEnabled = enabled;
