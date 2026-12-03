@@ -21,6 +21,27 @@ android {
         // ABI Filter: Only 'arm64-v8a' is targeted — see docs/adr/0002-arm64-v8a-single-abi.md
         ndk { abiFilters 'arm64-v8a' }
     }
+    // Build editions. 'customer' is the build sold to buyers and must never
+    // contain the in-app auto: it has no owner sources and no native build.
+    // 'owner' is the private host build: it alone compiles src/owner (auto
+    // spike + the vision core lifted from AutoMate) and builds
+    // libautomate_vision.so from src/owner/cpp. Neither flavor overrides the
+    // applicationId, so the owner build installs over the existing host app
+    // without losing region data.
+    flavorDimensions 'edition'
+    productFlavors {
+        customer {
+            dimension 'edition'
+        }
+        owner {
+            dimension 'edition'
+            externalNativeBuild {
+                cmake {
+                    path = file('src/owner/cpp/CMakeLists.txt')
+                }
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled true

@@ -4,14 +4,68 @@ This source set belongs to the private `owner` build flavor (see the design
 doc `~/workspace/blackbox-auto/DESIGN.md` in Muse's workspace). The customer
 build must never contain this code.
 
-## Status: staged, NOT wired yet
+## Status: wired (M0) — flavors + spike, code not yet build-verified
 
-- The `owner` product flavor does not exist in `container/build.gradle` yet
-  (milestone M0). Until it is added, Gradle ignores this directory entirely —
-  the current customer build is unaffected by these files.
-- The native library is not built yet: M0/M1 must add an
-  `externalNativeBuild` block for the owner flavor pointing at
-  `src/owner/cpp/CMakeLists.txt` (builds `libautomate_vision.so`).
+- `container/build.gradle` now declares flavor dimension `edition` with
+  `customer` and `owner` flavors. Neither overrides the applicationId
+  (`vn.antcontainer.experimental`), so the owner build installs over the
+  existing host app. Only the `owner` flavor has an `externalNativeBuild`
+  (cmake → `src/owner/cpp/CMakeLists.txt`, builds `libautomate_vision.so`)
+  and compiles this source set; the customer build contains none of it.
+- Per Joshua's rule these changes were committed **without running a
+  build**. The first owner build must confirm: the flavor DSL and the
+  flavor-level cmake wiring compile, `libautomate_vision.so` is produced
+  for arm64-v8a, the owner APK installs over the current host app, and a
+  customer APK contains no `vn.antcontainer.auto` / `hieu9779.automate`
+  classes and no `libautomate_vision.so`.
+- Known follow-up: the `jacocoTestReport` task in `container/build.gradle`
+  still references the pre-flavor task name `testDebugUnitTest` (now
+  `testCustomerDebugUnitTest` / `testOwnerDebugUnitTest`); it only matters
+  when that report task is invoked and was left untouched in M0.
+
+## M0 spike — build, install, run (host phone)
+
+The spike (`vn.antcontainer.auto.AntAutoSpikeActivity`, declared in
+`src/owner/AndroidManifest.xml`) proves the frame/input bridge on
+**region 1 only**, without altering the game: interlock check → one frame
+capture → NativeVision self-test (center crop of the frame matched against
+the frame itself) → optionally one tap at explicitly passed coordinates.
+
+1. Build the owner variant (release matches the host's installed build):
+   `./gradlew :container:assembleOwnerRelease`
+   (customer check: `./gradlew :container:assembleCustomerRelease`)
+2. Install over the existing app (same applicationId + signing, data kept):
+   `adb install -r container/build/outputs/apk/owner/release/container-owner-release.apk`
+   (confirm the exact APK file name on disk after the first build.)
+3. On the phone, start region 1 and open the game as usual. If region 1 is
+   a non-shell session, its screen must be presented (fullscreen or
+   overlay) for capture/input; shell-backed sessions work headless. Make
+   sure no Web Control session is live on region 1 — the spike refuses to
+   run while one is.
+4. Trigger the spike (capture + vision self-test only):
+   `adb shell am start -n vn.antcontainer.experimental/vn.antcontainer.auto.AntAutoSpikeActivity`
+5. Optional single tap at a **verified-safe** pixel point of the captured
+   frame (watch the phone while doing this):
+   `adb shell am start -n vn.antcontainer.experimental/vn.antcontainer.auto.AntAutoSpikeActivity --ei tap_x 360 --ei tap_y 640`
+6. Watch results: `adb logcat -s AntAutoSpike` — the same summary is also
+   recorded via `LaunchDiagnostics` (lines starting `AntAutoSpike:`).
+
+Success looks like (logcat, tag `AntAutoSpike`):
+
+- `session displayId=… size=… shellBacked=…` — answers which session type
+  Machine 1 uses.
+- `capture size=WxH` then `capture ok attempts=1 latencyMs=…` — the real
+  capture resolution (templates must be harvested at exactly this size)
+  and the per-step latency.
+- `vision nativeLoaded=true` and `vision selftest PASS confidence≈1.0
+  at=(x,y) expected=(x,y)` — the lifted C engine works in-app.
+- With tap extras: `tap sent=true completed=true … roundTripMs=…`.
+
+Safety: region 1 only; refuses when `WebControlSessions.isLive(1)` or a
+backup/restore suspension is active (via `vn.antcontainer.AutoOwnerGate`,
+an owner-only bridge to those package-private guards); no tap unless both
+`tap_x` and `tap_y` extras are supplied; interlock is re-checked
+immediately before the tap.
 
 ## Vision core — lifted from AutoMate (Joshua's G:\AutoMate, :core-detection)
 
@@ -41,7 +95,10 @@ instead), `capture/ScreenCaptureRegistry` (frames come from
 
 ## Next steps (design milestones)
 
-- M0: add `customer`/`owner` flavors; owner keeps the current applicationId;
-  verify a customer APK contains none of these classes; wire the native build.
+- M0 (done in code, pending live verification): flavors + native wiring +
+  spike above. Live pass = build owner, install over the host app, run the
+  spike on region 1 (20 consecutive on-target taps is the design's full M0
+  bar; the spike supports one tap per launch), and inspect a customer APK
+  for auto classes.
 - M1: feed `TemplateMatchingEngine` from `WebControlDisplay.capture(regionId)`
   and drive `VirtualDisplayTouchBridge` from match results (read-only first).
