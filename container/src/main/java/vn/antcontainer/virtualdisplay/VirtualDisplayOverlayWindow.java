@@ -18,6 +18,7 @@ import com.xepgach.VirtualDisplayXepGachController;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -94,12 +95,21 @@ public class VirtualDisplayOverlayWindow {
     private boolean keyFocusGranted = false;
     // True while the AutoMate variable panel hosted inside this
     // window holds a focus loan: the panel's text fields need a
-    // focusable window to open the soft keyboard. A sibling loan to
+    // focusable window (with a soft-input mode that asks the IME to
+    // show) to open the soft keyboard. A sibling loan to
     // keyFocusGranted, driven by the execution overlay through the
     // AutoMate controller (grant on panel expand, revoke on collapse /
-    // run end); the flag is restored on revoke unless another loan
-    // (key focus, inline IME) currently owns the window's focus.
+    // run end); the loan engages in maximized windows too and is
+    // re-applied after window-mode transitions that rewrite the
+    // window params wholesale. On revoke the flag and the saved
+    // softInputMode are restored unless another loan (key focus,
+    // inline IME) currently owns the window's focus. The param
+    // decisions live in PanelFocusLoanPolicy.
     private boolean panelFocusGranted = false;
+    // The window's softInputMode captured when the panel loan was
+    // granted, restored verbatim on revoke (PanelFocusLoanPolicy
+    // .NO_SAVED_SOFT_INPUT_MODE while no loan is active).
+    private int panelFocusSavedSoftInputMode = PanelFocusLoanPolicy.NO_SAVED_SOFT_INPUT_MODE;
     private boolean inlineSyncedViaBridge = false;
     private long inlineKeyboardOpenedAtMs = 0L;
     private boolean isReordering = false;
@@ -936,11 +946,14 @@ public class VirtualDisplayOverlayWindow {
     // hosted inside this window asks for a focusable window while its
     // variable panel (with text fields) is presented, and hands the
     // loan back when the panel collapses or the run's control is
-    // dismissed. Same loan pattern as grantKeyFocus/releaseKeyFocus —
-    // the windowed window's FLAG_NOT_FOCUSABLE is cleared for the
-    // duration and restored on revoke, unless another loan (key focus
-    // or the inline IME) owns the window's focus at that moment.
-    // Maximized windows are focusable already and stay untouched.
+    // dismissed. Same loan pattern as grantKeyFocus/releaseKeyFocus,
+    // extended by PanelFocusLoanPolicy: the loan clears
+    // FLAG_NOT_FOCUSABLE and applies a show-the-keyboard softInputMode
+    // in EVERY window mode (a maximized window's baseline is
+    // focusable, but without the softInputMode half of the loan the
+    // IME still never showed there), and both halves are restored on
+    // revoke unless another loan (key focus or the inline IME) owns
+    // the window's focus at that moment.
     public void setAutoMatePanelFocusNeeded(boolean needed) {
         if (needed) {
             grantPanelFocus();
@@ -954,42 +967,105 @@ public class VirtualDisplayOverlayWindow {
             return;
         }
         panelFocusGranted = true;
+        applyPanelFocusLoan();
+        WindowManager.LayoutParams lp = windowState.windowParams;
         LaunchDiagnostics.record(
-                "AutoMateVD window focus granted for variable panel: region=" + regionId);
-        if (windowState.isMaximized || inlineKeyboardActive) {
-            return;
-        }
+                "AutoMateVD window focus granted for variable panel: region=" + regionId
+                        + "; maximized=" + windowState.isMaximized
+                        + "; softInputMode=" + (lp != null ? lp.softInputMode : -1));
+    }
+
+    // Applies (or re-applies) the panel loan's window-param effects:
+    // focusable flags plus the loan's softInputMode, remembering the
+    // pre-grant softInputMode the first time only. Used by the grant
+    // itself and re-run after window-mode transitions (see
+    // reapplyPanelFocusLoanAfterModeChange).
+    private void applyPanelFocusLoan() {
         WindowManager.LayoutParams lp = windowState.windowParams;
         if (lp == null) {
             return;
         }
+        if (inlineKeyboardActive) {
+            // The inline IME owns the window's focus and IME mode
+            // right now; the loan's need stays recorded
+            // (panelFocusGranted) and its flag half is preserved by
+            // closeInlineKeyboard's panelFocusGranted guard, so the
+            // panel takes over when the inline keyboard closes.
+            return;
+        }
+        panelFocusSavedSoftInputMode = PanelFocusLoanPolicy.savedSoftInputOnGrant(
+                panelFocusSavedSoftInputMode, lp.softInputMode);
+        lp.flags = PanelFocusLoanPolicy.flagsWithLoan(lp.flags);
+        lp.softInputMode = PanelFocusLoanPolicy.GRANT_SOFT_INPUT_MODE;
         // Note: rootLayout may still be null / detached here — the
         // controller is created inside buildLayout(), before the
         // window is added, and the registry replays an already-open
         // panel's need at that moment. The params object is the very
-        // one createAndAttach passes to addView, so mutating its
-        // flags is enough for the window to come up focusable; only
-        // the live-update calls below need an attached root.
-        boolean attached = rootLayout != null && rootLayout.isAttachedToWindow();
-        if ((lp.flags & WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) == 0) {
-            // Another loan (key focus) already keeps the window
-            // focusable; the panel simply shares it.
-            if (attached) {
-                rootLayout.requestFocus();
-            }
-            return;
-        }
-        lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
-        if (!attached) {
+        // one createAndAttach passes to addView, so mutating it above
+        // is enough for the window to come up with the loan applied;
+        // only the live-update calls below need an attached root.
+        if (rootLayout == null || !rootLayout.isAttachedToWindow()) {
             return;
         }
         try {
             windowManager.updateViewLayout(rootLayout, lp);
-            rootLayout.requestFocus();
         } catch (Throwable t) {
             LaunchDiagnostics.record("AutoMateVD window focus grant failed: region="
                     + regionId + " (" + t.getClass().getSimpleName() + ")");
+            return;
         }
+        // If a panel field already holds view focus (the panel
+        // composed — and may have been tapped — before the loan
+        // landed), its input connection was created while this window
+        // could not take the IME, and nothing would ever re-trigger
+        // it: restart the input against the now-focusable window so
+        // the keyboard appears without a second tap. Otherwise just
+        // take window focus as before; a later first tap on a field
+        // starts input through the normal connection.
+        View focused = rootLayout.findFocus();
+        if (focused != null && focused != rootLayout) {
+            final View target = focused;
+            rootLayout.post(() -> restartInputOnPanelField(target));
+        } else {
+            rootLayout.requestFocus();
+        }
+    }
+
+    private void restartInputOnPanelField(View field) {
+        if (!panelFocusGranted || field == null || !field.isAttachedToWindow()) {
+            return;
+        }
+        try {
+            InputMethodManager imm = (InputMethodManager)
+                    context.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm == null) {
+                return;
+            }
+            imm.restartInput(field);
+            imm.showSoftInput(field, 0);
+        } catch (Throwable t) {
+            LaunchDiagnostics.recordThrottled(
+                    "vd_panel_ime_restart_" + regionId,
+                    "AutoMateVD variable panel input restart failed: region=" + regionId
+                            + " (" + t.getClass().getSimpleName() + ")",
+                    10_000L);
+        }
+    }
+
+    // Window-mode transitions (maximize / un-maximize in
+    // toggleMaximize, restore from minimized in doRestore) rewrite
+    // windowParams.flags wholesale in VirtualDisplayWindowState,
+    // which would silently drop the panel loan's half of the params
+    // (an un-maximize puts FLAG_NOT_FOCUSABLE back). While a focus
+    // need is recorded for this window — panelFocusGranted mirrors the
+    // registry's per-region need as delivered by the controller —
+    // re-apply the loan on top of the rewritten params so it survives
+    // mode changes in both directions.
+    private void reapplyPanelFocusLoanAfterModeChange() {
+        if (!panelFocusGranted) {
+            return;
+        }
+        applyPanelFocusLoan();
     }
 
     private void revokePanelFocus() {
@@ -999,19 +1075,28 @@ public class VirtualDisplayOverlayWindow {
         panelFocusGranted = false;
         LaunchDiagnostics.record(
                 "AutoMateVD window focus revoked for variable panel: region=" + regionId);
-        if (windowState.isMaximized || inlineKeyboardActive || keyFocusGranted) {
-            // Another loan still owns the window's focus (or the
-            // window needs none); the pre-grant flag state is whatever
-            // that loan dictates, so there is nothing to restore.
-            return;
-        }
         WindowManager.LayoutParams lp = windowState.windowParams;
+        int savedSoftInputMode = panelFocusSavedSoftInputMode;
+        panelFocusSavedSoftInputMode = PanelFocusLoanPolicy.NO_SAVED_SOFT_INPUT_MODE;
         if (lp == null) {
             return;
         }
-        // Restore exactly the pre-grant state: a windowed window sits
-        // at FLAG_NOT_FOCUSABLE whenever no loan is active.
-        lp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        // Restore the pre-grant state for the window's CURRENT mode:
+        // a windowed window sits at FLAG_NOT_FOCUSABLE whenever no
+        // loan is active, a maximized window's baseline is focusable,
+        // and while another loan owns the focus the flags are that
+        // loan's business entirely.
+        boolean otherLoanOwnsFocus = inlineKeyboardActive || keyFocusGranted;
+        lp.flags = PanelFocusLoanPolicy.flagsWithoutLoan(
+                lp.flags, windowState.isMaximized, otherLoanOwnsFocus);
+        if (!inlineKeyboardActive
+                && savedSoftInputMode != PanelFocusLoanPolicy.NO_SAVED_SOFT_INPUT_MODE) {
+            // Restore the pre-grant IME mode. While the inline IME is
+            // active it owns the mode (and never restores one itself),
+            // so the saved value is dropped rather than applied over
+            // the live inline session.
+            lp.softInputMode = savedSoftInputMode;
+        }
         if (rootLayout == null || !rootLayout.isAttachedToWindow()) {
             return;
         }
@@ -1143,6 +1228,9 @@ public class VirtualDisplayOverlayWindow {
     public void toggleMaximize() {
         closeInlineKeyboard();
         windowState.toggleMaximize(rootLayout, rootBg, headerView, btnMaximize, resizeHandle);
+        // The transition rewrote the window params wholesale; put the
+        // AutoMate panel's focus loan back on top if one is active.
+        reapplyPanelFocusLoanAfterModeChange();
         vn.antcontainer.MainActivity activity = vn.antcontainer.MainActivity.getCurrentActivity();
         if (activity != null && !activity.isFinishing() && !activity.isDestroyed()) {
             if (windowState.isMaximized) {
@@ -1240,6 +1328,10 @@ public class VirtualDisplayOverlayWindow {
 
     public void doRestore() {
         if (windowState.restore(rootLayout, this::bringToFront)) {
+            // Restore rewrote the window params wholesale (and the
+            // minimized state had masked the loan with NOT_FOCUSABLE);
+            // re-apply the AutoMate panel's focus loan if one is active.
+            reapplyPanelFocusLoanAfterModeChange();
             sessionController.setPreviewPaused(false);
             sessionController.ensureTouchBridgeConnected();
             vn.antcontainer.RegionMemoryOptimizer.onRegionVisible(context, regionId);
