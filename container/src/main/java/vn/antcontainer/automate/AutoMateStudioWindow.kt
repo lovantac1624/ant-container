@@ -9,6 +9,9 @@ import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.activity.setViewTreeOnBackPressedDispatcherOwner
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
@@ -35,7 +38,13 @@ import vn.antcontainer.LaunchDiagnostics
  * service, no assignment step).
  *
  * Compose hosting outside an activity needs the androidx view-tree
- * owners installed manually — see [StudioWindowOwners]. The owners are
+ * owners installed manually — see [StudioWindowOwners]. The owners —
+ * lifecycle, view-model store, saved state AND the back-press
+ * dispatcher owner (navigation-compose's NavHost hard-requires
+ * LocalOnBackPressedDispatcherOwner, which a ComponentActivity normally
+ * supplies; the content additionally gets that local from an explicit
+ * CompositionLocalProvider in buildRoot, so it never depends on
+ * compose-ui's view-tree plumbing alone) — are
  * installed BOTH on the ComposeView and on the host layout's root view
  * (vdRootLayout / rfRootLayout): when a ComposeView attaches, Compose's
  * window-recomposer lookup (WindowRecomposer.getWindowRecomposer) walks
@@ -77,6 +86,7 @@ class AutoMateStudioWindow(
     private var savedRootLifecycleOwner: Any? = null
     private var savedRootViewModelStoreOwner: Any? = null
     private var savedRootSavedStateOwner: Any? = null
+    private var savedRootBackPressedOwner: Any? = null
 
     fun setContainer(newContainer: FrameLayout?) {
         if (container === newContainer) return
@@ -165,9 +175,11 @@ class AutoMateStudioWindow(
         savedRootLifecycleOwner = rootView.getTag(TAG_LIFECYCLE_OWNER)
         savedRootViewModelStoreOwner = rootView.getTag(TAG_VIEW_MODEL_STORE_OWNER)
         savedRootSavedStateOwner = rootView.getTag(TAG_SAVED_STATE_OWNER)
+        savedRootBackPressedOwner = rootView.getTag(TAG_BACK_PRESSED_DISPATCHER_OWNER)
         rootView.setViewTreeLifecycleOwner(windowOwners)
         rootView.setViewTreeViewModelStoreOwner(windowOwners)
         rootView.setViewTreeSavedStateRegistryOwner(windowOwners)
+        rootView.setViewTreeOnBackPressedDispatcherOwner(windowOwners)
         taggedRoot = rootView
     }
 
@@ -189,9 +201,13 @@ class AutoMateStudioWindow(
         if (rootView.getTag(TAG_SAVED_STATE_OWNER) === windowOwners) {
             rootView.setTag(TAG_SAVED_STATE_OWNER, savedRootSavedStateOwner)
         }
+        if (rootView.getTag(TAG_BACK_PRESSED_DISPATCHER_OWNER) === windowOwners) {
+            rootView.setTag(TAG_BACK_PRESSED_DISPATCHER_OWNER, savedRootBackPressedOwner)
+        }
         savedRootLifecycleOwner = null
         savedRootViewModelStoreOwner = null
         savedRootSavedStateOwner = null
+        savedRootBackPressedOwner = null
     }
 
     private companion object {
@@ -203,6 +219,8 @@ class AutoMateStudioWindow(
             androidx.lifecycle.viewmodel.R.id.view_tree_view_model_store_owner
         val TAG_SAVED_STATE_OWNER: Int =
             androidx.savedstate.R.id.view_tree_saved_state_registry_owner
+        val TAG_BACK_PRESSED_DISPATCHER_OWNER: Int =
+            androidx.activity.R.id.view_tree_on_back_pressed_dispatcher_owner
     }
 
     private fun rootLayoutParams(host: FrameLayout): FrameLayout.LayoutParams {
@@ -228,14 +246,25 @@ class AutoMateStudioWindow(
         composeView.setViewTreeLifecycleOwner(windowOwners)
         composeView.setViewTreeViewModelStoreOwner(windowOwners)
         composeView.setViewTreeSavedStateRegistryOwner(windowOwners)
+        composeView.setViewTreeOnBackPressedDispatcherOwner(windowOwners)
         windowOwners.create()
         composeView.setContent {
-            AutoMateTheme {
-                AutoMateStudioContent(
-                    onExitStudio = onCloseRequested,
-                    pinnedRegionId = regionId,
-                    embedded = true
-                )
+            // NavHost hard-requires LocalOnBackPressedDispatcherOwner and
+            // throws without it. The view-tree tags above SHOULD surface
+            // it through compose-ui's owners plumbing, but the local is
+            // also provided explicitly here so the embedded composition
+            // never depends on that plumbing alone — the value is the
+            // same owners object either way.
+            CompositionLocalProvider(
+                LocalOnBackPressedDispatcherOwner provides windowOwners
+            ) {
+                AutoMateTheme {
+                    AutoMateStudioContent(
+                        onExitStudio = onCloseRequested,
+                        pinnedRegionId = regionId,
+                        embedded = true
+                    )
+                }
             }
         }
 
