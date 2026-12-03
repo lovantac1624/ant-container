@@ -3,6 +3,7 @@ package vn.antcontainer.automate
 import android.content.Context
 import hieu9779.automate.core.domain.executor.MacroEngine
 import hieu9779.automate.core.domain.executor.RegionCoroutineContext
+import hieu9779.automate.core.domain.model.ExecutionState
 import hieu9779.automate.feature.execution.engine.MacroExecutionEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -43,8 +44,12 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Interlock: a region with a live Web Control customer session is SKIPPED.
  *
- * Note: this runner is headless — the legacy ExecutionOverlayService UI
- * (single floating control panel) still serves single-region runs only.
+ * Runs are headless at the engine level (no system overlay). The user
+ * controls them from the in-window AutoMate Studio (AutoMateStudioWindow,
+ * driven via VirtualDisplayAutoMateController), whose Run flow starts
+ * instances here directly and whose pause/resume/stop act on the region's
+ * instance. The legacy ExecutionOverlayService UI still serves the
+ * activity Studio's single-run path only.
  */
 object AutoMateMultiRunner {
 
@@ -201,6 +206,53 @@ object AutoMateMultiRunner {
         }
     }
 
+    /**
+     * Requests a pause of ONE region's running instance (no-op returning
+     * false when the region has no live RUNNING instance). The request is
+     * delegated to the region's engine, which pauses at its next action
+     * checkpoint; the published status flips to PAUSED only when the
+     * engine's own execution state confirms it (see the state sync in
+     * [launchInstance]) — so the UI can never claim "paused" while the
+     * engine is still tapping.
+     */
+    fun pause(regionId: Int): Boolean {
+        val engine = engines[regionId] ?: return false
+        if (registry.statusOf(regionId)?.state != AutoMateInstanceRegistry.State.RUNNING) {
+            return false
+        }
+        return try {
+            engine.pause()
+            Timber.i("AutoMateMultiRunner: region=$regionId pause requested")
+            true
+        } catch (t: Throwable) {
+            Timber.w(t, "AutoMateMultiRunner: engine pause failed region=$regionId")
+            false
+        }
+    }
+
+    /**
+     * Resumes ONE region's paused instance (no-op returning false when the
+     * region is not PAUSED). The published status flips back to RUNNING
+     * when the engine leaves its pause checkpoint.
+     */
+    fun resume(regionId: Int): Boolean {
+        val engine = engines[regionId] ?: return false
+        if (registry.statusOf(regionId)?.state != AutoMateInstanceRegistry.State.PAUSED) {
+            return false
+        }
+        return try {
+            engine.resume()
+            Timber.i("AutoMateMultiRunner: region=$regionId resume requested")
+            true
+        } catch (t: Throwable) {
+            Timber.w(t, "AutoMateMultiRunner: engine resume failed region=$regionId")
+            false
+        }
+    }
+
+    fun isPaused(regionId: Int): Boolean =
+        registry.statusOf(regionId)?.state == AutoMateInstanceRegistry.State.PAUSED
+
     /** Stops ONE region's instance; other regions keep running. */
     fun stop(regionId: Int) {
         val was = registry.requestStop(regionId)
@@ -244,6 +296,20 @@ object AutoMateMultiRunner {
                 registry.finish(regionId, state, detail)
             }
         }
+        // Same identity guard for pause sync: a replaced run's engine must
+        // not flip the NEW run's published status.
+        fun syncPauseIfMine(paused: Boolean) {
+            val current = registry.statusOf(regionId)
+            if (current == null || current.macroId != macroId || current.startedAtMs != runStamp) {
+                return
+            }
+            val changed = if (paused) {
+                registry.markPaused(regionId)
+            } else {
+                registry.markResumed(regionId)
+            }
+            if (changed) publish()
+        }
         VirtualDisplayTargetManager.acquireCaptureForRegion(regionId)
         val jobHolder = arrayOfNulls<Job>(1)
         val job = scope.launch(RegionCoroutineContext(regionId)) {
@@ -251,6 +317,7 @@ object AutoMateMultiRunner {
                 if (staggerMs > 0) delay(staggerMs)
                 Timber.i("AutoMateMultiRunner: starting macro=$macroId region=$regionId")
                 val watchdog = launchSessionWatchdog(regionId)
+                val pauseSync = launchPauseStateSync(engine) { syncPauseIfMine(it) }
                 try {
                     val result = engine.executeMacro(macroId)
                     val state = if (result.success) {
@@ -265,6 +332,7 @@ object AutoMateMultiRunner {
                     )
                 } finally {
                     watchdog.cancel()
+                    pauseSync.cancel()
                 }
             } catch (e: CancellationException) {
                 finishIfMine(AutoMateInstanceRegistry.State.STOPPED, "Đã dừng")
@@ -286,6 +354,33 @@ object AutoMateMultiRunner {
         }
         jobHolder[0] = job
         jobs[regionId] = job
+    }
+
+    /**
+     * Mirrors the engine's own pause state into the registry: the engine is
+     * the source of truth (it pauses at action checkpoints, and its pause()
+     * is a no-op outside the Running state), so PAUSED is published only
+     * when the engine actually reports [ExecutionState.Paused], and RUNNING
+     * is restored when it reports [ExecutionState.Running] again. Other
+     * states (Idle, LoopDelaying, terminal) leave the pause flag untouched;
+     * terminal bookkeeping belongs to the executeMacro result path.
+     */
+    private fun CoroutineScope.launchPauseStateSync(
+        engine: MacroEngine,
+        sync: (Boolean) -> Unit
+    ): Job = launch {
+        var lastPaused: Boolean? = null
+        engine.executionState.collect { state ->
+            val paused = when (state) {
+                is ExecutionState.Paused -> true
+                is ExecutionState.Running -> false
+                else -> null
+            }
+            if (paused != null && paused != lastPaused) {
+                lastPaused = paused
+                sync(paused)
+            }
+        }
     }
 
     /**

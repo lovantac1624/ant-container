@@ -282,13 +282,19 @@ private fun TargetDisplayBar(
 private fun PinnedTargetBar(
     regionId: Int,
     regionInfo: VirtualDisplayTargetManager.TargetRegionInfo?,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    embedded: Boolean = false
 ) {
     Surface(
         tonalElevation = 2.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
+        modifier = if (embedded) {
+            // Inside a VD window there is no status bar to inset from.
+            Modifier.fillMaxWidth()
+        } else {
+            Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+        }
     ) {
         Row(
             modifier = Modifier
@@ -343,6 +349,8 @@ private fun MultiInstanceBar(
     onRunAll: () -> Unit,
     onStopAll: () -> Unit,
     onStopRegion: (Int) -> Unit,
+    onPauseRegion: (Int) -> Unit,
+    onResumeRegion: (Int) -> Unit,
     pinnedRegionId: Int? = null
 ) {
     // In a pinned session the bar speaks for the pinned machine only: the
@@ -368,6 +376,20 @@ private fun MultiInstanceBar(
                             Text("Chạy máy này")
                         }
                     }
+                    // Pause/resume for THIS machine's live instance (the
+                    // execution controls of the in-window Studio): they act
+                    // on the region's MultiRunner instance directly.
+                    val selectedStatus = statuses[selectedRegionId]
+                    if (selectedStatus?.state == AutoMateInstanceRegistry.State.RUNNING) {
+                        TextButton(onClick = { onPauseRegion(selectedRegionId) }) {
+                            Text("⏸ Tạm dừng")
+                        }
+                    }
+                    if (selectedStatus?.state == AutoMateInstanceRegistry.State.PAUSED) {
+                        TextButton(onClick = { onResumeRegion(selectedRegionId) }) {
+                            Text("▶ Tiếp tục")
+                        }
+                    }
                 }
             }
             if (pinnedRegionId == null) {
@@ -377,7 +399,8 @@ private fun MultiInstanceBar(
                     }
                     if (statuses.values.any {
                             it.state == AutoMateInstanceRegistry.State.RUNNING ||
-                                it.state == AutoMateInstanceRegistry.State.QUEUED
+                                it.state == AutoMateInstanceRegistry.State.QUEUED ||
+                                it.state == AutoMateInstanceRegistry.State.PAUSED
                         }
                     ) {
                         TextButton(onClick = onStopAll) {
@@ -397,7 +420,8 @@ private fun MultiInstanceBar(
                 ) {
                     visibleStatuses.entries.sortedBy { it.key }.forEach { (regionId, status) ->
                         val active = status.state == AutoMateInstanceRegistry.State.RUNNING ||
-                            status.state == AutoMateInstanceRegistry.State.QUEUED
+                            status.state == AutoMateInstanceRegistry.State.QUEUED ||
+                            status.state == AutoMateInstanceRegistry.State.PAUSED
                         FilterChip(
                             selected = status.state == AutoMateInstanceRegistry.State.RUNNING,
                             onClick = { if (active) onStopRegion(regionId) },
@@ -416,10 +440,23 @@ private fun MultiInstanceBar(
     }
 }
 
+/**
+ * The full Studio UI. Rendered full-screen by [AutoMateStudioActivity],
+ * and — with [embedded] = true — inside a machine's Virtual Display
+ * window by [AutoMateStudioWindow]. Embedded sessions are always pinned
+ * to their window's region and differ from the activity session in three
+ * ways: (1) there is no ActivityResultRegistryOwner in the window hosts,
+ * so the media-projection launcher is not registered (embedded runs
+ * always resolve the VD target directly and never need it); (2) Run
+ * starts the region's [AutoMateMultiRunner] instance directly instead of
+ * the legacy ExecutionOverlayService; (3) the host surface is never
+ * moved to back — the Studio window simply closes on a successful run.
+ */
 @Composable
-private fun AutoMateStudioContent(
+internal fun AutoMateStudioContent(
     onExitStudio: () -> Unit,
-    pinnedRegionId: Int? = null
+    pinnedRegionId: Int? = null,
+    embedded: Boolean = false
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -461,13 +498,11 @@ private fun AutoMateStudioContent(
         loadMacros()
     }
 
-    val mediaProjectionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
+    fun handleProjectionResult(resultCode: Int, data: Intent?) {
         val pending = pendingAction
         pendingAction = null
-        if (result.resultCode == Activity.RESULT_OK && result.data != null && pending != null) {
-            ScreenCaptureManager.startCapture(context, result.resultCode, result.data)
+        if (resultCode == Activity.RESULT_OK && data != null && pending != null) {
+            ScreenCaptureManager.startCapture(context, resultCode, data)
             when {
                 pending.macroId != null -> {
                     if (pending.groupThreshold != null || pending.sourceWidth != null || pending.extraPostDelay > 0) {
@@ -493,6 +528,26 @@ private fun AutoMateStudioContent(
                     activity?.moveTaskToBack(true)
                 }
             }
+        }
+    }
+
+    // The launcher can only be registered when an
+    // ActivityResultRegistryOwner exists — true for the activity session,
+    // false for the in-window (embedded) hosts (a WindowManager overlay /
+    // a plain Activity), where rememberLauncherForActivityResult would
+    // throw during composition. `embedded` is constant for the lifetime
+    // of a given composition, so the conditional call is stable. Embedded
+    // sessions are pinned to a Virtual Display and never reach the
+    // projection flow (their runs resolve the VD target directly); every
+    // use below is additionally guarded so a null launcher is never
+    // dereferenced.
+    val mediaProjectionLauncher = if (embedded) {
+        null
+    } else {
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.StartActivityForResult()
+        ) { result ->
+            handleProjectionResult(result.resultCode, result.data)
         }
     }
 
@@ -532,6 +587,37 @@ private fun AutoMateStudioContent(
         return true
     }
 
+    /**
+     * Embedded (in-window) run: starts [macroId] on the pinned region's
+     * MultiRunner instance directly — no assignment lookup, no overlay
+     * permission, no ExecutionOverlayService. Group-run overrides
+     * (threshold/source size/extra delay) do not apply to runner
+     * instances and are dropped in this mode. On success the Studio
+     * window closes (via onExitStudio) so the user watches the macro run
+     * inside the machine; pause/resume/stop then live in the Studio's
+     * MultiInstanceBar and on the floating 🤖 button's state ring.
+     */
+    fun launchEmbeddedRun(macroId: String) {
+        val regionId = pinnedRegionId ?: return
+        if (!checkLiveVirtualDisplayOrWarn()) {
+            return
+        }
+        if (!checkWebControlInterlockOrWarn()) {
+            return
+        }
+        val started = AutoMateMultiRunner.start(regionId, macroId)
+        if (started) {
+            onExitStudio()
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    message = "Không khởi động được macro trên máy $regionId",
+                    duration = SnackbarDuration.Short
+                )
+            }
+        }
+    }
+
     fun launchWithAccessibilityAndProjection(
         macroId: String,
         groupThreshold: Float? = null,
@@ -539,6 +625,10 @@ private fun AutoMateStudioContent(
         sourceHeight: Int? = null,
         extraPostDelay: Long = 0L
     ) {
+        if (embedded) {
+            launchEmbeddedRun(macroId)
+            return
+        }
         if (!Settings.canDrawOverlays(context)) {
             AutoMateHostBridge.openOverlaySettings(context)
             return
@@ -582,7 +672,7 @@ private fun AutoMateStudioContent(
                 ExecutionOverlayService.start(context, macroId)
             }
             activity?.moveTaskToBack(true)
-        } else if (activity != null) {
+        } else if (activity != null && mediaProjectionLauncher != null) {
             pendingAction = PendingProjectionAction(
                 macroId = macroId,
                 groupThreshold = groupThreshold,
@@ -600,12 +690,12 @@ private fun AutoMateStudioContent(
         } else if (VirtualDisplayTargetManager.isTargetingVirtualDisplay()) {
             if (checkLiveVirtualDisplayOrWarn() && checkWebControlInterlockOrWarn()) {
                 FloatingOverlayService.start(context)
-                activity?.moveTaskToBack(true)
+                if (!embedded) activity?.moveTaskToBack(true)
             }
         } else if (ScreenCaptureManager.isCaptureActive()) {
             FloatingOverlayService.start(context)
-            activity?.moveTaskToBack(true)
-        } else if (activity != null) {
+            if (!embedded) activity?.moveTaskToBack(true)
+        } else if (activity != null && mediaProjectionLauncher != null) {
             pendingAction = PendingProjectionAction(startCapture = true)
             ScreenCaptureManager.requestPermission(activity, mediaProjectionLauncher)
         }
@@ -617,12 +707,12 @@ private fun AutoMateStudioContent(
         } else if (VirtualDisplayTargetManager.isTargetingVirtualDisplay()) {
             if (checkLiveVirtualDisplayOrWarn() && checkWebControlInterlockOrWarn()) {
                 FloatingOverlayService.startBuilder(context, macroId)
-                activity?.moveTaskToBack(true)
+                if (!embedded) activity?.moveTaskToBack(true)
             }
         } else if (ScreenCaptureManager.isCaptureActive()) {
             FloatingOverlayService.startBuilder(context, macroId)
-            activity?.moveTaskToBack(true)
-        } else if (activity != null) {
+            if (!embedded) activity?.moveTaskToBack(true)
+        } else if (activity != null && mediaProjectionLauncher != null) {
             pendingAction = PendingProjectionAction(startBuilder = true, builderMacroId = macroId)
             ScreenCaptureManager.requestPermission(activity, mediaProjectionLauncher)
         }
@@ -633,7 +723,10 @@ private fun AutoMateStudioContent(
     }
 
     fun launchAllAssigned() {
-        if (!Settings.canDrawOverlays(context)) {
+        // Runner instances are headless: the overlay-permission gate only
+        // applies to the activity session (whose single-run path uses the
+        // overlay execution service).
+        if (!embedded && !Settings.canDrawOverlays(context)) {
             AutoMateHostBridge.openOverlaySettings(context)
             return
         }
@@ -649,7 +742,7 @@ private fun AutoMateStudioContent(
                 duration = SnackbarDuration.Short
             )
         }
-        if (started > 0) {
+        if (started > 0 && !embedded) {
             activity?.moveTaskToBack(true)
         }
     }
@@ -714,7 +807,8 @@ private fun AutoMateStudioContent(
                             },
                             onRefresh = {
                                 VirtualDisplayTargetManager.refreshActiveRegions(context)
-                            }
+                            },
+                            embedded = embedded
                         )
                     } else {
                         TargetDisplayBar(
@@ -742,6 +836,8 @@ private fun AutoMateStudioContent(
                             onRunAll = { launchAllAssigned() },
                             onStopAll = { AutoMateMultiRunner.stopAll() },
                             onStopRegion = { AutoMateMultiRunner.stop(it) },
+                            onPauseRegion = { AutoMateMultiRunner.pause(it) },
+                            onResumeRegion = { AutoMateMultiRunner.resume(it) },
                             pinnedRegionId = pinnedRegionId
                         )
                     }

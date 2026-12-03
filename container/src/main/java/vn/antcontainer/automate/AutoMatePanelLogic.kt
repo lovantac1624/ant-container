@@ -1,11 +1,12 @@
 package vn.antcontainer.automate
 
 /**
- * Pure decision logic for the in-window AutoMate macro panel (tap a macro
- * to run it on THIS machine — no assignment step). Deliberately free of
- * Android dependencies so the panel's start/switch/stop rules are
- * JVM-unit-testable; [AutoMateMultiRunner.start] (direct start) and
- * [AutoMateMacroPanel] both drive their behaviour from these functions.
+ * Pure decision logic for direct per-region macro starts (tap a macro to
+ * run it on THIS machine — no assignment step). Deliberately free of
+ * Android dependencies so the start/switch rules are JVM-unit-testable;
+ * [AutoMateMultiRunner.start] (direct start) drives its behaviour from
+ * these functions. Used by every direct-start entry point: the in-window
+ * Studio's Run flow and any future per-machine macro list.
  */
 object AutoMatePanelLogic {
 
@@ -14,31 +15,18 @@ object AutoMatePanelLogic {
         /** Nothing active on the region — start right away. */
         START,
 
-        /** The very same macro is already RUNNING/QUEUED — nothing to do. */
+        /** The very same macro is already RUNNING/QUEUED/PAUSED — nothing to do. */
         ALREADY_ACTIVE,
 
-        /** A DIFFERENT macro is RUNNING/QUEUED — stop it first, then start. */
+        /** A DIFFERENT macro is RUNNING/QUEUED/PAUSED — stop it first, then start. */
         SWITCH
     }
 
-    /** How one macro row renders, given the region's current runner status. */
-    enum class RowState {
-        /** This macro is not the region's active one and the region is idle. */
-        IDLE,
-
-        /** This macro is the region's RUNNING instance. */
-        RUNNING_THIS,
-
-        /** This macro is the region's QUEUED instance. */
-        QUEUED_THIS,
-
-        /** A different macro is RUNNING/QUEUED on the region (tap = switch). */
-        OTHER_ACTIVE
-    }
-
+    /** True while the region has a live (stoppable / switchable) instance. */
     fun isActive(status: AutoMateInstanceRegistry.Status?): Boolean =
         status?.state == AutoMateInstanceRegistry.State.RUNNING ||
-            status?.state == AutoMateInstanceRegistry.State.QUEUED
+            status?.state == AutoMateInstanceRegistry.State.QUEUED ||
+            status?.state == AutoMateInstanceRegistry.State.PAUSED
 
     fun directStartAction(
         status: AutoMateInstanceRegistry.Status?,
@@ -49,19 +37,6 @@ object AutoMatePanelLogic {
             DirectStartAction.ALREADY_ACTIVE
         } else {
             DirectStartAction.SWITCH
-        }
-    }
-
-    fun rowStateFor(
-        status: AutoMateInstanceRegistry.Status?,
-        macroId: String
-    ): RowState {
-        if (!isActive(status)) return RowState.IDLE
-        if (status?.macroId != macroId) return RowState.OTHER_ACTIVE
-        return if (status?.state == AutoMateInstanceRegistry.State.RUNNING) {
-            RowState.RUNNING_THIS
-        } else {
-            RowState.QUEUED_THIS
         }
     }
 }

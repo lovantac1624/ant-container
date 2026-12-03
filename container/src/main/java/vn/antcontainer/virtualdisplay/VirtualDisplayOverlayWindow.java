@@ -640,14 +640,15 @@ public class VirtualDisplayOverlayWindow {
         btnAutoClick.setOnClickListener(v -> toggleAutoClick());
         btnAutoMate = binding.vdBtnAutoMate;
         btnAutoMate.setOnClickListener(v -> toggleAutoMate());
-        // Long-press opens the AutoMate Studio pinned to THIS window's
-        // region; a plain tap toggles THIS window's in-window macro panel
-        // (tap a macro to run it on this machine — no assignment step).
+        // A plain tap toggles the FULL AutoMate Studio as a floating
+        // window INSIDE this machine's VD area (pinned to this region);
+        // long-press opens the Studio ACTIVITY pinned to this region
+        // (full-screen fallback path).
         btnAutoMate.setOnLongClickListener(v -> {
             openAutoMateStudio();
             return true;
         });
-        btnAutoMate.setTooltipText("Chạm: bảng macro của máy này · Nhấn giữ: mở Studio của máy này");
+        btnAutoMate.setTooltipText("Chạm: mở Studio AutoMate trong máy này · Nhấn giữ: mở Studio toàn màn hình");
         btnXepGach = binding.vdBtnXepGach;
         btnXepGach.setOnClickListener(v -> toggleXepGach());
         binding.vdBtnMinimize.setOnClickListener(v -> doMinimize());
@@ -1061,7 +1062,7 @@ public class VirtualDisplayOverlayWindow {
 
     private void toggleAutoMate() {
         if (autoMateController != null) {
-            autoMateController.togglePanel();
+            autoMateController.toggleStudioWindow();
         }
     }
 

@@ -11,7 +11,7 @@ package vn.antcontainer.automate
 class AutoMateInstanceRegistry(
     val maxInstances: Int
 ) {
-    enum class State { QUEUED, RUNNING, COMPLETED, FAILED, STOPPED, SKIPPED }
+    enum class State { QUEUED, RUNNING, PAUSED, COMPLETED, FAILED, STOPPED, SKIPPED }
 
     data class Status(
         val regionId: Int,
@@ -31,20 +31,27 @@ class AutoMateInstanceRegistry(
 
     fun statusOf(regionId: Int): Status? = synchronized(lock) { statuses[regionId] }
 
+    /**
+     * Instances occupying a run slot: RUNNING plus PAUSED (a paused
+     * instance still holds its engine and its slot — it must keep counting
+     * against the cap, or a queued region could be promoted on top of it).
+     */
     fun runningCount(): Int = synchronized(lock) {
-        statuses.values.count { it.state == State.RUNNING }
+        statuses.values.count { it.state == State.RUNNING || it.state == State.PAUSED }
     }
 
     /**
      * Registers an instance for [regionId]. A region that already has a
-     * QUEUED/RUNNING instance is rejected (one instance per region, max).
-     * Beyond [maxInstances] running, the instance is QUEUED and promoted by
-     * [promoteNextQueued] when a running instance finishes.
+     * QUEUED/RUNNING/PAUSED instance is rejected (one instance per region,
+     * max). Beyond [maxInstances] running, the instance is QUEUED and
+     * promoted by [promoteNextQueued] when a running instance finishes.
      */
     fun tryStart(regionId: Int, macroId: String, nowMs: Long = System.currentTimeMillis()): StartDecision {
         synchronized(lock) {
             val existing = statuses[regionId]
-            if (existing != null && (existing.state == State.RUNNING || existing.state == State.QUEUED)) {
+            if (existing != null && (existing.state == State.RUNNING ||
+                    existing.state == State.QUEUED || existing.state == State.PAUSED)
+            ) {
                 return StartDecision.REJECTED_DUPLICATE
             }
             return if (runningCountLocked() < maxInstances) {
@@ -62,10 +69,37 @@ class AutoMateInstanceRegistry(
     fun finish(regionId: Int, state: State, detail: String = "") {
         synchronized(lock) {
             val existing = statuses[regionId] ?: return
-            if (existing.state == State.RUNNING || existing.state == State.QUEUED) {
+            if (existing.state == State.RUNNING || existing.state == State.QUEUED ||
+                existing.state == State.PAUSED
+            ) {
                 statuses[regionId] = existing.copy(state = state, detail = detail)
             }
             queue.remove(regionId)
+        }
+    }
+
+    /**
+     * RUNNING -> PAUSED (the engine confirmed it reached a pause
+     * checkpoint). Returns false when the region was not RUNNING — a late
+     * pause signal for an already finished/stopped run must not resurrect
+     * it as paused.
+     */
+    fun markPaused(regionId: Int): Boolean {
+        synchronized(lock) {
+            val existing = statuses[regionId] ?: return false
+            if (existing.state != State.RUNNING) return false
+            statuses[regionId] = existing.copy(state = State.PAUSED, detail = "Đã tạm dừng")
+            return true
+        }
+    }
+
+    /** PAUSED -> RUNNING (the engine left its pause checkpoint). */
+    fun markResumed(regionId: Int): Boolean {
+        synchronized(lock) {
+            val existing = statuses[regionId] ?: return false
+            if (existing.state != State.PAUSED) return false
+            statuses[regionId] = existing.copy(state = State.RUNNING, detail = "")
+            return true
         }
     }
 
@@ -77,13 +111,17 @@ class AutoMateInstanceRegistry(
 
     /**
      * Requests a stop for ONE region. Returns the state the instance was in
-     * (RUNNING/QUEUED), or null if there was nothing stoppable — other
-     * regions are never affected.
+     * (RUNNING/QUEUED/PAUSED), or null if there was nothing stoppable —
+     * other regions are never affected.
      */
     fun requestStop(regionId: Int): State? {
         synchronized(lock) {
             val existing = statuses[regionId] ?: return null
-            if (existing.state != State.RUNNING && existing.state != State.QUEUED) return null
+            if (existing.state != State.RUNNING && existing.state != State.QUEUED &&
+                existing.state != State.PAUSED
+            ) {
+                return null
+            }
             val was = existing.state
             statuses[regionId] = existing.copy(state = State.STOPPED, detail = "Đã dừng")
             queue.remove(regionId)
@@ -114,13 +152,15 @@ class AutoMateInstanceRegistry(
         }
     }
 
-    /** Regions with a stoppable (RUNNING/QUEUED) instance. */
+    /** Regions with a stoppable (RUNNING/QUEUED/PAUSED) instance. */
     fun activeRegionIds(): List<Int> = synchronized(lock) {
         statuses.values
-            .filter { it.state == State.RUNNING || it.state == State.QUEUED }
+            .filter {
+                it.state == State.RUNNING || it.state == State.QUEUED || it.state == State.PAUSED
+            }
             .map { it.regionId }
     }
 
     private fun runningCountLocked(): Int =
-        statuses.values.count { it.state == State.RUNNING }
+        statuses.values.count { it.state == State.RUNNING || it.state == State.PAUSED }
 }

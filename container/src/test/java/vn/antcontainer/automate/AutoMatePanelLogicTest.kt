@@ -4,12 +4,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * Panel direct-start rules (tap a macro to run it on THIS machine — no
+ * Direct-start rules (tap a macro to run it on THIS machine — no
  * assignment step): the decision the runner's start(regionId, macroId)
- * applies, the per-row rendering state, and the registry-level switch
- * (stop the region's current macro, then start the tapped one) that the
- * direct start is built on. The registry has no assignment concept at
- * all, which is what makes the panel flow assignment-free.
+ * applies, and the registry-level switch (stop the region's current
+ * macro, then start the tapped one) that the direct start is built on.
+ * The registry has no assignment concept at all, which is what makes
+ * the direct-start flow assignment-free.
  */
 class AutoMatePanelLogicTest {
 
@@ -75,50 +75,20 @@ class AutoMatePanelLogicTest {
         )
     }
 
-    // ---------- row state ----------
-
     @Test
-    fun rowState_idleWhenNoOrTerminalStatus() {
+    fun directStart_pausedMacro_countsAsActive() {
+        // A paused instance is still live: re-running the SAME macro is a
+        // no-op, running a DIFFERENT one switches (stop, then start).
         assertEquals(
-            AutoMatePanelLogic.RowState.IDLE,
-            AutoMatePanelLogic.rowStateFor(null, "macro-a")
-        )
-        assertEquals(
-            AutoMatePanelLogic.RowState.IDLE,
-            AutoMatePanelLogic.rowStateFor(
-                status(AutoMateInstanceRegistry.State.STOPPED, "macro-a"), "macro-a"
-            )
-        )
-    }
-
-    @Test
-    fun rowState_runningAndQueuedThis() {
-        assertEquals(
-            AutoMatePanelLogic.RowState.RUNNING_THIS,
-            AutoMatePanelLogic.rowStateFor(
-                status(AutoMateInstanceRegistry.State.RUNNING, "macro-a"), "macro-a"
+            AutoMatePanelLogic.DirectStartAction.ALREADY_ACTIVE,
+            AutoMatePanelLogic.directStartAction(
+                status(AutoMateInstanceRegistry.State.PAUSED, "macro-a"), "macro-a"
             )
         )
         assertEquals(
-            AutoMatePanelLogic.RowState.QUEUED_THIS,
-            AutoMatePanelLogic.rowStateFor(
-                status(AutoMateInstanceRegistry.State.QUEUED, "macro-a"), "macro-a"
-            )
-        )
-    }
-
-    @Test
-    fun rowState_otherMacroActive() {
-        assertEquals(
-            AutoMatePanelLogic.RowState.OTHER_ACTIVE,
-            AutoMatePanelLogic.rowStateFor(
-                status(AutoMateInstanceRegistry.State.RUNNING, "macro-a"), "macro-b"
-            )
-        )
-        assertEquals(
-            AutoMatePanelLogic.RowState.OTHER_ACTIVE,
-            AutoMatePanelLogic.rowStateFor(
-                status(AutoMateInstanceRegistry.State.QUEUED, "macro-a"), "macro-b"
+            AutoMatePanelLogic.DirectStartAction.SWITCH,
+            AutoMatePanelLogic.directStartAction(
+                status(AutoMateInstanceRegistry.State.PAUSED, "macro-a"), "macro-b"
             )
         )
     }

@@ -304,10 +304,11 @@ final class FloatingMenuView {
             host.dismissMenu(context);
             int activeRegion = host.getActiveRegion();
             if (activeRegion > 0) {
-                // Tap toggles the on-screen machine's in-window macro
-                // panel (same as the 🤖 header tap); long-press below
-                // remains the route to the pinned Studio for editing.
-                LaunchDiagnostics.record("FloatingMenu AutoMate header -> panel VD region=" + activeRegion);
+                // Tap toggles the on-screen machine's in-window Studio
+                // (the full AutoMate Studio as a floating window inside
+                // that machine, same as the 🤖 header tap); long-press
+                // below remains the route to the pinned Studio activity.
+                LaunchDiagnostics.record("FloatingMenu AutoMate header -> studio window VD region=" + activeRegion);
                 VirtualDisplayOverlayWindow.toggleAutoMate(activeRegion);
                 return;
             }

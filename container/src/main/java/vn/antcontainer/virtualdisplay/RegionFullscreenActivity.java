@@ -535,7 +535,7 @@ public final class RegionFullscreenActivity extends Activity
     }
 
     public void toggleAutoMate() {
-        if (autoMateController != null) autoMateController.togglePanel();
+        if (autoMateController != null) autoMateController.toggleStudioWindow();
     }
 
     /** Opens the AutoMate Studio pinned to this activity's region. */

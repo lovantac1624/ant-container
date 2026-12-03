@@ -17,17 +17,25 @@ import vn.antcontainer.WebControlLiveGate
  * VirtualDisplayXepGachController. One instance is created per Virtual
  * Display window (windowed overlay and fullscreen activity) and bound to
  * that window's own regionId — but unlike Xep Gach it owns NO engine:
- * [AutoMateMultiRunner] owns the per-region instances. This controller is
- * a thin UI adapter: it observes the runner's statuses for its region
- * (to tint the header button), hosts the in-window macro panel
- * ([AutoMateMacroPanel] — tap a macro to run it on this machine, no
- * assignment step), and forwards run/stop requests to the runner.
+ * [AutoMateMultiRunner] owns the per-region instances. This controller
+ * is a thin UI adapter: it observes the runner's statuses for its region
+ * (to tint the header button), hosts the floating 🤖 button
+ * ([AutoMateStudioButton]) and the in-window full Studio
+ * ([AutoMateStudioWindow]) inside the window's overlay container, and
+ * owns the Studio pin while the in-window Studio is open.
+ *
+ * Pin ownership: opening the in-window Studio installs this region as
+ * the Studio pin (so capture/template/builder inside the Studio resolve
+ * THIS machine's VD frame only); closing it clears the pin only if this
+ * controller installed it and it still points at this region — the pin
+ * is a single process-wide slot shared with the pinned activity Studio
+ * (see afce6e2), so a second Studio opening moves the pin.
  *
  * Lifecycle note: [destroy] cancels ONLY the status observation and
- * removes the panel view. It must never stop the runner — a windowed
- * view is destroyed during fullscreen transitions while its macro should
- * keep running; the runner's session watchdog stops the instance when
- * the VD session truly dies.
+ * removes the button/Studio views. It must never stop the runner — a
+ * windowed view is destroyed during fullscreen transitions while its
+ * macro should keep running; the runner's session watchdog stops the
+ * instance when the VD session truly dies.
  */
 class VirtualDisplayAutoMateController(
     private val context: Context,
@@ -43,13 +51,25 @@ class VirtualDisplayAutoMateController(
         /**
          * Pure mapping from a region's runner status to the header-button
          * UI pair (running, queued). Kept static and Android-free so the
-         * mapping is JVM-unit-testable.
+         * mapping is JVM-unit-testable. PAUSED maps to (false, true): the
+         * amber "active but not running" tint, same as QUEUED — and it
+         * keeps [isActive] true so a paused instance stays stoppable.
          */
         fun uiStateFor(status: AutoMateInstanceRegistry.Status?): Pair<Boolean, Boolean> =
             Pair(
                 status?.state == AutoMateInstanceRegistry.State.RUNNING,
-                status?.state == AutoMateInstanceRegistry.State.QUEUED
+                status?.state == AutoMateInstanceRegistry.State.QUEUED ||
+                    status?.state == AutoMateInstanceRegistry.State.PAUSED
             )
+
+        /**
+         * Pure pin-close rule: an in-window Studio clears the shared
+         * Studio pin on close ONLY when the pin still points at its own
+         * region (i.e. nobody else — another window's Studio or the
+         * pinned activity Studio — has taken the pin over meanwhile).
+         */
+        fun shouldClearPinOnClose(currentPin: Int?, regionId: Int): Boolean =
+            currentPin == regionId
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -57,31 +77,28 @@ class VirtualDisplayAutoMateController(
     @Volatile
     private var lastNotified: Pair<Boolean, Boolean>? = null
 
-    /** Overlay container of the hosting window, set via [setPanelContainer]. */
-    private var panelContainer: FrameLayout? = null
-    private var panel: AutoMateMacroPanel? = null
+    /** True while THIS controller holds the shared Studio pin. */
+    @Volatile
+    private var pinHeldByMe = false
 
-    private val panelCallbacks = object : AutoMateMacroPanel.Callbacks {
-        override fun onRunMacro(macroId: String) {
-            startMacroFromPanel(macroId)
-        }
+    /** Floating 🤖 button: the in-window Studio's entry point. */
+    private val studioButton = AutoMateStudioButton(context, regionId) {
+        toggleStudioWindow()
+    }
 
-        override fun onStopMacro() {
-            LaunchDiagnostics.record("AutoMateVD panel stop: region=$regionId")
-            AutoMateMultiRunner.stop(regionId)
-        }
-
-        override fun onClose() {
-            hidePanel()
-        }
+    /** The full Studio hosted as a floating window inside this VD window. */
+    private val studioWindow = AutoMateStudioWindow(regionId) {
+        hideStudioWindow()
     }
 
     init {
         // Notify the initial state right away, then follow status changes.
         notifyIfChanged(uiStateFor(AutoMateMultiRunner.statuses.value[regionId]))
+        studioButton.render(AutoMateMultiRunner.statuses.value[regionId])
         scope.launch {
             AutoMateMultiRunner.statuses.collect { statuses ->
                 notifyIfChanged(uiStateFor(statuses[regionId]))
+                studioButton.render(statuses[regionId])
             }
         }
     }
@@ -92,7 +109,7 @@ class VirtualDisplayAutoMateController(
         stateListener?.onStateChanged(state.first, state.second)
     }
 
-    /** True while this region has a RUNNING or QUEUED AutoMate instance. */
+    /** True while this region has a RUNNING or QUEUED (or PAUSED) AutoMate instance. */
     fun isActive(): Boolean {
         val (running, queued) = uiStateFor(AutoMateMultiRunner.statuses.value[regionId])
         return running || queued
@@ -120,73 +137,64 @@ class VirtualDisplayAutoMateController(
     }
 
     /**
-     * Opens the AutoMate Studio PINNED to this window's region (long-press
-     * on the header button): the whole Studio session — macro list, template
-     * library, builder — works against this machine only.
+     * Opens the AutoMate Studio ACTIVITY pinned to this window's region
+     * (long-press on the header button): the fallback full-screen path,
+     * kept alongside the in-window Studio.
      */
     fun openStudio() {
         LaunchDiagnostics.record("AutoMateVD openStudio pinned: region=$regionId")
         AutoMateStudioActivity.startForRegion(context, regionId)
     }
 
-    /** The hosting window hands over the overlay container the panel lives in. */
+    /** The hosting window hands over the overlay container the Studio lives in. */
     fun setPanelContainer(container: FrameLayout?) {
-        if (panelContainer === container) return
-        hidePanel()
-        panelContainer = container
+        studioWindow.setContainer(container)
+        studioButton.setContainer(container)
     }
 
-    /** 🤖 tap: opens/closes this window's in-window macro panel. */
-    fun togglePanel() {
-        if (isPanelShowing()) {
-            hidePanel()
+    /** 🤖 tap (header button or floating button): opens/closes the in-window Studio. */
+    fun toggleStudioWindow() {
+        if (studioWindow.isShowing()) {
+            hideStudioWindow()
         } else {
-            showPanel()
+            showStudioWindow()
         }
     }
 
-    fun isPanelShowing(): Boolean = panel?.isShowing() == true
+    fun isStudioShowing(): Boolean = studioWindow.isShowing()
 
-    fun showPanel() {
-        val container = panelContainer ?: run {
-            LaunchDiagnostics.record("AutoMateVD panel: no container region=$regionId")
-            return
-        }
-        val current = panel ?: AutoMateMacroPanel(context, regionId, panelCallbacks)
-            .also { panel = it }
-        current.show(container)
-        LaunchDiagnostics.record("AutoMateVD panel shown: region=$regionId")
+    fun showStudioWindow() {
+        // Install this region as the Studio pin FIRST so every Studio
+        // layer (capture, templates, builder, run) resolves this
+        // machine's VD frame only, even if the global selection moves.
+        VirtualDisplayTargetManager.setStudioPin(regionId)
+        pinHeldByMe = true
+        studioWindow.show()
+        studioButton.setStudioOpen(true)
+        LaunchDiagnostics.record("AutoMateVD studio window shown: region=$regionId")
     }
 
-    fun hidePanel() {
-        panel?.hide()
-    }
-
-    /**
-     * Panel row tap: run [macroId] on THIS region directly (no assignment
-     * lookup). The runner switches macros if another one is active here.
-     */
-    fun startMacroFromPanel(macroId: String) {
-        if (WebControlLiveGate.isRegionViewerActive(regionId)) {
-            showToast("Máy $regionId đang có khách Web Control")
-            return
+    fun hideStudioWindow() {
+        studioWindow.hide()
+        studioButton.setStudioOpen(false)
+        if (pinHeldByMe &&
+            shouldClearPinOnClose(VirtualDisplayTargetManager.studioPinnedRegionId(), regionId)
+        ) {
+            VirtualDisplayTargetManager.setStudioPin(null)
         }
-        LaunchDiagnostics.record("AutoMateVD panel start: region=$regionId macro=$macroId")
-        val started = AutoMateMultiRunner.start(regionId, macroId)
-        if (!started && !isActive()) {
-            showToast("Không khởi động được AutoMate cho máy $regionId")
-        }
+        pinHeldByMe = false
+        LaunchDiagnostics.record("AutoMateVD studio window hidden: region=$regionId")
     }
 
     /**
-     * Cancels the status observation and removes the panel view ONLY.
-     * Deliberately does not stop the runner instance for this region
-     * (see class doc).
+     * Cancels the status observation and removes the button/Studio views
+     * ONLY. Deliberately does not stop the runner instance for this
+     * region (see class doc).
      */
     fun destroy() {
-        panel?.destroy()
-        panel = null
-        panelContainer = null
+        hideStudioWindow()
+        studioWindow.destroy()
+        studioButton.destroy()
         scope.cancel()
     }
 
