@@ -15,6 +15,7 @@ import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import hieu9779.automate.core.ui.theme.AutoMateTheme
 import timber.log.Timber
+import vn.antcontainer.LaunchDiagnostics
 
 /**
  * The FULL AutoMate Studio as a floating window INSIDE one machine's
@@ -34,11 +35,23 @@ import timber.log.Timber
  * service, no assignment step).
  *
  * Compose hosting outside an activity needs the androidx view-tree
- * owners installed manually — see [StudioWindowOwners]. The views stay
- * attached while closed (visibility GONE + lifecycle CREATED), so the
- * Studio's navigation state survives close/reopen within the window's
- * lifetime; [destroy] tears everything down. Hiding/destroying this
- * window NEVER stops a running macro — the runner owns execution.
+ * owners installed manually — see [StudioWindowOwners]. The owners are
+ * installed BOTH on the ComposeView and on the host layout's root view
+ * (vdRootLayout / rfRootLayout): when a ComposeView attaches, Compose's
+ * window-recomposer lookup (WindowRecomposer.getWindowRecomposer) walks
+ * UP from the ComposeView to the window's root view and resolves the
+ * ViewTreeLifecycleOwner THERE — a lookup that only sees tags on the
+ * root view itself or above it, never the tags on the ComposeView below
+ * it. Installing only on the ComposeView (the first version) therefore
+ * crashed the whole app on open inside a VD window with
+ * "ViewTreeLifecycleOwner not found from ... vdRootLayout"; in
+ * ComposeOverlayService the same pattern worked only because there the
+ * ComposeView IS the window root. The views stay attached while closed
+ * (visibility GONE + lifecycle CREATED), so the Studio's navigation
+ * state survives close/reopen within the window's lifetime; [destroy]
+ * tears everything down and restores the root view's previous tags.
+ * Hiding/destroying this window NEVER stops a running macro — the
+ * runner owns execution.
  */
 class AutoMateStudioWindow(
     private val regionId: Int,
@@ -49,12 +62,31 @@ class AutoMateStudioWindow(
     private var owners: StudioWindowOwners? = null
     private var showing = false
 
+    /**
+     * The host root view currently carrying this window's owner tags,
+     * plus the tag values it held before (restored on [destroy] / on a
+     * move to another host, so a reused root — the fullscreen layout is
+     * reused across region switches — never leaks a destroyed
+     * LifecycleOwner and never loses tags another component set).
+     * Nothing else in the app installs view-tree owners under these
+     * roots today (Xep Gach and the VD windows are pure Views; the
+     * vendored Compose overlay services host their own windows), so the
+     * saved values are normally null — the save/restore is defensive.
+     */
+    private var taggedRoot: View? = null
+    private var savedRootLifecycleOwner: Any? = null
+    private var savedRootViewModelStoreOwner: Any? = null
+    private var savedRootSavedStateOwner: Any? = null
+
     fun setContainer(newContainer: FrameLayout?) {
         if (container === newContainer) return
         val currentRoot = root
         if (currentRoot != null) {
             (currentRoot.parent as? ViewGroup)?.removeView(currentRoot)
             if (newContainer != null) {
+                // The ComposeView re-attaches during addView: the new
+                // host root must already carry the owners by then.
+                installOwnersOnHostRoot(newContainer)
                 newContainer.addView(currentRoot, rootLayoutParams(newContainer))
                 newContainer.visibility = View.VISIBLE
             }
@@ -70,6 +102,10 @@ class AutoMateStudioWindow(
             return
         }
         val rootView = root ?: buildRoot(host).also { root = it }
+        // BEFORE the ComposeView attaches (addView below): Compose's
+        // window-recomposer lookup resolves the lifecycle owner at the
+        // host root view, so the root must already carry our owners.
+        installOwnersOnHostRoot(host)
         if (rootView.parent == null) {
             host.addView(rootView, rootLayoutParams(host))
         }
@@ -77,6 +113,7 @@ class AutoMateStudioWindow(
         rootView.visibility = View.VISIBLE
         showing = true
         owners?.resume()
+        LaunchDiagnostics.record("AutoMateVD studio window shown: region=$regionId")
     }
 
     fun hide() {
@@ -90,9 +127,82 @@ class AutoMateStudioWindow(
         hide()
         (root?.parent as? ViewGroup)?.removeView(root)
         root = null
+        restoreOwnersOnHostRoot()
         owners?.destroy()
         owners = null
         container = null
+    }
+
+    /**
+     * The root of the host layout containing [container]: walk up while
+     * the parent is a View, stopping below the activity content parent
+     * (android.R.id.content). Yields vdRootLayout for a WindowManager VD
+     * window (topmost view; its parent is not a View) and rfRootLayout
+     * for the fullscreen activity — exactly the view Compose's
+     * getContentChild walk lands on in each host.
+     */
+    private fun hostRootOf(container: View): View {
+        var view = container
+        while (true) {
+            val parent = view.parent as? View ?: return view
+            if (parent.id == android.R.id.content) return view
+            view = parent
+        }
+    }
+
+    /**
+     * Installs this window's [owners] as the view-tree owner tags of the
+     * host root view, saving whatever tags the root held before.
+     * Idempotent for the same root; moving to a different root restores
+     * the previous root first. No-op until the owners exist (first
+     * [buildRoot]) — [show] builds the root before calling this.
+     */
+    private fun installOwnersOnHostRoot(container: View) {
+        val windowOwners = owners ?: return
+        val rootView = hostRootOf(container)
+        if (taggedRoot === rootView) return
+        restoreOwnersOnHostRoot()
+        savedRootLifecycleOwner = rootView.getTag(TAG_LIFECYCLE_OWNER)
+        savedRootViewModelStoreOwner = rootView.getTag(TAG_VIEW_MODEL_STORE_OWNER)
+        savedRootSavedStateOwner = rootView.getTag(TAG_SAVED_STATE_OWNER)
+        rootView.setViewTreeLifecycleOwner(windowOwners)
+        rootView.setViewTreeViewModelStoreOwner(windowOwners)
+        rootView.setViewTreeSavedStateRegistryOwner(windowOwners)
+        taggedRoot = rootView
+    }
+
+    /**
+     * Puts the host root's saved tags back. Each tag is restored only
+     * while it still holds THIS window's owners — tags another component
+     * installed in the meantime are never clobbered.
+     */
+    private fun restoreOwnersOnHostRoot() {
+        val rootView = taggedRoot ?: return
+        taggedRoot = null
+        val windowOwners = owners ?: return
+        if (rootView.getTag(TAG_LIFECYCLE_OWNER) === windowOwners) {
+            rootView.setTag(TAG_LIFECYCLE_OWNER, savedRootLifecycleOwner)
+        }
+        if (rootView.getTag(TAG_VIEW_MODEL_STORE_OWNER) === windowOwners) {
+            rootView.setTag(TAG_VIEW_MODEL_STORE_OWNER, savedRootViewModelStoreOwner)
+        }
+        if (rootView.getTag(TAG_SAVED_STATE_OWNER) === windowOwners) {
+            rootView.setTag(TAG_SAVED_STATE_OWNER, savedRootSavedStateOwner)
+        }
+        savedRootLifecycleOwner = null
+        savedRootViewModelStoreOwner = null
+        savedRootSavedStateOwner = null
+    }
+
+    private companion object {
+        // The exact tag ids the androidx ViewTree* setters write, so the
+        // save/restore above reads/writes the same slots.
+        val TAG_LIFECYCLE_OWNER: Int =
+            androidx.lifecycle.runtime.R.id.view_tree_lifecycle_owner
+        val TAG_VIEW_MODEL_STORE_OWNER: Int =
+            androidx.lifecycle.viewmodel.R.id.view_tree_view_model_store_owner
+        val TAG_SAVED_STATE_OWNER: Int =
+            androidx.savedstate.R.id.view_tree_saved_state_registry_owner
     }
 
     private fun rootLayoutParams(host: FrameLayout): FrameLayout.LayoutParams {

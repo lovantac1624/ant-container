@@ -16,7 +16,9 @@ import androidx.savedstate.SavedStateRegistryOwner
  * surface, neither of which installs the androidx view-tree owners
  * Compose needs (rememberNavController and koinViewModel() both look
  * them up). The hosting [AutoMateStudioWindow] sets this object on its
- * ComposeView via the ViewTree* setters and drives the lifecycle:
+ * ComposeView AND on the host layout's root view (Compose's
+ * window-recomposer lookup resolves the owner at the root view, not at
+ * the ComposeView) via the ViewTree* setters and drives the lifecycle:
  *
  *   create()  -> INITIALIZED -> CREATED (saved state restored, empty)
  *   resume()  -> RESUMED while the Studio window is open

@@ -169,9 +169,10 @@ class VirtualDisplayAutoMateController(
         // machine's VD frame only, even if the global selection moves.
         VirtualDisplayTargetManager.setStudioPin(regionId)
         pinHeldByMe = true
+        // The window itself records "AutoMateVD studio window shown"
+        // once it is actually attached and visible.
         studioWindow.show()
         studioButton.setStudioOpen(true)
-        LaunchDiagnostics.record("AutoMateVD studio window shown: region=$regionId")
     }
 
     fun hideStudioWindow() {
