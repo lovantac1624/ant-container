@@ -66,6 +66,7 @@ fun CollapsibleConditionNode(
     val iconColor = when (condition) {
         is MacroCondition.TemplateVisible -> Color(0xFF3B82F6)
         is MacroCondition.TextVisible -> Color(0xFFF59E0B)
+        is MacroCondition.ColorVisible -> Color(0xFFF59E0B)
         is MacroCondition.LogicOr -> Color(0xFF8B5CF6)
         is MacroCondition.LogicAnd -> Color(0xFF10B981)
         is MacroCondition.CheckVariable -> Color(0xFFEC4899)
@@ -198,6 +199,14 @@ fun CollapsibleConditionNode(
                         }
                         is MacroCondition.TextVisible -> {
                             TextVisibleConditionContent(
+                                condition = condition,
+                                onUpdate = { newCond -> onUpdate(path, newCond) },
+                                onPickRegion = { region -> onPickRegion(path, region) },
+                                onFocusChange = onFocusChange
+                            )
+                        }
+                        is MacroCondition.ColorVisible -> {
+                            ColorVisibleConditionContent(
                                 condition = condition,
                                 onUpdate = { newCond -> onUpdate(path, newCond) },
                                 onPickRegion = { region -> onPickRegion(path, region) },
@@ -343,6 +352,7 @@ private fun CollapsibleGroupContent(
                         val newCondition = when (type) {
                             ConditionType.TEMPLATE -> MacroCondition.TemplateVisible("", threshold = 0.8f)
                             ConditionType.TEXT_VISIBLE -> MacroCondition.TextVisible("")
+                            ConditionType.COLOR_VISIBLE -> MacroCondition.ColorVisible()
                             ConditionType.OR -> MacroCondition.LogicOr(emptyList())
                             ConditionType.AND -> MacroCondition.LogicAnd(emptyList())
                             ConditionType.CHECK_VARIABLE -> MacroCondition.CheckVariable("", hieu9779.automate.core.domain.model.VariableOperator.EQUALS, "")
@@ -400,6 +410,14 @@ private fun getConditionInfo(
                 Icons.Default.FindInPage,
                 "Text Visible",
                 "\"${condition.text.ifEmpty { "..." }}\""
+            )
+        }
+        is MacroCondition.ColorVisible -> {
+            val prefix = if (condition.isInverted) "NOT " else ""
+            Triple(
+                Icons.Default.Colorize,
+                "Color Visible",
+                "$prefix${condition.colorHex} ±${condition.tolerance}"
             )
         }
         is MacroCondition.LogicOr -> {

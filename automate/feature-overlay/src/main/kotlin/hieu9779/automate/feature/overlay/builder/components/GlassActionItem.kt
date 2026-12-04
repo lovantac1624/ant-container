@@ -360,6 +360,14 @@ private fun ActionThumbnail(
             is MacroAction.CustomSwipe -> Icon(Icons.Default.Timeline, contentDescription = "Custom swipe action", tint = iconTint, modifier = Modifier.size(24.dp))
             is MacroAction.HttpRequest -> Icon(Icons.Default.Cloud, contentDescription = "HTTP request action", tint = iconTint, modifier = Modifier.size(24.dp))
             is MacroAction.PasteVariable -> Icon(Icons.Default.ContentPaste, contentDescription = "Paste variable action", tint = iconTint, modifier = Modifier.size(24.dp))
+            is MacroAction.LongPress -> Icon(Icons.Default.TouchApp, contentDescription = "Long press action", tint = iconTint, modifier = Modifier.size(24.dp))
+            is MacroAction.DoubleTap -> Icon(Icons.Default.TouchApp, contentDescription = "Double tap action", tint = iconTint, modifier = Modifier.size(24.dp))
+            is MacroAction.TypeText -> Icon(Icons.Default.Keyboard, contentDescription = "Type text action", tint = iconTint, modifier = Modifier.size(24.dp))
+            is MacroAction.PressKeyAction -> Icon(Icons.Default.KeyboardCommandKey, contentDescription = "Press key action", tint = iconTint, modifier = Modifier.size(24.dp))
+            is MacroAction.LaunchApp -> Icon(Icons.Default.Launch, contentDescription = "Launch app action", tint = iconTint, modifier = Modifier.size(24.dp))
+            is MacroAction.FindColor -> Icon(Icons.Default.Colorize, contentDescription = "Find color action", tint = iconTint, modifier = Modifier.size(24.dp))
+            is MacroAction.Label -> Icon(Icons.Default.Label, contentDescription = "Label action", tint = iconTint, modifier = Modifier.size(24.dp))
+            is MacroAction.GoTo -> Icon(Icons.Default.Redo, contentDescription = "GoTo action", tint = iconTint, modifier = Modifier.size(24.dp))
         }
     }
 }
@@ -393,6 +401,14 @@ internal fun getActionTypeInfo(action: MacroAction): ActionTypeInfo {
         is MacroAction.CustomSwipe -> ActionTypeInfo(Icons.Default.Timeline, listOf(Color(0xFFF59E0B), Color(0xFF8B5CF6)))
         is MacroAction.HttpRequest -> ActionTypeInfo(Icons.Default.Cloud, listOf(Color(0xFF06B6D4), Color(0xFF6366F1)))
         is MacroAction.PasteVariable -> ActionTypeInfo(Icons.Default.ContentPaste, listOf(Color(0xFFEC4899), Color(0xFFF43F5E)))
+        is MacroAction.LongPress -> ActionTypeInfo(Icons.Default.TouchApp, listOf(Color(0xFF10B981), Color(0xFF059669)))
+        is MacroAction.DoubleTap -> ActionTypeInfo(Icons.Default.TouchApp, listOf(Color(0xFF10B981), Color(0xFF06B6D4)))
+        is MacroAction.TypeText -> ActionTypeInfo(Icons.Default.Keyboard, listOf(Color(0xFFEC4899), Color(0xFFF43F5E)))
+        is MacroAction.PressKeyAction -> ActionTypeInfo(Icons.Default.KeyboardCommandKey, listOf(Color(0xFF6B7280), Color(0xFF4B5563)))
+        is MacroAction.LaunchApp -> ActionTypeInfo(Icons.Default.Launch, listOf(Color(0xFF22C55E), Color(0xFF10B981)))
+        is MacroAction.FindColor -> ActionTypeInfo(Icons.Default.Colorize, listOf(Color(0xFFF59E0B), Color(0xFFEC4899)))
+        is MacroAction.Label -> ActionTypeInfo(Icons.Default.Label, listOf(Color(0xFF8B5CF6), Color(0xFF6366F1)))
+        is MacroAction.GoTo -> ActionTypeInfo(Icons.Default.Redo, listOf(Color(0xFF8B5CF6), Color(0xFFEC4899)))
     }
 }
 
@@ -428,6 +444,14 @@ internal fun getActionTitle(action: MacroAction, templateMap: Map<String, Templa
         is MacroAction.CustomSwipe -> "Custom Swipe (${action.waypoints.size} pts)"
         is MacroAction.HttpRequest -> "HTTP ${action.method.name} ${action.url.ifEmpty { "(no url)" }}"
         is MacroAction.PasteVariable -> "Paste ${action.variableName}"
+        is MacroAction.LongPress -> "Long Press (${action.x}, ${action.y}) ${action.durationMs}ms"
+        is MacroAction.DoubleTap -> "Double Tap (${action.x}, ${action.y})"
+        is MacroAction.TypeText -> "Type '${action.text}'"
+        is MacroAction.PressKeyAction -> "Press Key ${action.key.name}"
+        is MacroAction.LaunchApp -> "Launch ${action.packageName.ifEmpty { "?" }}"
+        is MacroAction.FindColor -> "Find Color ${action.colorHex} → ${action.variableName}"
+        is MacroAction.Label -> "Label '${action.name}'"
+        is MacroAction.GoTo -> "GoTo '${action.label}'"
     }
 }
 

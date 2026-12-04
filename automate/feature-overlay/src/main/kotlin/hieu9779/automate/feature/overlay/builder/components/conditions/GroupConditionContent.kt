@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
+import androidx.compose.material.icons.filled.Colorize
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FindInPage
@@ -78,6 +79,7 @@ fun GroupConditionContent(
                         val newCondition = when (type) {
                             ConditionType.TEMPLATE -> MacroCondition.TemplateVisible("", threshold = 0.8f)
                             ConditionType.TEXT_VISIBLE -> MacroCondition.TextVisible("")
+                            ConditionType.COLOR_VISIBLE -> MacroCondition.ColorVisible()
                             ConditionType.OR -> MacroCondition.LogicOr(emptyList())
                             ConditionType.AND -> MacroCondition.LogicAnd(emptyList())
                             ConditionType.CHECK_VARIABLE -> MacroCondition.CheckVariable("", VariableOperator.EQUALS, "")
@@ -112,7 +114,7 @@ fun GroupConditionContent(
     }
 }
 
-enum class ConditionType { TEMPLATE, TEXT_VISIBLE, OR, AND, CHECK_VARIABLE, COMPARE_VARIABLES }
+enum class ConditionType { TEMPLATE, TEXT_VISIBLE, COLOR_VISIBLE, OR, AND, CHECK_VARIABLE, COMPARE_VARIABLES }
 
 @Composable
 fun AddConditionButton(onAdd: (ConditionType) -> Unit) {
@@ -162,6 +164,13 @@ fun AddConditionButton(onAdd: (ConditionType) -> Unit) {
                     textColor = textColor,
                     iconColor = iconColor,
                     onClick = { showMenu = false; onAdd(ConditionType.TEXT_VISIBLE) }
+                )
+                GlassConditionMenuItem(
+                    text = "Color Visible",
+                    icon = Icons.Default.Colorize,
+                    textColor = textColor,
+                    iconColor = iconColor,
+                    onClick = { showMenu = false; onAdd(ConditionType.COLOR_VISIBLE) }
                 )
                 GlassConditionMenuItem(
                     text = "OR Group (Any)",

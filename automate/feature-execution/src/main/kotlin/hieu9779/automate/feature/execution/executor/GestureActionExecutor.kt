@@ -52,7 +52,8 @@ class GestureActionExecutor(
     private val screenCaptureClient: ScreenCaptureClient,
     private val debugOverlayHelper: DebugOverlayHelper,
     private val visionRepository: VisionRepository,
-    private val httpClient: hieu9779.automate.core.domain.executor.HttpClient
+    private val httpClient: hieu9779.automate.core.domain.executor.HttpClient,
+    private val appLauncher: hieu9779.automate.core.domain.executor.AppLauncher? = null
 ) : ActionExecutor {
 
     /** Background scope for fire-and-forget HTTP requests (awaitResponse=false). */
@@ -144,6 +145,33 @@ class GestureActionExecutor(
                 }
                 is MacroAction.HttpRequest -> {
                     executeHttpRequest(action, executionContext)
+                }
+                is MacroAction.LongPress -> {
+                    executeLongPress(action, executionContext)
+                }
+                is MacroAction.DoubleTap -> {
+                    executeDoubleTap(action, executionContext)
+                }
+                is MacroAction.TypeText -> {
+                    executeTypeText(action, executionContext)
+                }
+                is MacroAction.PressKeyAction -> {
+                    executePressKey(action)
+                }
+                is MacroAction.LaunchApp -> {
+                    executeLaunchApp(action, executionContext)
+                }
+                is MacroAction.FindColor -> {
+                    executeFindColor(action, executionContext, startTime)
+                }
+                is MacroAction.Label -> {
+                    // Handled by MacroExecutionEngine; no-op if routed here.
+                    ActionResult.Success(action, 0)
+                }
+                is MacroAction.GoTo -> {
+                    // Handled by MacroExecutionEngine; reaching the executor
+                    // means the jump was not resolved — fail loudly.
+                    ActionResult.Failure(action, "GoTo must be handled by the execution engine", 0)
                 }
             }
             
@@ -519,6 +547,214 @@ class GestureActionExecutor(
             )
         }
         return ActionResult.Success(action, System.currentTimeMillis() - startTime)
+    }
+
+    /**
+     * Resolve the target point for the coordinate-based actions
+     * (LongPress / DoubleTap), mirroring TapCoordinate semantics: a
+     * coordinate variable is used as-is (already in current screen coords),
+     * fixed coordinates are scaled from the macro's source screen size.
+     * Returns the point, or an error message.
+     */
+    private fun resolveCoordinatePoint(
+        x: Int,
+        y: Int,
+        coordinateVariable: String?,
+        executionContext: ExecutionContext?
+    ): Result<Pair<Int, Int>> {
+        if (coordinateVariable != null) {
+            val coordinate = executionContext?.getCoordinate(coordinateVariable)
+                ?: return Result.failure(IllegalStateException("Coordinate variable '$coordinateVariable' not found"))
+            if (coordinate.isEmpty()) {
+                return Result.failure(IllegalStateException("Coordinate variable '$coordinateVariable' is empty (template not found)"))
+            }
+            return Result.success(coordinate.x to coordinate.y)
+        }
+        val scaled = ScreenSizeUtils.scaleCoordinatesForDevice(
+            x = x,
+            y = y,
+            sourceScreenWidth = executionContext?.sourceScreenWidth,
+            sourceScreenHeight = executionContext?.sourceScreenHeight,
+            context = context
+        )
+        return Result.success(scaled)
+    }
+
+    private suspend fun executeLongPress(action: MacroAction.LongPress, executionContext: ExecutionContext?): ActionResult {
+        if (!gestureDispatcher.isAvailable()) {
+            return ActionResult.Failure(action, context.getString(R.string.executor_error_accessibility_unavailable), 0)
+        }
+        val (x, y) = resolveCoordinatePoint(action.x, action.y, action.coordinateVariable, executionContext)
+            .getOrElse { return ActionResult.Failure(action, it.message ?: "Invalid coordinate", 0) }
+        // Both dispatchers implement tap(duration): the accessibility one as a
+        // long stroke, the VD one as touch-down / hold / touch-up (or an ADB
+        // swipe-in-place for long holds) — so a long press is a held tap.
+        val success = gestureDispatcher.tap(x, y, action.durationMs.coerceIn(50L, 5_000L))
+        if (!success) {
+            return ActionResult.Failure(action, "Failed to dispatch long press gesture", 0)
+        }
+        return ActionResult.Success(action, 0)
+    }
+
+    private suspend fun executeDoubleTap(action: MacroAction.DoubleTap, executionContext: ExecutionContext?): ActionResult {
+        if (!gestureDispatcher.isAvailable()) {
+            return ActionResult.Failure(action, context.getString(R.string.executor_error_accessibility_unavailable), 0)
+        }
+        val (x, y) = resolveCoordinatePoint(action.x, action.y, action.coordinateVariable, executionContext)
+            .getOrElse { return ActionResult.Failure(action, it.message ?: "Invalid coordinate", 0) }
+        if (!gestureDispatcher.tap(x, y)) {
+            return ActionResult.Failure(action, "Failed to dispatch first tap of double tap", 0)
+        }
+        val interval = action.intervalMs.coerceIn(0L, 2_000L)
+        if (interval > 0) delay(interval)
+        if (!gestureDispatcher.tap(x, y)) {
+            return ActionResult.Failure(action, "Failed to dispatch second tap of double tap", 0)
+        }
+        return ActionResult.Success(action, 0)
+    }
+
+    /**
+     * TypeText delivers its (interpolated) text through the dispatcher's
+     * pasteFromClipboard — the exact mechanism PasteVariable uses. That name
+     * is historical: standalone it is clipboard + ACTION_PASTE on the focused
+     * node, but the Virtual Display dispatcher implements it as
+     * touch-bridge `sendText` / ADB `input text` into the bound region, so
+     * TypeText types real text inside the virtual display too.
+     */
+    private suspend fun executeTypeText(action: MacroAction.TypeText, executionContext: ExecutionContext?): ActionResult {
+        if (!gestureDispatcher.isAvailable()) {
+            return ActionResult.Failure(action, "Accessibility service not available", 0)
+        }
+        val text = if (executionContext != null && executionContext.containsVariables(action.text)) {
+            executionContext.resolveVariables(action.text).getOrElse {
+                return ActionResult.Failure(action, "Variable resolution failed: ${it.message}", 0)
+            }
+        } else {
+            action.text
+        }
+        if (text.isEmpty()) {
+            return ActionResult.Success(action, 0)
+        }
+        val typed = gestureDispatcher.pasteFromClipboard(text)
+        if (!typed) {
+            return ActionResult.Failure(action, "Failed to type text into focused field (no focused input, or field rejected it)", 0)
+        }
+        return ActionResult.Success(action, 0)
+    }
+
+    private suspend fun executePressKey(action: MacroAction.PressKeyAction): ActionResult {
+        if (!gestureDispatcher.isAvailable()) {
+            return ActionResult.Failure(action, "Accessibility service not available", 0)
+        }
+        var success = gestureDispatcher.pressKey(action.key)
+        if (!success && action.key == hieu9779.automate.core.domain.model.PressKey.BACK) {
+            // Reuse the long-standing GoBack path as a fallback.
+            success = gestureDispatcher.back()
+        }
+        if (!success) {
+            return ActionResult.Failure(action, "Failed to dispatch key ${action.key}", 0)
+        }
+        return ActionResult.Success(action, 0)
+    }
+
+    private suspend fun executeLaunchApp(action: MacroAction.LaunchApp, executionContext: ExecutionContext?): ActionResult {
+        val launcher = appLauncher
+            ?: return ActionResult.Failure(action, "No AppLauncher available in this host", 0)
+        val packageName = resolveOrFallback(executionContext, action.packageName).trim()
+        if (packageName.isEmpty()) {
+            return ActionResult.Failure(action, "LaunchApp: package name is empty", 0)
+        }
+        val regionId = executionContext?.regionId
+        val launched = launcher.launchApp(packageName, regionId)
+        if (!launched) {
+            return ActionResult.Failure(action, "LaunchApp: failed to launch '$packageName'", 0)
+        }
+        if (action.waitTimeoutMs > 0) {
+            val deadline = System.currentTimeMillis() + action.waitTimeoutMs
+            var foreground = false
+            while (System.currentTimeMillis() < deadline) {
+                if (launcher.isAppForeground(packageName, regionId)) {
+                    foreground = true
+                    break
+                }
+                delay(250)
+            }
+            if (!foreground && !launcher.isAppForeground(packageName, regionId)) {
+                return ActionResult.Failure(
+                    action,
+                    "LaunchApp: '$packageName' not foreground within ${action.waitTimeoutMs}ms",
+                    0
+                )
+            }
+        }
+        return ActionResult.Success(action, 0)
+    }
+
+    /**
+     * FindColor: capture the screen, scan pixels (optionally inside the
+     * search region) with the pure [hieu9779.automate.core.domain.util.ColorMatching]
+     * logic, and store the first match (in screen coordinates) in a
+     * COORDINATE variable — Coordinate.EMPTY when nothing matches, mirroring
+     * FindTemplate semantics (the action itself still succeeds).
+     */
+    private suspend fun executeFindColor(
+        action: MacroAction.FindColor,
+        executionContext: ExecutionContext?,
+        startTime: Long
+    ): ActionResult {
+        coroutineContext.ensureActive()
+        if (executionContext == null) {
+            return ActionResult.Failure(action, "No execution context", 0)
+        }
+        val variableType = executionContext.getVariableType(action.variableName)
+        if (variableType == null) {
+            return ActionResult.Failure(action, "Variable '${action.variableName}' not defined", System.currentTimeMillis() - startTime)
+        }
+        if (variableType != VariableType.COORDINATE) {
+            return ActionResult.Failure(action, "Variable '${action.variableName}' is not COORDINATE type (is $variableType)", System.currentTimeMillis() - startTime)
+        }
+        val target = hieu9779.automate.core.domain.util.ColorMatching.parseHexColor(action.colorHex)
+            ?: return ActionResult.Failure(action, "Invalid color hex: '${action.colorHex}'", System.currentTimeMillis() - startTime)
+
+        val screenBitmap = screenCaptureClient.captureScreen()
+            ?: return ActionResult.Failure(action, "Failed to capture screen", System.currentTimeMillis() - startTime)
+        try {
+            val screenSize = ScreenSizeUtils.getRealScreenSize(context)
+            val scaledRegion = action.searchRegion?.let { roi ->
+                val scaleX = screenBitmap.width.toFloat() / screenSize.x
+                val scaleY = screenBitmap.height.toFloat() / screenSize.y
+                Region(
+                    x = (roi.x * scaleX).toInt(),
+                    y = (roi.y * scaleY).toInt(),
+                    width = (roi.width * scaleX).toInt(),
+                    height = (roi.height * scaleY).toInt()
+                )
+            }
+            val pixels = IntArray(screenBitmap.width * screenBitmap.height)
+            screenBitmap.getPixels(pixels, 0, screenBitmap.width, 0, 0, screenBitmap.width, screenBitmap.height)
+            val match = hieu9779.automate.core.domain.util.ColorMatching.findFirstMatch(
+                pixels = pixels,
+                width = screenBitmap.width,
+                height = screenBitmap.height,
+                target = target,
+                tolerance = action.tolerance,
+                region = scaledRegion
+            )
+            if (match != null) {
+                val scaleX = screenSize.x.toFloat() / screenBitmap.width
+                val scaleY = screenSize.y.toFloat() / screenBitmap.height
+                val coordinate = Coordinate((match.x * scaleX).toInt(), (match.y * scaleY).toInt())
+                Timber.d("FindColor: '${action.colorHex}' found at $coordinate")
+                executionContext.setVariable(action.variableName, coordinate)
+            } else {
+                Timber.d("FindColor: '${action.colorHex}' not found, storing EMPTY")
+                debugOverlayHelper.showNotFound()
+                executionContext.setVariable(action.variableName, Coordinate.EMPTY)
+            }
+            return ActionResult.Success(action, System.currentTimeMillis() - startTime)
+        } finally {
+            screenBitmap.recycle()
+        }
     }
 
     private suspend fun executeGoBack(action: MacroAction.GoBack): ActionResult {

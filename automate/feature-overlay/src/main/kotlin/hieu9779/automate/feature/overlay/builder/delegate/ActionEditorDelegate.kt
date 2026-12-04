@@ -153,6 +153,7 @@ class ActionEditorDelegate(
         return when (condition) {
             is MacroCondition.TemplateVisible -> condition.copy()
             is MacroCondition.TextVisible -> condition.copy()
+            is MacroCondition.ColorVisible -> condition.copy()
             is MacroCondition.CheckVariable -> condition.copy()
             is MacroCondition.CompareVariables -> condition.copy()
             is MacroCondition.LogicOr -> condition.copy(
@@ -187,6 +188,14 @@ class ActionEditorDelegate(
             is MacroAction.CustomSwipe -> "Custom Swipe (${action.waypoints.size} pts, ${action.duration}ms)"
             is MacroAction.HttpRequest -> "HTTP ${action.method.name} ${action.url.ifEmpty { "(no url)" }}"
             is MacroAction.PasteVariable -> "Paste ${action.variableName}"
+            is MacroAction.LongPress -> "Long Press ${action.durationMs}ms"
+            is MacroAction.DoubleTap -> "Double Tap (${action.x}, ${action.y})"
+            is MacroAction.TypeText -> "Type '${action.text}'"
+            is MacroAction.PressKeyAction -> "Press Key ${action.key.name}"
+            is MacroAction.LaunchApp -> "Launch ${action.packageName}"
+            is MacroAction.FindColor -> "Find Color ${action.colorHex} → ${action.variableName}"
+            is MacroAction.Label -> "Label '${action.name}'"
+            is MacroAction.GoTo -> "GoTo '${action.label}'"
         }
     }
 }

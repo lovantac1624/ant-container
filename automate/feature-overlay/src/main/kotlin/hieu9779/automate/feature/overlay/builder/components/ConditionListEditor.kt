@@ -97,6 +97,7 @@ fun ConditionListEditor(
                         val newCondition = when (type) {
                             ConditionType.TEMPLATE -> MacroCondition.TemplateVisible("", threshold = null)
                             ConditionType.TEXT_VISIBLE -> MacroCondition.TextVisible("")
+                            ConditionType.COLOR_VISIBLE -> MacroCondition.ColorVisible()
                             ConditionType.OR -> MacroCondition.LogicOr(emptyList())
                             ConditionType.AND -> MacroCondition.LogicAnd(emptyList())
                             ConditionType.CHECK_VARIABLE -> MacroCondition.CheckVariable("", VariableOperator.EQUALS, "")

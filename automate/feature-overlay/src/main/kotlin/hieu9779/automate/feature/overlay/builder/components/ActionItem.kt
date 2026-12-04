@@ -85,6 +85,14 @@ fun ActionItem(
             is MacroAction.CustomSwipe -> "Custom Swipe (${action.waypoints.size} pts, ${action.duration}ms)"
             is MacroAction.HttpRequest -> "HTTP ${action.method.name} ${action.url.ifEmpty { "(no url)" }}"
             is MacroAction.PasteVariable -> "Paste ${action.variableName}"
+            is MacroAction.LongPress -> "Long Press (${action.x}, ${action.y}) ${action.durationMs}ms"
+            is MacroAction.DoubleTap -> "Double Tap (${action.x}, ${action.y})"
+            is MacroAction.TypeText -> "Type '${action.text}'"
+            is MacroAction.PressKeyAction -> "Press Key ${action.key.name}"
+            is MacroAction.LaunchApp -> "Launch ${action.packageName.ifEmpty { "?" }}"
+            is MacroAction.FindColor -> "Find Color ${action.colorHex} → ${action.variableName}"
+            is MacroAction.Label -> "Label '${action.name}'"
+            is MacroAction.GoTo -> "GoTo '${action.label}'"
         }
     }
 
@@ -232,6 +240,14 @@ fun ActionItem(
                 is MacroAction.CustomSwipe -> Icon(Icons.Default.Timeline, contentDescription = "Custom Swipe", tint = iconTint, modifier = Modifier.size(24.dp))
                 is MacroAction.HttpRequest -> Icon(Icons.Default.Cloud, contentDescription = "HTTP Request", tint = iconTint, modifier = Modifier.size(24.dp))
                 is MacroAction.PasteVariable -> Icon(Icons.Default.ContentPaste, contentDescription = "Paste Variable", tint = iconTint, modifier = Modifier.size(24.dp))
+                is MacroAction.LongPress -> Icon(Icons.Default.TouchApp, contentDescription = "Long Press", tint = iconTint, modifier = Modifier.size(24.dp))
+                is MacroAction.DoubleTap -> Icon(Icons.Default.TouchApp, contentDescription = "Double Tap", tint = iconTint, modifier = Modifier.size(24.dp))
+                is MacroAction.TypeText -> Icon(Icons.Default.Keyboard, contentDescription = "Type Text", tint = iconTint, modifier = Modifier.size(24.dp))
+                is MacroAction.PressKeyAction -> Icon(Icons.Default.KeyboardCommandKey, contentDescription = "Press Key", tint = iconTint, modifier = Modifier.size(24.dp))
+                is MacroAction.LaunchApp -> Icon(Icons.Default.Launch, contentDescription = "Launch App", tint = iconTint, modifier = Modifier.size(24.dp))
+                is MacroAction.FindColor -> Icon(Icons.Default.Colorize, contentDescription = "Find Color", tint = iconTint, modifier = Modifier.size(24.dp))
+                is MacroAction.Label -> Icon(Icons.Default.Label, contentDescription = "Label", tint = iconTint, modifier = Modifier.size(24.dp))
+                is MacroAction.GoTo -> Icon(Icons.Default.Redo, contentDescription = "GoTo", tint = iconTint, modifier = Modifier.size(24.dp))
             }
         }
 

@@ -27,5 +27,13 @@ fun MacroAction.withConditions(conditions: List<MacroCondition>): MacroAction {
         is MacroAction.ClearTable -> copy(conditions = conditions)
         is MacroAction.CustomSwipe -> copy(conditions = conditions)
         is MacroAction.HttpRequest -> copy(conditions = conditions)
+        is MacroAction.LongPress -> copy(conditions = conditions)
+        is MacroAction.DoubleTap -> copy(conditions = conditions)
+        is MacroAction.TypeText -> copy(conditions = conditions)
+        is MacroAction.PressKeyAction -> copy(conditions = conditions)
+        is MacroAction.LaunchApp -> copy(conditions = conditions)
+        is MacroAction.FindColor -> copy(conditions = conditions)
+        is MacroAction.Label -> copy(conditions = conditions)
+        is MacroAction.GoTo -> copy(conditions = conditions)
     }
 }

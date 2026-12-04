@@ -102,6 +102,14 @@
     <string name="add_action_category_control">Control</string>
     <string name="add_action_category_tap">Tap Actions</string>
     <string name="add_action_custom_swipe">Custom Swipe</string>
+    <string name="add_action_long_press">Long Press</string>
+    <string name="add_action_double_tap">Double Tap</string>
+    <string name="add_action_type_text">Type Text</string>
+    <string name="add_action_press_key">Press Key</string>
+    <string name="add_action_launch_app">Launch App</string>
+    <string name="add_action_find_color">Find Color</string>
+    <string name="add_action_label">Label</string>
+    <string name="add_action_goto">GoTo</string>
     
     <!-- Action Types -->
     <string name="action_type_tap">Tap at Coordinate</string>

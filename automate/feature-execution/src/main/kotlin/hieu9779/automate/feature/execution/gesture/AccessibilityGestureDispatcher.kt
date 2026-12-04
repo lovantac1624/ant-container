@@ -138,6 +138,84 @@ class AccessibilityGestureDispatcher : GestureDispatcher {
         return false
     }
 
+    /**
+     * Standalone key dispatch. Accessibility services cannot inject raw key
+     * events, so keys map to the closest supported mechanism:
+     * - BACK / HOME / RECENTS: the matching GLOBAL_ACTION_* (same path GoBack uses)
+     * - ENTER: ACTION_IME_ENTER on the focused input node (API 30+)
+     * - VOLUME_UP / VOLUME_DOWN: AudioManager stream-volume adjustment
+     */
+    override suspend fun pressKey(key: hieu9779.automate.core.domain.model.PressKey): Boolean {
+        val service = AccessibilityHostBridge.getInstance()
+        if (service == null) {
+            Timber.e("AccessibilityService not connected")
+            return false
+        }
+        return when (key) {
+            hieu9779.automate.core.domain.model.PressKey.BACK ->
+                performGlobalActionWithRetry(service, AccessibilityService.GLOBAL_ACTION_BACK, "BACK")
+            hieu9779.automate.core.domain.model.PressKey.HOME ->
+                performGlobalActionWithRetry(service, AccessibilityService.GLOBAL_ACTION_HOME, "HOME")
+            hieu9779.automate.core.domain.model.PressKey.RECENTS ->
+                performGlobalActionWithRetry(service, AccessibilityService.GLOBAL_ACTION_RECENTS, "RECENTS")
+            hieu9779.automate.core.domain.model.PressKey.ENTER -> {
+                if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
+                    Timber.w("pressKey ENTER: ACTION_IME_ENTER requires API 30+")
+                    false
+                } else {
+                    val rootNode = service.rootInActiveWindow
+                    val focusedNode = rootNode?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                    if (focusedNode == null) {
+                        Timber.w("pressKey ENTER: no focused input field")
+                        rootNode?.recycle()
+                        false
+                    } else {
+                        try {
+                            focusedNode.performAction(
+                                AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
+                            )
+                        } finally {
+                            focusedNode.recycle()
+                            if (rootNode != null && rootNode !== focusedNode) rootNode.recycle()
+                        }
+                    }
+                }
+            }
+            hieu9779.automate.core.domain.model.PressKey.VOLUME_UP,
+            hieu9779.automate.core.domain.model.PressKey.VOLUME_DOWN -> {
+                val audioManager = service.getSystemService(android.media.AudioManager::class.java)
+                if (audioManager == null) {
+                    false
+                } else {
+                    val direction = if (key == hieu9779.automate.core.domain.model.PressKey.VOLUME_UP) {
+                        android.media.AudioManager.ADJUST_RAISE
+                    } else {
+                        android.media.AudioManager.ADJUST_LOWER
+                    }
+                    audioManager.adjustStreamVolume(
+                        android.media.AudioManager.STREAM_MUSIC,
+                        direction,
+                        0
+                    )
+                    true
+                }
+            }
+        }
+    }
+
+    private suspend fun performGlobalActionWithRetry(
+        service: AccessibilityService,
+        globalAction: Int,
+        label: String
+    ): Boolean {
+        for (attempt in 1..GESTURE_MAX_RETRIES) {
+            if (service.performGlobalAction(globalAction)) return true
+            Timber.w("$label global action failed (attempt $attempt/$GESTURE_MAX_RETRIES)")
+            if (attempt < GESTURE_MAX_RETRIES) delay(GESTURE_RETRY_DELAY_MS)
+        }
+        return false
+    }
+
     override suspend fun pasteFromClipboard(text: String): Boolean {
         val service = AccessibilityHostBridge.getInstance()
         if (service == null) {

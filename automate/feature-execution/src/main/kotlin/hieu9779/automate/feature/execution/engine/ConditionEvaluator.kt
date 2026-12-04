@@ -49,7 +49,7 @@ class ConditionEvaluatorImpl(
             is MacroCondition.LogicAnd -> evaluateBatch(condition.conditions, BatchLogicType.AND, 0, 500L, context, groupThresholdOverride)
             is MacroCondition.CheckVariable -> evaluateCheckVariable(condition, context)
             is MacroCondition.CompareVariables -> evaluateCompareVariables(condition, context)
-            is MacroCondition.TemplateVisible, is MacroCondition.TextVisible -> {
+            is MacroCondition.TemplateVisible, is MacroCondition.TextVisible, is MacroCondition.ColorVisible -> {
                 // Single visual condition - use batch with one item, no retry
                 evaluateBatch(listOf(condition), BatchLogicType.AND, 0, 500L, context, groupThresholdOverride)
             }
@@ -87,6 +87,8 @@ class ConditionEvaluatorImpl(
         // 1. Separate conditions by type
         val skipOnPassTemplates = mutableListOf<MacroCondition.TemplateVisible>()
         val skipOnPassTexts = mutableListOf<MacroCondition.TextVisible>()
+        val skipOnPassColors = mutableListOf<MacroCondition.ColorVisible>()
+        val regularColors = mutableListOf<MacroCondition.ColorVisible>()
         val skipOnPassVariables = mutableListOf<MacroCondition>() // CheckVariable or CompareVariables
         val regularTemplates = mutableListOf<MacroCondition.TemplateVisible>()
         val regularTexts = mutableListOf<MacroCondition.TextVisible>()
@@ -107,6 +109,13 @@ class ConditionEvaluatorImpl(
                         skipOnPassTexts.add(condition)
                     } else {
                         regularTexts.add(condition)
+                    }
+                }
+                is MacroCondition.ColorVisible -> {
+                    if (condition.skipOnPass) {
+                        skipOnPassColors.add(condition)
+                    } else {
+                        regularColors.add(condition)
                     }
                 }
                 is MacroCondition.CheckVariable -> {
@@ -130,8 +139,9 @@ class ConditionEvaluatorImpl(
         Timber.d("Batch evaluate: ${skipOnPassTemplates.size} skipOnPass templates, ${skipOnPassTexts.size} skipOnPass texts, ${skipOnPassVariables.size} skipOnPass variables, ${regularTemplates.size} templates, ${regularTexts.size} texts, ${regularVariables.size} variables, ${groupConditions.size} groups | Logic: $logicType | Retry: $retryCount, ${retryInterval}ms")
 
         // If no conditions that need visual capture or retry
-        val hasVisualConditions = skipOnPassTemplates.isNotEmpty() || skipOnPassTexts.isNotEmpty() || 
-                                   regularTemplates.isNotEmpty() || regularTexts.isNotEmpty()
+        val hasVisualConditions = skipOnPassTemplates.isNotEmpty() || skipOnPassTexts.isNotEmpty() ||
+                                   regularTemplates.isNotEmpty() || regularTexts.isNotEmpty() ||
+                                   skipOnPassColors.isNotEmpty() || regularColors.isNotEmpty()
         val hasVariableConditions = skipOnPassVariables.isNotEmpty() || regularVariables.isNotEmpty()
         
         if (!hasVisualConditions && groupConditions.isEmpty() && !hasVariableConditions) {
@@ -186,8 +196,8 @@ class ConditionEvaluatorImpl(
                     continue
                 }
                 // Last attempt failed to capture
-                val allResults = variableResults + 
-                    List(skipOnPassTemplates.size + skipOnPassTexts.size + regularTemplates.size + regularTexts.size) { false }
+                val allResults = variableResults +
+                    List(skipOnPassTemplates.size + skipOnPassTexts.size + regularTemplates.size + regularTexts.size + regularColors.size) { false }
                 return combineResults(allResults, logicType)
             }
 
@@ -211,6 +221,15 @@ class ConditionEvaluatorImpl(
                     }
                 }
 
+                for (condition in skipOnPassColors) {
+                    val result = evaluateColorWithBitmap(condition, screenBitmap, context)
+                    if (result) {
+                        Timber.d("SkipOnPass triggered by color '${condition.colorHex}' (attempt $attempt)")
+                        screenBitmap.recycle()
+                        return false // Skip action
+                    }
+                }
+
                 // 2e. Check regular visual conditions
                 val templateResults = regularTemplates.map { condition ->
                     evaluateTemplateWithBitmap(condition, screenBitmap, attempt, totalAttempts, groupThresholdOverride, context)
@@ -218,6 +237,10 @@ class ConditionEvaluatorImpl(
 
                 val textResults = regularTexts.map { condition ->
                     evaluateTextWithBitmap(condition, screenBitmap, context)
+                }
+
+                val colorResults = regularColors.map { condition ->
+                    evaluateColorWithBitmap(condition, screenBitmap, context)
                 }
 
                 // 2f. Recursively evaluate group conditions (they use their own retry from parent)
@@ -230,7 +253,7 @@ class ConditionEvaluatorImpl(
                 }
 
                 // 2g. Combine all results
-                val allResults = variableResults + templateResults + textResults + groupResults
+                val allResults = variableResults + templateResults + textResults + colorResults + groupResults
                 val success = combineResults(allResults, logicType)
 
                 Timber.d("Batch attempt $attempt/$totalAttempts: variables=$variableResults, templates=$templateResults, texts=$textResults, groups=$groupResults, combined=$success")
@@ -410,6 +433,50 @@ class ConditionEvaluatorImpl(
         Timber.d("Text '${condition.text}' | Found: $isVisible | Inverted: ${condition.isInverted} | Result: $finalResult")
 
         return finalResult
+    }
+
+    /**
+     * Evaluate a ColorVisible condition against an existing bitmap, using
+     * the pure [hieu9779.automate.core.domain.util.ColorMatching] scan.
+     * Only the (scaled) search region's pixels are read from the bitmap.
+     */
+    private fun evaluateColorWithBitmap(
+        condition: MacroCondition.ColorVisible,
+        screenBitmap: Bitmap,
+        execContext: ExecutionContext? = null
+    ): Boolean {
+        val target = hieu9779.automate.core.domain.util.ColorMatching.parseHexColor(condition.colorHex)
+        if (target == null) {
+            Timber.w("ColorVisible: invalid color hex '${condition.colorHex}'")
+            return false
+        }
+        val scaledRegion = condition.searchRegion?.let { region ->
+            ScreenSizeUtils.scaleRegionForDeviceToBitmap(
+                region = region,
+                sourceScreenWidth = execContext?.sourceScreenWidth,
+                sourceScreenHeight = execContext?.sourceScreenHeight,
+                bitmapWidth = screenBitmap.width,
+                bitmapHeight = screenBitmap.height,
+                context = context
+            )
+        }
+        val x0 = (scaledRegion?.x ?: 0).coerceIn(0, screenBitmap.width - 1)
+        val y0 = (scaledRegion?.y ?: 0).coerceIn(0, screenBitmap.height - 1)
+        val w = if (scaledRegion == null) screenBitmap.width else scaledRegion.width.coerceIn(1, screenBitmap.width - x0)
+        val h = if (scaledRegion == null) screenBitmap.height else scaledRegion.height.coerceIn(1, screenBitmap.height - y0)
+        val pixels = IntArray(w * h)
+        screenBitmap.getPixels(pixels, 0, w, x0, y0, w, h)
+        val found = hieu9779.automate.core.domain.util.ColorMatching.findFirstMatch(
+            pixels = pixels,
+            width = w,
+            height = h,
+            target = target,
+            tolerance = condition.tolerance,
+            region = null
+        ) != null
+        val result = if (condition.isInverted) !found else found
+        Timber.d("Color '${condition.colorHex}' tol=${condition.tolerance} | Found: $found | Inverted: ${condition.isInverted} | Result: $result")
+        return result
     }
 
     /**

@@ -149,6 +149,9 @@ fun AddActionContent(
                     ActionGridData(ActionType.TAP_TEXT, stringResource(R.string.add_action_tap_text), Icons.Default.TextFormat, listOf(Color(0xFF06B6D4), Color(0xFF3B82F6))),
                     ActionGridData(ActionType.FIND_TEXT_TO_COORD, stringResource(R.string.add_action_find_text), Icons.Default.FindInPage, listOf(Color(0xFF06B6D4), Color(0xFF8B5CF6))),
                     ActionGridData(ActionType.TAP_COORDINATE, stringResource(R.string.add_action_tap), Icons.Default.TouchApp, listOf(Color(0xFF10B981), Color(0xFF059669))),
+                    ActionGridData(ActionType.LONG_PRESS, stringResource(R.string.add_action_long_press), Icons.Default.TouchApp, listOf(Color(0xFF10B981), Color(0xFF06B6D4))),
+                    ActionGridData(ActionType.DOUBLE_TAP, stringResource(R.string.add_action_double_tap), Icons.Default.TouchApp, listOf(Color(0xFF10B981), Color(0xFF3B82F6))),
+                    ActionGridData(ActionType.FIND_COLOR, stringResource(R.string.add_action_find_color), Icons.Default.Colorize, listOf(Color(0xFFF59E0B), Color(0xFFEC4899))),
                     ActionGridData(ActionType.SWIPE, stringResource(R.string.add_action_swipe), Icons.Default.Gesture, listOf(Color(0xFFF59E0B), Color(0xFFEF4444))),
                     ActionGridData(ActionType.CUSTOM_SWIPE, stringResource(R.string.add_action_custom_swipe), Icons.Default.Timeline, listOf(Color(0xFFF59E0B), Color(0xFF8B5CF6)))
                 ),
@@ -161,6 +164,10 @@ fun AddActionContent(
                 actions = listOf(
                     ActionGridData(ActionType.WAIT, stringResource(R.string.add_action_wait), Icons.Default.HourglassEmpty, listOf(Color(0xFFF59E0B), Color(0xFFEF4444))),
                     ActionGridData(ActionType.BACK, stringResource(R.string.add_action_back), Icons.AutoMirrored.Filled.ArrowBack, listOf(Color(0xFF6B7280), Color(0xFF4B5563))),
+                    ActionGridData(ActionType.PRESS_KEY, stringResource(R.string.add_action_press_key), Icons.Default.KeyboardCommandKey, listOf(Color(0xFF6B7280), Color(0xFF6366F1))),
+                    ActionGridData(ActionType.LAUNCH_APP, stringResource(R.string.add_action_launch_app), Icons.Default.Launch, listOf(Color(0xFF22C55E), Color(0xFF10B981))),
+                    ActionGridData(ActionType.LABEL, stringResource(R.string.add_action_label), Icons.Default.Label, listOf(Color(0xFF8B5CF6), Color(0xFF6366F1))),
+                    ActionGridData(ActionType.GOTO, stringResource(R.string.add_action_goto), Icons.Default.Redo, listOf(Color(0xFF8B5CF6), Color(0xFFEC4899))),
                     ActionGridData(ActionType.RUN_MACRO, stringResource(R.string.add_action_run_macro), Icons.Default.PlayArrow, listOf(Color(0xFF10B981), Color(0xFF06B6D4))),
                     ActionGridData(ActionType.END_MACRO, stringResource(R.string.add_action_end_macro), Icons.AutoMirrored.Filled.ExitToApp, listOf(Color(0xFFEF4444), Color(0xFFDC2626)))
                 ),
@@ -173,6 +180,7 @@ fun AddActionContent(
                 actions = listOf(
                     ActionGridData(ActionType.SET_VARIABLE, stringResource(R.string.add_action_set_var), Icons.Default.Edit, listOf(Color(0xFFEC4899), Color(0xFFF43F5E))),
                     ActionGridData(ActionType.PASTE_VARIABLE, stringResource(R.string.add_action_paste_variable), Icons.Default.ContentPaste, listOf(Color(0xFFEC4899), Color(0xFFF43F5E))),
+                    ActionGridData(ActionType.TYPE_TEXT, stringResource(R.string.add_action_type_text), Icons.Default.Keyboard, listOf(Color(0xFFEC4899), Color(0xFF8B5CF6))),
                     ActionGridData(ActionType.SET_COORDINATE, stringResource(R.string.add_action_set_coord), Icons.Default.PinDrop, listOf(Color(0xFF8B5CF6), Color(0xFFEC4899))),
                     ActionGridData(ActionType.READ_TEXT, stringResource(R.string.add_action_read_text), Icons.Default.DocumentScanner, listOf(Color(0xFF8B5CF6), Color(0xFFEC4899))),
                     ActionGridData(ActionType.LOOP_START, stringResource(R.string.add_action_loop_start), Icons.Default.Repeat, listOf(Color(0xFF8B5CF6), Color(0xFFA855F7))),

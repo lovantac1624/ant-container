@@ -644,6 +644,112 @@ private fun ActionSettingsContent(
         is MacroAction.GoBack -> {
             GoBackEditor()
         }
+
+        is MacroAction.LongPress -> {
+            LongPressEditor(
+                x = editorState.pressX,
+                y = editorState.pressY,
+                durationMs = editorState.longPressDurationMs,
+                coordinateVariable = editorState.pressCoordinateVariable,
+                variables = variables,
+                onXChange = { editorState.pressX = it },
+                onYChange = { editorState.pressY = it },
+                onDurationChange = { editorState.longPressDurationMs = it },
+                onCoordinateVariableChange = { variable ->
+                    editorState.pressCoordinateVariable = variable
+                    onActionModified(action.copy(action = macroAction.copy(coordinateVariable = variable)))
+                },
+                onPickLocation = onPickLocation,
+                onFocusChange = onFocusChange
+            )
+        }
+
+        is MacroAction.DoubleTap -> {
+            DoubleTapEditor(
+                x = editorState.pressX,
+                y = editorState.pressY,
+                intervalMs = editorState.doubleTapIntervalMs,
+                coordinateVariable = editorState.pressCoordinateVariable,
+                variables = variables,
+                onXChange = { editorState.pressX = it },
+                onYChange = { editorState.pressY = it },
+                onIntervalChange = { editorState.doubleTapIntervalMs = it },
+                onCoordinateVariableChange = { variable ->
+                    editorState.pressCoordinateVariable = variable
+                    onActionModified(action.copy(action = macroAction.copy(coordinateVariable = variable)))
+                },
+                onPickLocation = onPickLocation,
+                onFocusChange = onFocusChange
+            )
+        }
+
+        is MacroAction.TypeText -> {
+            TypeTextEditor(
+                text = editorState.typeText,
+                onTextChange = { editorState.typeText = it },
+                onFocusChange = onFocusChange
+            )
+        }
+
+        is MacroAction.PressKeyAction -> {
+            PressKeyEditor(
+                key = editorState.pressKey,
+                onKeyChange = { key ->
+                    editorState.pressKey = key
+                    onActionModified(action.copy(action = macroAction.copy(key = key)))
+                }
+            )
+        }
+
+        is MacroAction.LaunchApp -> {
+            LaunchAppEditor(
+                packageName = editorState.launchPackageName,
+                waitTimeoutMs = editorState.launchWaitTimeoutMs,
+                onPackageNameChange = { editorState.launchPackageName = it },
+                onWaitTimeoutChange = { editorState.launchWaitTimeoutMs = it },
+                onFocusChange = onFocusChange
+            )
+        }
+
+        is MacroAction.FindColor -> {
+            FindColorEditor(
+                colorHex = editorState.findColorHex,
+                tolerance = editorState.findColorTolerance,
+                variableName = editorState.findColorVariableName,
+                variables = variables,
+                searchRegion = editorState.findColorSearchRegion,
+                onColorHexChange = { editorState.findColorHex = it },
+                onToleranceChange = { editorState.findColorTolerance = it },
+                onVariableNameChange = { name ->
+                    editorState.findColorVariableName = name
+                    onActionModified(action.copy(action = macroAction.copy(variableName = name)))
+                },
+                onSearchRegionChange = { region ->
+                    editorState.findColorSearchRegion = region
+                    onActionModified(action.copy(action = macroAction.copy(searchRegion = region)))
+                },
+                onPickRegion = onPickRegion,
+                onFocusChange = onFocusChange
+            )
+        }
+
+        is MacroAction.Label -> {
+            LabelEditor(
+                name = editorState.labelName,
+                label = "Label Name",
+                onNameChange = { editorState.labelName = it },
+                onFocusChange = onFocusChange
+            )
+        }
+
+        is MacroAction.GoTo -> {
+            LabelEditor(
+                name = editorState.labelName,
+                label = "Go To Label",
+                onNameChange = { editorState.labelName = it },
+                onFocusChange = onFocusChange
+            )
+        }
         
         is MacroAction.RunMacro -> {
             RunMacroEditor(

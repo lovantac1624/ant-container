@@ -51,4 +51,8 @@ class RoutableGestureDispatcher(
     override suspend fun pasteFromClipboard(text: String): Boolean {
         return active().pasteFromClipboard(text)
     }
+
+    override suspend fun pressKey(key: hieu9779.automate.core.domain.model.PressKey): Boolean {
+        return active().pressKey(key)
+    }
 }

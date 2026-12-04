@@ -566,9 +566,12 @@ class FloatingBuilderViewModel(
         
         val newAction = when (pickTarget) {
             PickTarget.TAP_COORDINATE -> {
-                if (action is MacroAction.TapCoordinate) {
-                    action.copy(x = x1, y = y1)
-                } else action
+                when (action) {
+                    is MacroAction.TapCoordinate -> action.copy(x = x1, y = y1)
+                    is MacroAction.LongPress -> action.copy(x = x1, y = y1)
+                    is MacroAction.DoubleTap -> action.copy(x = x1, y = y1)
+                    else -> action
+                }
             }
             PickTarget.SWIPE_PATH -> {
                 if (action is MacroAction.Swipe && x2 != null && y2 != null) {
@@ -593,6 +596,8 @@ class FloatingBuilderViewModel(
         val action = _editingActionItem.value?.action
         return when (action) {
             is MacroAction.TapCoordinate -> Quad(action.x, action.y, null, null)
+            is MacroAction.LongPress -> Quad(action.x, action.y, null, null)
+            is MacroAction.DoubleTap -> Quad(action.x, action.y, null, null)
             is MacroAction.Swipe -> Quad(action.fromX, action.fromY, action.toX, action.toY)
             else -> Quad(0, 0, null, null)
         }
@@ -692,6 +697,37 @@ class FloatingBuilderViewModel(
                 delay = defaultDelay,
                 postDelay = defaultPostDelay
             )
+            ActionType.LONG_PRESS -> MacroAction.LongPress(
+                x = 500, y = 1000,
+                delay = defaultDelay,
+                postDelay = defaultPostDelay
+            )
+            ActionType.DOUBLE_TAP -> MacroAction.DoubleTap(
+                x = 500, y = 1000,
+                delay = defaultDelay,
+                postDelay = defaultPostDelay
+            )
+            ActionType.TYPE_TEXT -> MacroAction.TypeText(
+                text = "",
+                delay = defaultDelay,
+                postDelay = defaultPostDelay
+            )
+            ActionType.PRESS_KEY -> MacroAction.PressKeyAction(
+                delay = defaultDelay,
+                postDelay = defaultPostDelay
+            )
+            ActionType.LAUNCH_APP -> MacroAction.LaunchApp(
+                packageName = "",
+                delay = defaultDelay,
+                postDelay = defaultPostDelay
+            )
+            ActionType.FIND_COLOR -> MacroAction.FindColor(
+                variableName = "",
+                delay = defaultDelay,
+                postDelay = defaultPostDelay
+            )
+            ActionType.LABEL -> MacroAction.Label(name = "")
+            ActionType.GOTO -> MacroAction.GoTo(label = "")
             else -> null
         }
     }

@@ -241,6 +241,65 @@ class ActionEditorState(
     val httpParseRules = mutableStateListOf<HttpResponseParseRule>().apply {
         addAll((initialAction as? MacroAction.HttpRequest)?.parseRules ?: emptyList())
     }
+
+    // LongPress / DoubleTap (shared coordinate fields, own timing fields)
+    var pressX by mutableStateOf(
+        (initialAction as? MacroAction.LongPress)?.x?.toString()
+            ?: (initialAction as? MacroAction.DoubleTap)?.x?.toString() ?: "0"
+    )
+    var pressY by mutableStateOf(
+        (initialAction as? MacroAction.LongPress)?.y?.toString()
+            ?: (initialAction as? MacroAction.DoubleTap)?.y?.toString() ?: "0"
+    )
+    var pressCoordinateVariable by mutableStateOf(
+        (initialAction as? MacroAction.LongPress)?.coordinateVariable
+            ?: (initialAction as? MacroAction.DoubleTap)?.coordinateVariable
+    )
+    var longPressDurationMs by mutableStateOf(
+        (initialAction as? MacroAction.LongPress)?.durationMs?.toString() ?: "600"
+    )
+    var doubleTapIntervalMs by mutableStateOf(
+        (initialAction as? MacroAction.DoubleTap)?.intervalMs?.toString() ?: "120"
+    )
+
+    // TypeText
+    var typeText by mutableStateOf(
+        (initialAction as? MacroAction.TypeText)?.text ?: ""
+    )
+
+    // PressKeyAction
+    var pressKey by mutableStateOf(
+        (initialAction as? MacroAction.PressKeyAction)?.key
+            ?: hieu9779.automate.core.domain.model.PressKey.ENTER
+    )
+
+    // LaunchApp
+    var launchPackageName by mutableStateOf(
+        (initialAction as? MacroAction.LaunchApp)?.packageName ?: ""
+    )
+    var launchWaitTimeoutMs by mutableStateOf(
+        (initialAction as? MacroAction.LaunchApp)?.waitTimeoutMs?.toString() ?: "5000"
+    )
+
+    // FindColor
+    var findColorHex by mutableStateOf(
+        (initialAction as? MacroAction.FindColor)?.colorHex ?: "#FFFFFF"
+    )
+    var findColorTolerance by mutableStateOf(
+        (initialAction as? MacroAction.FindColor)?.tolerance?.toString() ?: "16"
+    )
+    var findColorVariableName by mutableStateOf(
+        (initialAction as? MacroAction.FindColor)?.variableName ?: ""
+    )
+    var findColorSearchRegion by mutableStateOf(
+        (initialAction as? MacroAction.FindColor)?.searchRegion
+    )
+
+    // Label / GoTo
+    var labelName by mutableStateOf(
+        (initialAction as? MacroAction.Label)?.name
+            ?: (initialAction as? MacroAction.GoTo)?.label ?: ""
+    )
 }
 
 @Composable
@@ -441,6 +500,72 @@ fun buildUpdatedAction(
             approachY = state.customSwipeApproachY,
             approachVariable = state.customSwipeApproachVariable.takeIf { !it.isNullOrBlank() },
             preSwipeDuration = (state.customSwipePreSwipeDuration.toLongOrNull() ?: 300L).coerceAtLeast(50L),
+            delay = delayMs,
+            postDelay = postDelayMs,
+            conditionRetryCount = conditionRetryCount,
+            conditionRetryInterval = conditionRetryInterval
+        )
+        is MacroAction.LongPress -> macroAction.copy(
+            x = state.pressX.toIntOrNull() ?: 0,
+            y = state.pressY.toIntOrNull() ?: 0,
+            coordinateVariable = state.pressCoordinateVariable,
+            durationMs = (state.longPressDurationMs.toLongOrNull() ?: 600L).coerceAtLeast(50L),
+            delay = delayMs,
+            postDelay = postDelayMs,
+            conditionRetryCount = conditionRetryCount,
+            conditionRetryInterval = conditionRetryInterval
+        )
+        is MacroAction.DoubleTap -> macroAction.copy(
+            x = state.pressX.toIntOrNull() ?: 0,
+            y = state.pressY.toIntOrNull() ?: 0,
+            coordinateVariable = state.pressCoordinateVariable,
+            intervalMs = (state.doubleTapIntervalMs.toLongOrNull() ?: 120L).coerceAtLeast(0L),
+            delay = delayMs,
+            postDelay = postDelayMs,
+            conditionRetryCount = conditionRetryCount,
+            conditionRetryInterval = conditionRetryInterval
+        )
+        is MacroAction.TypeText -> macroAction.copy(
+            text = state.typeText,
+            delay = delayMs,
+            postDelay = postDelayMs,
+            conditionRetryCount = conditionRetryCount,
+            conditionRetryInterval = conditionRetryInterval
+        )
+        is MacroAction.PressKeyAction -> macroAction.copy(
+            key = state.pressKey,
+            delay = delayMs,
+            postDelay = postDelayMs,
+            conditionRetryCount = conditionRetryCount,
+            conditionRetryInterval = conditionRetryInterval
+        )
+        is MacroAction.LaunchApp -> macroAction.copy(
+            packageName = state.launchPackageName,
+            waitTimeoutMs = (state.launchWaitTimeoutMs.toLongOrNull() ?: 5000L).coerceAtLeast(0L),
+            delay = delayMs,
+            postDelay = postDelayMs,
+            conditionRetryCount = conditionRetryCount,
+            conditionRetryInterval = conditionRetryInterval
+        )
+        is MacroAction.FindColor -> macroAction.copy(
+            colorHex = state.findColorHex,
+            variableName = state.findColorVariableName,
+            tolerance = (state.findColorTolerance.toIntOrNull() ?: 16).coerceIn(0, 255),
+            searchRegion = state.findColorSearchRegion,
+            delay = delayMs,
+            postDelay = postDelayMs,
+            conditionRetryCount = conditionRetryCount,
+            conditionRetryInterval = conditionRetryInterval
+        )
+        is MacroAction.Label -> macroAction.copy(
+            name = state.labelName,
+            delay = delayMs,
+            postDelay = postDelayMs,
+            conditionRetryCount = conditionRetryCount,
+            conditionRetryInterval = conditionRetryInterval
+        )
+        is MacroAction.GoTo -> macroAction.copy(
+            label = state.labelName,
             delay = delayMs,
             postDelay = postDelayMs,
             conditionRetryCount = conditionRetryCount,

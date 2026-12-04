@@ -188,6 +188,34 @@ class VirtualDisplayGestureDispatcher(
         return false
     }
 
+    /**
+     * PressKey inside the virtual display: the same generic key path Back
+     * uses — touch bridge `sendKeyEvent(keyCode)` when connected, otherwise
+     * ADB `keyevent -d <displayId>` — so every key lands in THIS region's
+     * display only.
+     */
+    override suspend fun pressKey(key: hieu9779.automate.core.domain.model.PressKey): Boolean {
+        val keyCode = when (key) {
+            hieu9779.automate.core.domain.model.PressKey.HOME -> KeyEvent.KEYCODE_HOME
+            hieu9779.automate.core.domain.model.PressKey.ENTER -> KeyEvent.KEYCODE_ENTER
+            hieu9779.automate.core.domain.model.PressKey.RECENTS -> KeyEvent.KEYCODE_APP_SWITCH
+            hieu9779.automate.core.domain.model.PressKey.BACK -> KeyEvent.KEYCODE_BACK
+            hieu9779.automate.core.domain.model.PressKey.VOLUME_UP -> KeyEvent.KEYCODE_VOLUME_UP
+            hieu9779.automate.core.domain.model.PressKey.VOLUME_DOWN -> KeyEvent.KEYCODE_VOLUME_DOWN
+        }
+        val session = VirtualDisplayTargetManager.effectiveSession() ?: return false
+        val bridge = VirtualDisplayAutoMateAccess.getTouchBridge(session.regionId)
+        if (bridge != null && bridge.isConnected) {
+            return bridge.sendKeyEvent(keyCode)
+        }
+        if (LocalAdbClient.getInstance().isConnected()) {
+            LocalAdbClient.getInstance().keyevent(session.displayId, keyCode)
+            return true
+        }
+        bridge?.connectAsync()
+        return false
+    }
+
     override suspend fun swipePath(waypoints: List<Pair<Int, Int>>, durationMs: Long): Boolean {
         if (waypoints.size < 2) {
             return false

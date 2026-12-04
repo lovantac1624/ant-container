@@ -65,6 +65,9 @@ object AutoMateHostBridge {
         single { AccessibilityGestureDispatcher() }
         single { VirtualDisplayGestureDispatcher(androidContext()) }
         single<GestureDispatcher> { RoutableGestureDispatcher(fallback = get(), vdDispatcher = get()) }
+        // Overrides the standalone AppLauncher from executionModule:
+        // launches inside the targeted Virtual Display region when one is bound.
+        single<hieu9779.automate.core.domain.executor.AppLauncher> { VirtualDisplayAppLauncher(androidContext()) }
         single { AndroidAccessibilityMonitor(androidContext()) }
         single<AccessibilityServiceMonitor> { TargetAwareAccessibilityMonitor(fallback = get()) }
         single { AccessibilityServiceStateImpl() }

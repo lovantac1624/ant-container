@@ -8,6 +8,7 @@ import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.FindInPage
+import androidx.compose.material.icons.filled.Colorize
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material3.*
@@ -56,6 +57,7 @@ fun ConditionNode(
                         imageVector = when (condition) {
                             is MacroCondition.TemplateVisible -> Icons.Default.Image
                             is MacroCondition.TextVisible -> Icons.Default.FindInPage
+                            is MacroCondition.ColorVisible -> Icons.Default.Colorize
                             is MacroCondition.LogicOr -> Icons.AutoMirrored.Filled.CallSplit
                             is MacroCondition.LogicAnd -> Icons.Default.Link
                             is MacroCondition.CheckVariable -> Icons.Default.DataObject
@@ -70,6 +72,7 @@ fun ConditionNode(
                         text = when (condition) {
                             is MacroCondition.TemplateVisible -> "Template Visible"
                             is MacroCondition.TextVisible -> "Text Visible"
+                            is MacroCondition.ColorVisible -> "Color Visible"
                             is MacroCondition.LogicOr -> "OR Group (Any true)"
                             is MacroCondition.LogicAnd -> "AND Group (All true)"
                             is MacroCondition.CheckVariable -> "Check Variable"
@@ -146,6 +149,14 @@ fun ConditionNode(
                         onFocusChange = onFocusChange,
                         onCopy = onCopy,
                         onPasteCondition = onPasteCondition
+                    )
+                }
+                is MacroCondition.ColorVisible -> {
+                    ColorVisibleConditionContent(
+                        condition = condition,
+                        onUpdate = { newCond -> onUpdate(path, newCond) },
+                        onPickRegion = { region -> onPickRegion(path, region) },
+                        onFocusChange = onFocusChange
                     )
                 }
                 is MacroCondition.CheckVariable -> {

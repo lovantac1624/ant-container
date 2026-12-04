@@ -1,5 +1,7 @@
 package hieu9779.automate.core.domain.executor
 
+import hieu9779.automate.core.domain.model.PressKey
+
 /**
  * Interface for dispatching gestures to the system
  */
@@ -63,4 +65,16 @@ interface GestureDispatcher {
      * @return true if a focused editable field accepted the paste
      */
     suspend fun pasteFromClipboard(text: String): Boolean
+
+    /**
+     * Dispatch a hardware/system key press.
+     *
+     * Embedded Virtual Display dispatchers route this through the region's
+     * touch bridge (`sendKeyEvent`) or ADB `keyevent -d <displayId>`, so all
+     * keys work per-region. The standalone accessibility dispatcher maps
+     * BACK/HOME/RECENTS to global actions, ENTER to the focused field's IME
+     * action, and volume keys to AudioManager. Default returns false for
+     * dispatchers that cannot send keys.
+     */
+    suspend fun pressKey(key: PressKey): Boolean = false
 }

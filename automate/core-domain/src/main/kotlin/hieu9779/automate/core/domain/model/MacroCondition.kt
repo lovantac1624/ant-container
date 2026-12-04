@@ -27,6 +27,21 @@ sealed interface MacroCondition {
         val skipOnPass: Boolean = false
     ) : MacroCondition
 
+    /**
+     * True when at least one pixel matching [colorHex] exists on screen
+     * (optionally only inside [searchRegion]). A pixel matches when every
+     * RGB channel differs by at most [tolerance] (0-255 per channel).
+     */
+    @Serializable
+    @SerialName("color_visible")
+    data class ColorVisible(
+        val colorHex: String = "#FFFFFF",
+        val searchRegion: Region? = null,
+        val tolerance: Int = 16,
+        val isInverted: Boolean = false,
+        val skipOnPass: Boolean = false
+    ) : MacroCondition
+
     @Serializable
     @SerialName("logic_or")
     data class LogicOr(

@@ -90,6 +90,14 @@ class ActionTemplateRemapper {
                 conditions = remappedConditions
             )
             is MacroAction.HttpRequest -> action.copy(conditions = remappedConditions)
+            is MacroAction.LongPress -> action.copy(conditions = remappedConditions)
+            is MacroAction.DoubleTap -> action.copy(conditions = remappedConditions)
+            is MacroAction.TypeText -> action.copy(conditions = remappedConditions)
+            is MacroAction.PressKeyAction -> action.copy(conditions = remappedConditions)
+            is MacroAction.LaunchApp -> action.copy(conditions = remappedConditions)
+            is MacroAction.FindColor -> action.copy(conditions = remappedConditions)
+            is MacroAction.Label -> action.copy(conditions = remappedConditions)
+            is MacroAction.GoTo -> action.copy(conditions = remappedConditions)
         }
     }
     
@@ -127,6 +135,7 @@ class ActionTemplateRemapper {
             
             // Conditions without template IDs
             is MacroCondition.TextVisible -> condition
+            is MacroCondition.ColorVisible -> condition
             is MacroCondition.CheckVariable -> condition
             is MacroCondition.CompareVariables -> condition
         }

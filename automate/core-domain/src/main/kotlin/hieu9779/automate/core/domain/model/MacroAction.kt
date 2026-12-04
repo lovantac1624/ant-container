@@ -340,6 +340,132 @@ sealed class MacroAction {
     ) : MacroAction()
 
     @Serializable
+    @SerialName("long_press")
+    data class LongPress(
+        val x: Int = 0,
+        val y: Int = 0,
+        val coordinateVariable: String? = null,
+        val durationMs: Long = 600,
+        override val delay: Long = 100,
+        override val postDelay: Long = 500,
+        override val conditions: List<MacroCondition> = emptyList(),
+        override val conditionRetryCount: Int = 10,
+        override val conditionRetryInterval: Long = 500L
+    ) : MacroAction()
+
+    @Serializable
+    @SerialName("double_tap")
+    data class DoubleTap(
+        val x: Int = 0,
+        val y: Int = 0,
+        val coordinateVariable: String? = null,
+        val intervalMs: Long = 120,
+        override val delay: Long = 100,
+        override val postDelay: Long = 500,
+        override val conditions: List<MacroCondition> = emptyList(),
+        override val conditionRetryCount: Int = 10,
+        override val conditionRetryInterval: Long = 500L
+    ) : MacroAction()
+
+    /**
+     * Type literal [text] (with `${variable}` interpolation) into the currently
+     * focused input field. Uses the same delivery mechanism as [PasteVariable]:
+     * standalone runs paste via clipboard + ACTION_PASTE on the focused
+     * accessibility node; embedded Virtual Display runs send the text through
+     * the region's touch bridge / ADB `input text`, i.e. real key events into
+     * the virtual display — so this works in VD mode, not only standalone.
+     */
+    @Serializable
+    @SerialName("type_text")
+    data class TypeText(
+        val text: String = "",
+        override val delay: Long = 100,
+        override val postDelay: Long = 500,
+        override val conditions: List<MacroCondition> = emptyList(),
+        override val conditionRetryCount: Int = 10,
+        override val conditionRetryInterval: Long = 500L
+    ) : MacroAction()
+
+    @Serializable
+    @SerialName("press_key")
+    data class PressKeyAction(
+        val key: PressKey = PressKey.ENTER,
+        override val delay: Long = 100,
+        override val postDelay: Long = 500,
+        override val conditions: List<MacroCondition> = emptyList(),
+        override val conditionRetryCount: Int = 10,
+        override val conditionRetryInterval: Long = 500L
+    ) : MacroAction()
+
+    /**
+     * Launch an app by package name (`${variable}` interpolation supported).
+     * In embedded mode the host's AppLauncher launches the package inside the
+     * bound region's virtual display (BlackBox `launchApk` with the region's
+     * launch-display options); in standalone mode it uses the platform
+     * launch intent. When [waitTimeoutMs] > 0 the executor polls until the
+     * app reports foreground/running or the timeout expires (failure).
+     */
+    @Serializable
+    @SerialName("launch_app")
+    data class LaunchApp(
+        val packageName: String = "",
+        val waitTimeoutMs: Long = 5000,
+        override val delay: Long = 100,
+        override val postDelay: Long = 500,
+        override val conditions: List<MacroCondition> = emptyList(),
+        override val conditionRetryCount: Int = 10,
+        override val conditionRetryInterval: Long = 500L
+    ) : MacroAction()
+
+    /**
+     * Find the first pixel matching [colorHex] (optionally inside
+     * [searchRegion]) and store its coordinate in a COORDINATE variable.
+     * A pixel matches when every RGB channel differs by at most [tolerance].
+     * If no pixel matches, stores [Coordinate.EMPTY] (mirrors FindTemplate).
+     */
+    @Serializable
+    @SerialName("find_color")
+    data class FindColor(
+        val colorHex: String = "#FFFFFF",
+        val variableName: String,
+        val tolerance: Int = 16,
+        val searchRegion: Region? = null,
+        override val delay: Long = 100,
+        override val postDelay: Long = 500,
+        override val conditions: List<MacroCondition> = emptyList(),
+        override val conditionRetryCount: Int = 10,
+        override val conditionRetryInterval: Long = 500L
+    ) : MacroAction()
+
+    /** No-op marker that [GoTo] jumps to. Resolved by MacroExecutionEngine. */
+    @Serializable
+    @SerialName("label")
+    data class Label(
+        val name: String = "",
+        override val delay: Long = 0,
+        override val postDelay: Long = 0,
+        override val conditions: List<MacroCondition> = emptyList(),
+        override val conditionRetryCount: Int = 10,
+        override val conditionRetryInterval: Long = 500L
+    ) : MacroAction()
+
+    /**
+     * Jump to the action following the [Label] with the same [label] name in
+     * the same macro's action list. Handled by MacroExecutionEngine (like the
+     * loop jumps); a missing label fails the action.
+     */
+    @Serializable
+    @SerialName("goto")
+    data class GoTo(
+        val label: String = "",
+        override val delay: Long = 0,
+        override val postDelay: Long = 0,
+        override val conditions: List<MacroCondition> = emptyList(),
+        override val conditionRetryCount: Int = 10,
+        override val conditionRetryInterval: Long = 500L
+    ) : MacroAction()
+
+    @Serializable
     @SerialName("custom_swipe")
     data class CustomSwipe(
         val waypoints: List<SwipeWaypoint> = emptyList(),
@@ -358,6 +484,17 @@ sealed class MacroAction {
         override val conditionRetryCount: Int = 10,
         override val conditionRetryInterval: Long = 500L
     ) : MacroAction()
+}
+
+/** Keys that [MacroAction.PressKeyAction] can dispatch. */
+@Serializable
+enum class PressKey {
+    HOME,
+    ENTER,
+    RECENTS,
+    BACK,
+    VOLUME_UP,
+    VOLUME_DOWN
 }
 
 /**

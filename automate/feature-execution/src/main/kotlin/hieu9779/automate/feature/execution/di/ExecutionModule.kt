@@ -48,6 +48,12 @@ val executionModule = module {
 
     single<HttpClient> { OkHttpMacroHttpClient() }
 
+    // Standalone LaunchApp support; the Ant Container host module overrides
+    // this with a Virtual-Display-aware AppLauncher.
+    single<hieu9779.automate.core.domain.executor.AppLauncher> {
+        hieu9779.automate.feature.execution.executor.StandaloneAppLauncher(androidContext())
+    }
+
     single<ScreenCaptureClient> { RealScreenCaptureClient(screenCaptureRegistry = get()) }
     
     single<ScreenshotProvider> { ScreenCaptureScreenshotProvider(screenCaptureClient = get()) }
@@ -61,7 +67,8 @@ val executionModule = module {
             screenCaptureClient = get(),
             debugOverlayHelper = get(),
             visionRepository = get(),
-            httpClient = get()
+            httpClient = get(),
+            appLauncher = get()
         )
     }
     

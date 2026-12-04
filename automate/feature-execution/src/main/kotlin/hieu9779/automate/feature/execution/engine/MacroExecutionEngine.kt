@@ -428,6 +428,34 @@ class MacroExecutionEngine(
             is MacroAction.RunMacro -> {
                 processRunMacro(action, macro, executionContext, actionResults, isSubMacro)
             }
+
+            is MacroAction.Label -> {
+                // No-op marker; GoTo targets resolve to this index and the
+                // main loop advances past it.
+                actionResults.add(ActionResult.Success(action, 0))
+                ActionProcessResult.Continue
+            }
+
+            is MacroAction.GoTo -> {
+                val labelIndex = LabelResolver.findLabelIndex(macro.actions, action.label)
+                if (labelIndex == -1) {
+                    Timber.e("GoTo: label '${action.label}' not found in macro '${macro.name}'")
+                    actionResults.add(ActionResult.Failure(action, "Label '${action.label}' not found", 0))
+                    if (macro.loopConfig.stopOnError) {
+                        throw ExecutionException("GoTo label not found: '${action.label}'")
+                    }
+                    ActionProcessResult.Continue
+                } else {
+                    // Note: like the loop jumps, there is no extra tight-loop
+                    // safeguard here beyond the engine's existing protections
+                    // (cancellation, pause, and the macro-level loop config) —
+                    // a GoTo cycle with no Wait behaves exactly like an
+                    // unbounded LoopStart/LoopEnd cycle.
+                    Timber.d("GoTo: jumping to label '${action.label}' at index $labelIndex")
+                    actionResults.add(ActionResult.Success(action, 0))
+                    ActionProcessResult.JumpTo(labelIndex)
+                }
+            }
             
             else -> {
                 // Execute regular action

@@ -94,6 +94,14 @@
     <string name="add_action_loop_table">Lặp bảng</string>
     <string name="add_action_clear_table">Xoá bảng</string>
     <string name="add_action_run_macro">Chạy Macro</string>
+    <string name="add_action_long_press">Nhấn giữ</string>
+    <string name="add_action_double_tap">Chạm đúp</string>
+    <string name="add_action_type_text">Gõ chữ</string>
+    <string name="add_action_press_key">Bấm phím</string>
+    <string name="add_action_launch_app">Mở ứng dụng</string>
+    <string name="add_action_find_color">Tìm màu</string>
+    <string name="add_action_label">Nhãn</string>
+    <string name="add_action_goto">Nhảy tới nhãn</string>
     <string name="add_action_category_basic">Hành động cơ bản</string>
     <string name="add_action_category_template">Hành động mẫu</string>
     <string name="add_action_category_text">Hành động văn bản</string>
