@@ -173,4 +173,28 @@ class AutoMateEmbeddedRunPolicyTest {
             AutoMateEmbeddedRunPolicy.builderOpenRoute(embedded = false)
         )
     }
+
+    // Recorder mode chooser: embedded sessions must present it as an
+    // inline section inside the Studio layout — the dialog form is
+    // emitted at the content root before the Scaffold, and an
+    // in-composition dialog there renders UNDER the opaque Scaffold,
+    // invisible and unclickable in both embedded hosts (field failure
+    // 2026-12-04: recorder unstartable after the image-mode build).
+    // The activity Studio's platform dialog is its own window and is
+    // unaffected by composition order.
+    @Test
+    fun `embedded studio presents the recorder chooser inline`() {
+        assertEquals(
+            AutoMateEmbeddedRunPolicy.RecordChooserPresentation.INLINE_SECTION,
+            AutoMateEmbeddedRunPolicy.recordChooserPresentation(embedded = true)
+        )
+    }
+
+    @Test
+    fun `activity studio keeps the platform recorder chooser dialog`() {
+        assertEquals(
+            AutoMateEmbeddedRunPolicy.RecordChooserPresentation.PLATFORM_DIALOG,
+            AutoMateEmbeddedRunPolicy.recordChooserPresentation(embedded = false)
+        )
+    }
 }

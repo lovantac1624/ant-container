@@ -134,6 +134,39 @@ object AutoMateEmbeddedRunPolicy {
         if (embedded) BuilderOpenRoute.IN_WINDOW_NAVIGATION
         else BuilderOpenRoute.FLOATING_OVERLAY_SERVICE
 
+    /** How the recorder mode chooser (tọa độ / hình ảnh) is presented. */
+    enum class RecordChooserPresentation {
+        /**
+         * An inline expanding section inside the Studio's own layout
+         * (under the "⏺ Ghi thao tác" row in the top bar). Required
+         * when embedded: the chooser used to be a HostedAlertDialog
+         * emitted at the content root BEFORE the Scaffold, and an
+         * in-composition dialog emitted there is drawn — and
+         * hit-tested — UNDER the opaque Scaffold that follows it in
+         * composition order, so in the embedded hosts it was invisible
+         * and unclickable (field failure 2026-12-04: after the
+         * 3c4c884 build the recorder could not be started at all —
+         * "không bấm vào chế độ hình ảnh được" — and no recorder line
+         * ever reached the log). Inline content inside the Scaffold
+         * has no z-order ambiguity in either embedded host (windowed
+         * or fullscreen, same composition).
+         */
+        INLINE_SECTION,
+
+        /**
+         * The platform (material3) alert dialog. Only for the
+         * standalone Activity Studio, whose pinned sessions can also
+         * show the chooser; a real Activity window draws dialogs
+         * above the content as their own windows, so ordering inside
+         * the composition does not matter there.
+         */
+        PLATFORM_DIALOG
+    }
+
+    fun recordChooserPresentation(embedded: Boolean): RecordChooserPresentation =
+        if (embedded) RecordChooserPresentation.INLINE_SECTION
+        else RecordChooserPresentation.PLATFORM_DIALOG
+
     /** Which ExecutionOverlayService start entry an embedded start uses. */
     enum class ServiceEntry {
         /** ExecutionOverlayService.startInWindow — a plain macro run. */

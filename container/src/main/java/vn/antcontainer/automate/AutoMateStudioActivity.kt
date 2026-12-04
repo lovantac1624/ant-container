@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -75,6 +76,7 @@ import hieu9779.automate.feature.template.library.TemplateLibraryScreen
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import vn.antcontainer.LaunchDiagnostics
 import vn.antcontainer.WebControlLiveGate
 
 /**
@@ -832,35 +834,72 @@ internal fun AutoMateStudioContent(
     // Recorder mode chooser: coordinate mode replays the recorded
     // points; image mode captures a template crop at each tap and the
     // step becomes TapOnTemplate (see AutoMateRecorderController).
-    if (showRecordModeChooser && pinnedRegionId != null) {
+    //
+    // Presentation is host-dependent (see
+    // [AutoMateEmbeddedRunPolicy.recordChooserPresentation]): EMBEDDED
+    // sessions render the chooser as an INLINE expanding section in
+    // the top bar, under the recorder row (see the topBar below) —
+    // NOT as a dialog. The dialog form used to be emitted here, at
+    // the content root BEFORE the Scaffold: an in-composition dialog
+    // emitted there is drawn and hit-tested UNDER the opaque Scaffold
+    // composed after it, so in both embedded hosts it was invisible
+    // and unclickable and the recorder could not be started at all
+    // (field failure 2026-12-04, build 3c4c884: "không bấm vào chế độ
+    // hình ảnh được", zero recorder lines in the log). Only the
+    // standalone Activity session — where this state can be reached
+    // from a pinned session — keeps the platform dialog below, whose
+    // own window is unaffected by composition order.
+    val startRecordingWithMode: (RecorderMode) -> Unit = { recordMode ->
         val recordRegion = pinnedRegionId
-        val startWithMode: (RecorderMode) -> Unit = { recordMode ->
-            showRecordModeChooser = false
-            if (checkWebControlInterlockOrWarn()) {
-                val started = AutoMateRecorderHub
-                    .controllerFor(recordRegion)
-                    ?.startRecording(recordMode) == true
-                if (started) {
-                    onExitStudio()
-                } else {
-                    scope.launch {
-                        snackbarHostState.showSnackbar(
-                            message = "Không bắt đầu ghi được — máy $recordRegion đang ghi hoặc cửa sổ của máy chưa sẵn sàng",
-                            duration = SnackbarDuration.Short
-                        )
-                    }
+        showRecordModeChooser = false
+        LaunchDiagnostics.record(
+            "AutoMateVD recorder mode selected: region=$recordRegion mode=$recordMode"
+        )
+        if (recordRegion == null) {
+            LaunchDiagnostics.record(
+                "AutoMateVD recorder start REFUSED: no pinned region (mode=$recordMode)"
+            )
+        } else if (!checkWebControlInterlockOrWarn()) {
+            LaunchDiagnostics.record(
+                "AutoMateVD recorder start REFUSED: region=$recordRegion " +
+                    "reason=web-control-viewer-active"
+            )
+        } else {
+            LaunchDiagnostics.record(
+                "AutoMateVD recorder start requested: region=$recordRegion mode=$recordMode"
+            )
+            val started = AutoMateRecorderHub
+                .controllerFor(recordRegion)
+                ?.startRecording(recordMode) == true
+            if (started) {
+                onExitStudio()
+            } else {
+                LaunchDiagnostics.record(
+                    "AutoMateVD recorder start REFUSED: region=$recordRegion " +
+                        "reason=controller-missing-or-already-recording"
+                )
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        message = "Không bắt đầu ghi được — máy $recordRegion đang ghi hoặc cửa sổ của máy chưa sẵn sàng",
+                        duration = SnackbarDuration.Short
+                    )
                 }
             }
         }
+    }
+    if (showRecordModeChooser && pinnedRegionId != null &&
+        AutoMateEmbeddedRunPolicy.recordChooserPresentation(embedded) ==
+        AutoMateEmbeddedRunPolicy.RecordChooserPresentation.PLATFORM_DIALOG
+    ) {
         HostedAlertDialog(
             onDismissRequest = { showRecordModeChooser = false },
             title = { Text("Ghi thao tác — chọn kiểu") },
             text = {
                 Column {
-                    TextButton(onClick = { startWithMode(RecorderMode.COORDINATE) }) {
+                    TextButton(onClick = { startRecordingWithMode(RecorderMode.COORDINATE) }) {
                         Text("Theo tọa độ — chạy lại đúng điểm đã chạm")
                     }
-                    TextButton(onClick = { startWithMode(RecorderMode.IMAGE) }) {
+                    TextButton(onClick = { startRecordingWithMode(RecorderMode.IMAGE) }) {
                         Text("Theo hình ảnh — chụp hình tại chỗ chạm, chạy theo hình (nút di chuyển vẫn bấm được)")
                     }
                 }
@@ -936,19 +975,63 @@ internal fun AutoMateStudioContent(
                 // the recorder's own floating control (Stop / naming)
                 // lives in the window's overlay container meanwhile.
                 Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TextButton(onClick = { showRecordModeChooser = true }) {
-                            Text("⏺ Ghi thao tác")
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(onClick = {
+                                val opening = !showRecordModeChooser
+                                LaunchDiagnostics.record(
+                                    "AutoMateVD recorder entry tapped: " +
+                                        "region=$pinnedRegionId chooserOpen=$opening"
+                                )
+                                showRecordModeChooser = opening
+                                if (opening) {
+                                    LaunchDiagnostics.record(
+                                        "AutoMateVD recorder chooser shown: " +
+                                            "region=$pinnedRegionId presentation=INLINE_SECTION"
+                                    )
+                                }
+                            }) {
+                                Text("⏺ Ghi thao tác")
+                            }
+                            Text(
+                                text = "Ghi lại thao tác chạm trên máy này thành macro mới",
+                                style = MaterialTheme.typography.labelMedium
+                            )
                         }
-                        Text(
-                            text = "Ghi lại thao tác chạm trên máy này thành macro mới",
-                            style = MaterialTheme.typography.labelMedium
-                        )
+                        // Inline mode chooser (embedded only — see
+                        // AutoMateEmbeddedRunPolicy
+                        // .recordChooserPresentation): expanding this
+                        // section inside the Scaffold's top bar keeps
+                        // the options visible and clickable in both
+                        // embedded hosts; the previous dialog form was
+                        // composed before the Scaffold and rendered
+                        // underneath it.
+                        if (showRecordModeChooser) {
+                            HorizontalDivider()
+                            TextButton(
+                                onClick = { startRecordingWithMode(RecorderMode.COORDINATE) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Theo tọa độ — chạy lại đúng điểm đã chạm")
+                            }
+                            TextButton(
+                                onClick = { startRecordingWithMode(RecorderMode.IMAGE) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Theo hình ảnh — chụp hình tại chỗ chạm, chạy theo hình (nút di chuyển vẫn bấm được)")
+                            }
+                            TextButton(
+                                onClick = { showRecordModeChooser = false },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Đóng")
+                            }
+                        }
                     }
                 }
             }
