@@ -57,15 +57,80 @@ object VirtualDisplayTargetManager {
     fun studioPinnedRegionId(): Int? = studioPinnedRegionId
 
     /**
+     * Execution lease for the LEGACY (single) engine: the region an
+     * in-window ExecutionOverlayService control was started for. The
+     * legacy engine is unbound (boundRegionId == null) and its
+     * executionScope carries no RegionCoroutineContext, so it resolves
+     * its target from this manager's global state at every capture /
+     * gesture call. The Studio pin cannot serve that role for in-window
+     * runs: a successful embedded start HIDES the Studio, and hiding
+     * clears the pin (see VirtualDisplayAutoMateController.
+     * hideStudioWindow), while the in-window flow never sets the global
+     * selection either — so at Play time all three legacy sources were
+     * empty, capture returned null (template scans silently found
+     * nothing) and gestures fell back to the host display (taps never
+     * reached the game). Field report 2026-12-04: "Có chạy nhưng chạm
+     * không vào game, không quét được hình ảnh".
+     *
+     * The lease is installed by the container from the execution
+     * service's host-region hook (see AutoMateHostBridge) when an
+     * in-window start intent arrives, and cleared when the service is
+     * re-hosted to the system overlay or destroyed. It outranks the
+     * Studio pin (which may belong to a different, currently-open
+     * Studio) but never a per-execution [RegionBinding].
+     */
+    @Volatile
+    private var legacyRunRegionId: Int? = null
+
+    /** The region the legacy execution lease targets, or null. */
+    fun legacyRunRegionId(): Int? = legacyRunRegionId
+
+    /**
+     * Installs (or clears, with null) the legacy execution lease and
+     * keeps the region's offscreen-capture pin held for the lease's
+     * whole lifetime, balanced acquire/release per region.
+     */
+    fun setLegacyRunRegion(regionId: Int?) {
+        val normalized = regionId?.takeIf { it > 0 }
+        val old = legacyRunRegionId
+        if (old == normalized) return
+        legacyRunRegionId = normalized
+        if (old != null) {
+            releaseCaptureForRegion(old)
+        }
+        if (normalized != null) {
+            acquireCaptureForRegion(normalized)
+            val session = sessionForRegion(normalized)
+            vn.antcontainer.LaunchDiagnostics.record(
+                "AutoMateVD run target lease SET: region=$normalized " +
+                    "display=${session?.displayId} shellBacked=${session?.isShellBacked} " +
+                    "sessionLive=${session != null}"
+            )
+        } else {
+            vn.antcontainer.LaunchDiagnostics.record(
+                "AutoMateVD run target lease CLEARED (was $old)"
+            )
+        }
+    }
+
+    /**
      * Pure region-resolution precedence shared by every AutoMate layer:
-     * per-execution binding first, then the pinned Studio region, then the
-     * globally selected region. Kept side-effect free for JVM unit tests.
+     * per-execution binding first, then the legacy execution lease,
+     * then the pinned Studio region, then the globally selected region.
+     * Kept side-effect free for JVM unit tests.
      */
     fun resolveEffectiveRegionId(
         boundRegionId: Int?,
         pinnedRegionId: Int?,
         selectedRegionId: Int?
-    ): Int? = boundRegionId ?: pinnedRegionId ?: selectedRegionId
+    ): Int? = resolveEffectiveRegionId(boundRegionId, null, pinnedRegionId, selectedRegionId)
+
+    fun resolveEffectiveRegionId(
+        boundRegionId: Int?,
+        leaseRegionId: Int?,
+        pinnedRegionId: Int?,
+        selectedRegionId: Int?
+    ): Int? = boundRegionId ?: leaseRegionId ?: pinnedRegionId ?: selectedRegionId
 
     /**
      * Region targeted by the legacy single-target flows (Studio UI state,
@@ -191,12 +256,14 @@ object VirtualDisplayTargetManager {
 
     /**
      * Region the calling execution belongs to: the per-instance binding when
-     * present (multi-instance runs), otherwise the pinned Studio region when
-     * a pinned Studio session is active, otherwise the Studio's globally
-     * selected region.
+     * present (multi-instance runs), otherwise the legacy execution lease
+     * (an in-window execution control's region), otherwise the pinned Studio
+     * region when a pinned Studio session is active, otherwise the Studio's
+     * globally selected region.
      */
     fun effectiveRegionId(): Int? = resolveEffectiveRegionId(
         RegionBinding.current(),
+        legacyRunRegionId,
         studioPinnedRegionId,
         _selectedRegionId.value
     )

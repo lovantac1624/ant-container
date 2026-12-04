@@ -46,8 +46,10 @@ import vn.antcontainer.LaunchDiagnostics
  * with the macro's own native floating control hosted inside this same
  * VD window (in this very container, at the same VD-proportional scale;
  * pause/resume/stop live there); the window hides on a successful
- * start. The legacy engine resolves the pin, so the run still acts on
- * this machine's VD frame only.
+ * start. The run stays on this machine's VD frame via the target
+ * manager's execution lease (installed from the execution service's
+ * host-region report) — not via this window's pin, which hiding the
+ * window clears.
  *
  * Compose hosting outside an activity needs the androidx view-tree
  * owners installed manually — see [StudioWindowOwners]. The owners —

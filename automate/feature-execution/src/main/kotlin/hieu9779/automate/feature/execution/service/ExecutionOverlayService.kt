@@ -61,6 +61,33 @@ class ExecutionOverlayService : ComposeOverlayService() {
     private var sourceScreenHeight: Int? = null
     /** Extra post delay for slower devices */
     private var currentExtraPostDelay: Long = 0L
+
+    /**
+     * Region this service's floating control is currently hosted in
+     * (in-window starts), or null while system-hosted. Execution
+     * launched from this service carries this region as its
+     * [hieu9779.automate.core.domain.executor.RegionCoroutineContext]
+     * and reports it through [onHostRegionChanged], so a run started
+     * from a machine's own control acts on THAT machine even after
+     * the Studio that started the service is gone.
+     */
+    @Volatile
+    private var currentHostRegionId: Int? = null
+
+    /** Coroutine context binding executions from this service to its host region. */
+    private fun runRegionContext(): kotlin.coroutines.CoroutineContext =
+        currentHostRegionId?.let {
+            hieu9779.automate.core.domain.executor.RegionCoroutineContext(it)
+        } ?: kotlin.coroutines.EmptyCoroutineContext
+
+    /** Diagnostics line emitted at every execution start from this service. */
+    private fun reportExecutionStart(macro: Macro) {
+        val region = currentHostRegionId
+        OverlayDiagnostics.report(
+            "AutoMateVD execution start: path=${if (region != null) "in-window-legacy" else "system-legacy"} " +
+                "region=${region ?: "none"} macro=${macro.id} actions=${macro.actions.size}"
+        )
+    }
     
     /**
      * Called when service is destroyed - ensure execution is stopped.
@@ -71,6 +98,8 @@ class ExecutionOverlayService : ComposeOverlayService() {
         engineRef = null
         executionEngine.stop()
         currentMacro = null
+        currentHostRegionId = null
+        onHostRegionChanged?.invoke(null)
         onServiceLifecycleChanged?.invoke(false)
     }
 
@@ -129,6 +158,24 @@ class ExecutionOverlayService : ComposeOverlayService() {
 
         @Volatile
         var onServiceLifecycleChanged: ((running: Boolean) -> Unit)? = null
+
+        /**
+         * Host hook fired whenever this service's host region changes:
+         * the region of an in-window start (see [EXTRA_HOST_REGION_ID]),
+         * or null when a plain start re-hosts the control to the system
+         * overlay and when the service is destroyed. The host app uses
+         * it to bind the EXECUTION (not just the control's UI) to that
+         * region for the control's whole lifetime: the legacy engine is
+         * a single unbound instance whose capture/gesture layers resolve
+         * their target from host-side global state, and the start extra
+         * alone only ever reached the overlay window manager — so
+         * in-window runs used to execute with NO target at all once the
+         * Studio that started them hid and dropped its own targeting
+         * state (field failure 2026-12-04: macro ran, taps never
+         * reached the game, template scans found nothing).
+         */
+        @Volatile
+        var onHostRegionChanged: ((Int?) -> Unit)? = null
         
         /**
          * Start execution service with a macro ID.
@@ -310,6 +357,11 @@ class ExecutionOverlayService : ComposeOverlayService() {
                 null
             }
             overlayWindowManager.setHostRegion(hostRegion)
+            // The host region binds the EXECUTION too, not just the
+            // control's UI: publish it for the host app's target lease
+            // and for this service's own execution launches.
+            currentHostRegionId = hostRegion
+            onHostRegionChanged?.invoke(hostRegion)
             OverlayDiagnostics.report(
                 "AutoMateVD execution service start: macroId=${intent.getStringExtra(EXTRA_MACRO_ID)} " +
                     if (hostRegion != null) "host=in-window region=$hostRegion" else "host=system"
@@ -351,7 +403,7 @@ class ExecutionOverlayService : ComposeOverlayService() {
         }
         
         if (macroId != null) {
-            lifecycleScope.launch {
+            lifecycleScope.launch(runRegionContext()) {
                 val macro = try {
                     macroRepository.getMacroById(macroId)
                 } catch (e: Exception) {
@@ -386,6 +438,7 @@ class ExecutionOverlayService : ComposeOverlayService() {
                         currentMacro = macro
                         _overlayState.value = OverlayState.Running
                         overlayWindowManager.setWindowMode(OverlayWindowManager.WindowMode.COLLAPSED)
+                        reportExecutionStart(macro)
                         executionEngine.executeMacro(macro, variables, currentGroupThreshold, sourceScreenWidth, sourceScreenHeight, currentExtraPostDelay)
                     } else {
                         // Check if auto-start is requested (e.g. from FCM remote retry)
@@ -410,6 +463,7 @@ class ExecutionOverlayService : ComposeOverlayService() {
                             }
                             val macroWithLoop = macro.copy(loopConfig = loopConfig)
                             Timber.d("FCM retry using cached variables: $cachedVars, loopConfig: $loopConfig")
+                            reportExecutionStart(macroWithLoop)
                             executionEngine.executeMacro(macroWithLoop, cachedVars, currentGroupThreshold, sourceScreenWidth, sourceScreenHeight, currentExtraPostDelay)
                         } else {
                             // NEW FLOW: Always start in Idle state
@@ -564,7 +618,7 @@ class ExecutionOverlayService : ComposeOverlayService() {
                                     OverlayDiagnostics.report(
                                         "AutoMateVD variable panel run tapped: macro=${state.macro.id} variables=${variables.size}"
                                     )
-                                    lifecycleScope.launch {
+                                    lifecycleScope.launch(runRegionContext()) {
                                         // Cache the variable values for next time
                                         settingsRepository.setCachedVariableValues(state.macro.id, variables)
                                         // Cache loop config for next time
@@ -592,6 +646,7 @@ class ExecutionOverlayService : ComposeOverlayService() {
                                         
                                         _overlayState.value = OverlayState.Running
                                         overlayWindowManager.setWindowMode(OverlayWindowManager.WindowMode.COLLAPSED)
+                                        reportExecutionStart(finalMacro)
                                         executionEngine.executeMacro(finalMacro, variables, currentGroupThreshold, sourceScreenWidth, sourceScreenHeight, currentExtraPostDelay)
                                     }
                                 },

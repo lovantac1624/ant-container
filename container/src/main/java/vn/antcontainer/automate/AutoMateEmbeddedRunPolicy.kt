@@ -16,11 +16,15 @@ package vn.antcontainer.automate
  * INSIDE the machine's own VD window (see [HostMode.IN_WINDOW]), an
  * embedded start needs no draw-overlays permission at all. The legacy
  * engine is a single global instance whose capture/gesture layers
- * resolve [VirtualDisplayTargetManager.effectiveRegionId]; the embedded
- * session is pinned to its machine, so the run acts on that machine's
- * VD frame only — while the control's HOST is bound explicitly to the
- * starting region at start time, so it stays in that machine's window
- * even if the Studio pin later moves.
+ * resolve [VirtualDisplayTargetManager.effectiveRegionId]; the run is
+ * bound to its machine by the target manager's EXECUTION LEASE, which
+ * the host installs from the service's host-region report for the
+ * control's whole lifetime — NOT by the Studio pin: a successful start
+ * hides the Studio, and hiding clears the pin, which used to leave the
+ * run with no target at all (taps fell back to the host display, scans
+ * captured nothing). The control's HOST is likewise bound explicitly
+ * to the starting region at start time, so it stays in that machine's
+ * window even if the Studio pin later moves.
  */
 object AutoMateEmbeddedRunPolicy {
 

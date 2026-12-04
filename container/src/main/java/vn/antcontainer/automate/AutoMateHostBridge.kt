@@ -127,6 +127,15 @@ object AutoMateHostBridge {
                     VirtualDisplayTargetManager.releaseOffscreenCapture()
                 }
             }
+            // Bind the legacy engine's EXECUTION to the region an
+            // in-window execution control was started for: the service
+            // reports its host region here, and the target manager
+            // holds it as an execution lease for the control's whole
+            // lifetime — the Studio pin that used to (not) carry the
+            // run is cleared the moment the Studio hides on start.
+            ExecutionOverlayService.onHostRegionChanged = { regionId ->
+                VirtualDisplayTargetManager.setLegacyRunRegion(regionId)
+            }
             // In-app overlay hosts: runs started from a machine's
             // embedded Studio host their floating control inside that
             // region's VD window (fed by the per-window controllers).

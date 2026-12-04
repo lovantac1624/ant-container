@@ -631,9 +631,14 @@ internal fun AutoMateStudioContent(
      * permission, so there is no permission gate here. NOT the
      * MultiRunner: the legacy engine is a single global instance, but its
      * capture/gesture layers resolve
-     * [VirtualDisplayTargetManager.effectiveRegionId], and this session's
-     * Studio pin makes that THIS window's region, so the run acts on this
-     * machine's VD frame only.
+     * [VirtualDisplayTargetManager.effectiveRegionId], and the service's
+     * host-region report installs the target manager's execution lease
+     * for THIS window's region for the control's whole lifetime — the
+     * Studio pin alone could not carry the run, because the successful
+     * start below hides the Studio (onExitStudio) and hiding clears the
+     * pin, which used to leave the run targetless: taps fell back to
+     * the host display and template scans captured nothing (field
+     * failure 2026-12-04).
      *
      * Gates (see [AutoMateEmbeddedRunPolicy.startGate], first failure
      * wins): a macro already executing through the legacy engine blocks
