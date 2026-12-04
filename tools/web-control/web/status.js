@@ -581,3 +581,14 @@ if (location.hash.startsWith("#renew=")) {
   history.replaceState(null, "", location.pathname);
   if (prefill) openRenew(prefill);
 }
+
+// The control page's "Mua key" / "Gia hạn key" row links here with
+// a bare hash: open the matching flow straight away instead of
+// making a keyless visitor hunt for the buttons on this page.
+if (location.hash === "#buy") {
+  history.replaceState(null, "", location.pathname);
+  openBuy();
+} else if (location.hash === "#renew") {
+  history.replaceState(null, "", location.pathname);
+  openRenew();
+}
