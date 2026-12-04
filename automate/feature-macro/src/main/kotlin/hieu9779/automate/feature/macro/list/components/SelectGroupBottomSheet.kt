@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -25,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -36,6 +38,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import hieu9779.automate.core.domain.model.MacroGroup
+import hieu9779.automate.core.ui.components.dialogs.LocalInCompositionDialogs
 import hieu9779.automate.feature.macro.R
 
 /**
@@ -59,10 +62,60 @@ fun SelectGroupBottomSheet(
     onDismiss: () -> Unit,
     onGroupSelected: (groupId: String?) -> Unit
 ) {
+    // ModalBottomSheet is a platform Dialog under the hood: inside a
+    // WindowContext host (the Studio embedded in a VD window) it hits
+    // the same "Window type mismatch" FATAL as AlertDialog. There it
+    // renders as an in-composition bottom sheet instead — same content.
+    if (LocalInCompositionDialogs.current) {
+        androidx.activity.compose.BackHandler { onDismiss() }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.5f))
+                .clickable(
+                    interactionSource = androidx.compose.runtime.remember {
+                        androidx.compose.foundation.interaction.MutableInteractionSource()
+                    },
+                    indication = null,
+                    onClick = onDismiss
+                ),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Surface(
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(
+                    topStart = 28.dp, topEnd = 28.dp
+                ),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        interactionSource = androidx.compose.runtime.remember {
+                            androidx.compose.foundation.interaction.MutableInteractionSource()
+                        },
+                        indication = null,
+                        onClick = {} // Consume clicks on the sheet surface
+                    )
+            ) {
+                SelectGroupSheetContent(groups, currentGroupId, macroName, onGroupSelected)
+            }
+        }
+        return
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
     ) {
+        SelectGroupSheetContent(groups, currentGroupId, macroName, onGroupSelected)
+    }
+}
+
+@Composable
+private fun SelectGroupSheetContent(
+    groups: List<MacroGroup>,
+    currentGroupId: String?,
+    macroName: String,
+    onGroupSelected: (groupId: String?) -> Unit
+) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -125,7 +178,6 @@ fun SelectGroupBottomSheet(
                 }
             }
         }
-    }
 }
 
 @Composable

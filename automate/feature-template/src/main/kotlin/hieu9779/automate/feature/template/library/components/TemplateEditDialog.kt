@@ -1,5 +1,7 @@
 package hieu9779.automate.feature.template.library.components
 
+import hieu9779.automate.core.ui.components.dialogs.HostedAlertDialog
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
@@ -20,7 +22,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
+import hieu9779.automate.core.ui.components.dialogs.HostedDialog
 import coil.compose.AsyncImage
 import hieu9779.automate.core.domain.model.Template
 import hieu9779.automate.core.ui.theme.Dimens
@@ -47,7 +49,7 @@ fun TemplateEditDialog(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     
     if (showDeleteConfirm) {
-        AlertDialog(
+        HostedAlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text(stringResource(R.string.template_delete_confirm_title)) },
             text = { Text(stringResource(R.string.template_delete_confirm_message, template.name)) },
@@ -71,7 +73,7 @@ fun TemplateEditDialog(
         )
     }
     
-    Dialog(onDismissRequest = onDismiss) {
+    HostedDialog(onDismissRequest = onDismiss) {
         Card(
             modifier = Modifier
                 .fillMaxWidth()

@@ -18,7 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
+import hieu9779.automate.core.ui.components.dialogs.HostedDialog
 import androidx.compose.ui.window.DialogProperties
 import hieu9779.automate.core.ui.components.CropOverlayView
 
@@ -31,7 +31,7 @@ fun CropDialog(
     // Hold reference to view to call getCroppedBitmap
     var cropView: CropOverlayView? = null
 
-    Dialog(
+    HostedDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false, // Full screen

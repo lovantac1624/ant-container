@@ -1,5 +1,7 @@
 package hieu9779.automate.feature.macro.list.components
 
+import hieu9779.automate.core.ui.components.dialogs.HostedAlertDialog
+
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
@@ -13,7 +15,7 @@ fun DeleteConfirmationDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    HostedAlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Default.Delete, contentDescription = null) },
         title = { Text(stringResource(R.string.macro_delete_confirm_title)) },

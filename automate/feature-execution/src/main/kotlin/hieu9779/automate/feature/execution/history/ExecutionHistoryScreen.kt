@@ -1,5 +1,7 @@
 package hieu9779.automate.feature.execution.history
 
+import hieu9779.automate.core.ui.components.dialogs.HostedAlertDialog
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -179,7 +181,7 @@ private fun ExecutionDetailDialog(
     record: ExecutionRecord,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    HostedAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(record.macroName) },
         text = {

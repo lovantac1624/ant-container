@@ -1,5 +1,7 @@
 package vn.antcontainer.automate
 
+import hieu9779.automate.core.ui.components.dialogs.HostedAlertDialog
+
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -27,7 +29,6 @@ import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Tv
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -846,7 +847,7 @@ internal fun AutoMateStudioContent(
                 }
             }
         }
-        AlertDialog(
+        HostedAlertDialog(
             onDismissRequest = { showRecordModeChooser = false },
             title = { Text("Ghi thao tác — chọn kiểu") },
             text = {
@@ -868,7 +869,7 @@ internal fun AutoMateStudioContent(
     val assignRegionCandidate = selectedRegionId
     if (showAssignPicker && assignRegionCandidate != null) {
         val assignRegion = assignRegionCandidate
-        AlertDialog(
+        HostedAlertDialog(
             onDismissRequest = { showAssignPicker = false },
             title = { Text("Gán macro cho máy $assignRegion") },
             text = {

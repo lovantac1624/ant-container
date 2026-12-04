@@ -1,5 +1,7 @@
 package hieu9779.automate.feature.macro.list.components
 
+import hieu9779.automate.core.ui.components.dialogs.HostedAlertDialog
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -16,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -66,7 +67,7 @@ fun ThresholdConfigDialog(
         mutableStateOf(group.customThreshold != null)
     }
     
-    AlertDialog(
+    HostedAlertDialog(
         onDismissRequest = onDismiss,
         icon = {
             Icon(

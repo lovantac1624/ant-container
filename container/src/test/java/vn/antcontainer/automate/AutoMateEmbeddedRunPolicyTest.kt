@@ -2,6 +2,7 @@ package vn.antcontainer.automate
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import vn.antcontainer.automate.AutoMateEmbeddedRunPolicy.DialogMode
 import vn.antcontainer.automate.AutoMateEmbeddedRunPolicy.HostMode
 import vn.antcontainer.automate.AutoMateEmbeddedRunPolicy.RunPath
 import vn.antcontainer.automate.AutoMateEmbeddedRunPolicy.ServiceEntry
@@ -136,4 +137,20 @@ class AutoMateEmbeddedRunPolicyTest {
             )
         )
     }
+
+    // Dialog rendering: the embedded Studio's host context is a
+    // WindowContext (TYPE_APPLICATION_OVERLAY, 2038) — a platform
+    // Dialog defaults to TYPE_APPLICATION (2) and Android 13 kills
+    // the process on the mismatch, so embedded dialogs must render
+    // in-composition; the activity Studio keeps platform dialogs.
+    @Test
+    fun `embedded studio renders dialogs in composition`() {
+        assertEquals(DialogMode.IN_COMPOSITION, AutoMateEmbeddedRunPolicy.dialogMode(embedded = true))
+    }
+
+    @Test
+    fun `activity studio keeps platform dialogs`() {
+        assertEquals(DialogMode.PLATFORM, AutoMateEmbeddedRunPolicy.dialogMode(embedded = false))
+    }
+
 }

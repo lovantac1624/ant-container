@@ -1,5 +1,7 @@
 package hieu9779.automate.feature.overlay.builder.screens.variables
 
+import hieu9779.automate.core.ui.components.dialogs.HostedAlertDialog
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -1201,7 +1203,7 @@ fun JumpToRowDialog(
     var inputValue by remember { mutableStateOf((currentRow + 1).toString()) }
     var isError by remember { mutableStateOf(false) }
     
-    AlertDialog(
+    HostedAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = sectionBackground,
         title = {

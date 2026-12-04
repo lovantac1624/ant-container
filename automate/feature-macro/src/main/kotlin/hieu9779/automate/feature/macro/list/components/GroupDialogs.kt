@@ -1,5 +1,7 @@
 package hieu9779.automate.feature.macro.list.components
 
+import hieu9779.automate.core.ui.components.dialogs.HostedAlertDialog
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -26,7 +28,7 @@ fun AddGroupDialog(
     var description by remember { mutableStateOf("") }
     var showIconPicker by remember { mutableStateOf(false) }
     
-    AlertDialog(
+    HostedAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.group_add_title)) },
         text = {
@@ -136,7 +138,7 @@ fun EditGroupDialog(
     var showIconPicker by remember { mutableStateOf(false) }
     var showDeleteConfirmation by remember { mutableStateOf(false) }
     
-    AlertDialog(
+    HostedAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.group_edit_title)) },
         text = {
@@ -274,7 +276,7 @@ fun DeleteGroupConfirmationDialog(
 ) {
     var deleteContents by remember { mutableStateOf(false) }
     
-    AlertDialog(
+    HostedAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.group_delete_title)) },
         text = {
@@ -387,7 +389,7 @@ fun DeleteImportedGroupDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
-    AlertDialog(
+    HostedAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.group_delete_imported_title)) },
         text = {

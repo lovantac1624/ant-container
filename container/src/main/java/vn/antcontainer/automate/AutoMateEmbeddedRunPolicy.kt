@@ -81,6 +81,34 @@ object AutoMateEmbeddedRunPolicy {
         else -> StartGate.START
     }
 
+    /** How dialogs are rendered for a Studio session. */
+    enum class DialogMode {
+        /**
+         * Real platform windows (material3 AlertDialog / compose Dialog).
+         * Only safe when the composition's host context can create
+         * TYPE_APPLICATION windows — i.e. a real Activity.
+         */
+        PLATFORM,
+
+        /**
+         * In-composition overlays (scrim + centered Surface inside the
+         * host's own view hierarchy). Required when the Studio is
+         * embedded in a VD window: that window's context is a
+         * WindowContext of TYPE_APPLICATION_OVERLAY (2038), and a
+         * platform Dialog shown from it defaults to TYPE_APPLICATION
+         * (2) — Android 13's WindowManagerImpl rejects the mismatch
+         * with "Window type mismatch" and kills the process
+         * (field crash 2026-12-04, right after a recorder save opened
+         * the Builder). In-composition dialogs also stay visually
+         * INSIDE the machine's window instead of escaping onto the
+         * host display as separate overlay windows.
+         */
+        IN_COMPOSITION
+    }
+
+    fun dialogMode(embedded: Boolean): DialogMode =
+        if (embedded) DialogMode.IN_COMPOSITION else DialogMode.PLATFORM
+
     /** Which ExecutionOverlayService start entry an embedded start uses. */
     enum class ServiceEntry {
         /** ExecutionOverlayService.startInWindow — a plain macro run. */

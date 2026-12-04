@@ -1,5 +1,7 @@
 package hieu9779.automate.feature.macro.list.components
 
+import hieu9779.automate.core.ui.components.dialogs.HostedAlertDialog
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,7 +29,7 @@ fun IconPickerDialog(
     onIconSelected: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    HostedAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.group_select_icon_title)) },
         text = {

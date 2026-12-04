@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import hieu9779.automate.core.ui.components.dialogs.LocalInCompositionDialogs
 import hieu9779.automate.core.ui.theme.AutoMateTheme
 import hieu9779.automate.core.ui.theme.ThemeMode
 import java.util.Locale
@@ -446,7 +447,18 @@ class AutoMateStudioWindow(
             val hostDensity = LocalDensity.current
             CompositionLocalProvider(
                 LocalOnBackPressedDispatcherOwner provides windowOwners,
-                LocalDensity provides studioVdDensity(vdContentWidthPx, hostDensity)
+                LocalDensity provides studioVdDensity(vdContentWidthPx, hostDensity),
+                // This window's context is a WindowContext of type
+                // TYPE_APPLICATION_OVERLAY (2038): a platform Dialog
+                // shown from it defaults to TYPE_APPLICATION (2) and
+                // Android 13 kills the process with "Window type
+                // mismatch" (field crash 2026-12-04). Embedded dialogs
+                // therefore render in-composition — see
+                // AutoMateEmbeddedRunPolicy.dialogMode and
+                // LocalInCompositionDialogs.
+                LocalInCompositionDialogs provides
+                    (AutoMateEmbeddedRunPolicy.dialogMode(embedded = true) ==
+                        AutoMateEmbeddedRunPolicy.DialogMode.IN_COMPOSITION)
             ) {
                 // The Studio is always dark (user request 2026-12-04),
                 // matching the standalone AutoMate app's dark builder:
