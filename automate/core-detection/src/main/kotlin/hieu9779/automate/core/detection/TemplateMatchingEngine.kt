@@ -167,33 +167,45 @@ class TemplateMatchingEngine(
                 val scaledRoi = computeScaledRoi(sourceImage, optimizedSource, scaleFactor, roi)
                     ?: return@measureTimeMillis
 
+                // Template in search space at appearance scale 1.0.
                 val tplGray = prepareTemplateImage(templateImage, templateId, useEnhancement, scaleFactor)
 
-                if (tplGray.width > scaledRoi.width || tplGray.height > scaledRoi.height) {
-                    Timber.w(
-                        "Template larger than search area (after scaling): Search ${scaledRoi.width}x${scaledRoi.height}, Template ${tplGray.width}x${tplGray.height}"
-                    )
-                    return@measureTimeMillis
-                }
-
-                val best = NativeVision.matchTemplateBest(
+                // Multi-scale search: scale 1.0 first (a hit returns
+                // exactly the pre-multi-scale result); on a miss the
+                // fallback scales are swept and the best score across
+                // scales wins. A template larger than the search area
+                // at 1.0 — previously an automatic no-score miss — is
+                // simply skipped at 1.0 and tried at downscales.
+                val outcome = MultiScaleTemplateSearch.searchBest(
                     src = optimizedSource,
                     roiX = scaledRoi.x,
                     roiY = scaledRoi.y,
                     roiW = scaledRoi.width,
                     roiH = scaledRoi.height,
-                    tpl = tplGray
-                ) ?: return@measureTimeMillis
+                    template = tplGray,
+                    threshold = adjustedThreshold
+                )
+
+                val best = outcome.best
+                if (best == null) {
+                    Timber.w(
+                        "Template produced no score at any scale: Search ${scaledRoi.width}x${scaledRoi.height}, Template ${tplGray.width}x${tplGray.height}"
+                    )
+                    return@measureTimeMillis
+                }
+                val winTpl = outcome.template ?: tplGray
+                val winScale = outcome.scale
 
                 Timber.i(
-                    "MATCH: confidence=%.3f, threshold=%.3f, enhancement=$useEnhancement, templateId=$templateId",
+                    "MATCH: confidence=%.3f, threshold=%.3f, scale=%.2f, enhancement=$useEnhancement, templateId=$templateId",
                     best.confidence,
-                    adjustedThreshold
+                    adjustedThreshold,
+                    winScale
                 )
 
                 if (best.confidence >= adjustedThreshold) {
-                    val scaledCenterX = best.x + tplGray.width / 2.0
-                    val scaledCenterY = best.y + tplGray.height / 2.0
+                    val scaledCenterX = best.x + winTpl.width / 2.0
+                    val scaledCenterY = best.y + winTpl.height / 2.0
 
                     val roiOffsetX = roi?.x ?: 0
                     val roiOffsetY = roi?.y ?: 0
@@ -201,25 +213,47 @@ class TemplateMatchingEngine(
                     val centerX = (scaledCenterX / scaleFactor).toInt() + roiOffsetX
                     val centerY = (scaledCenterY / scaleFactor).toInt() + roiOffsetY
 
+                    // Match rectangle in source coordinates: at scale
+                    // 1.0 the native template size (unchanged legacy
+                    // behaviour); at any other scale the size the
+                    // template actually appeared at.
+                    val boxW = if (winScale == TemplateScalePlan.NATIVE_SCALE) {
+                        templateImage.width
+                    } else {
+                        (winTpl.width / scaleFactor).toInt().coerceAtLeast(1)
+                    }
+                    val boxH = if (winScale == TemplateScalePlan.NATIVE_SCALE) {
+                        templateImage.height
+                    } else {
+                        (winTpl.height / scaleFactor).toInt().coerceAtLeast(1)
+                    }
+
                     matchResult = MatchResult(
                         found = true,
                         confidence = best.confidence,
                         centerX = centerX,
                         centerY = centerY,
                         boundingBox = Rect(
-                            centerX - templateImage.width / 2,
-                            centerY - templateImage.height / 2,
-                            centerX + templateImage.width / 2,
-                            centerY + templateImage.height / 2
-                        )
+                            centerX - boxW / 2,
+                            centerY - boxH / 2,
+                            centerX + boxW / 2,
+                            centerY + boxH / 2
+                        ),
+                        scale = winScale
                     )
                 } else {
-                    // Miss: keep the peak score in the result so callers
-                    // can log `best=` — the single most diagnostic number
-                    // for a failed search (near-miss vs totally absent).
+                    // Miss: keep the peak score (across all tried
+                    // scales) and its scale in the result so callers
+                    // can log `best=` / `scale=` — the most diagnostic
+                    // numbers for a failed search (near-miss vs totally
+                    // absent, and at which scale it almost matched).
                     // Consumers gate on `found`, so this changes no
-                    // behaviour; previously the score was discarded here.
-                    matchResult = MatchResult(found = false, confidence = best.confidence)
+                    // behaviour.
+                    matchResult = MatchResult(
+                        found = false,
+                        confidence = best.confidence,
+                        scale = winScale
+                    )
                 }
             }
 
@@ -274,13 +308,37 @@ class TemplateMatchingEngine(
 
                 val tplGray = prepareTemplateImage(templateImage, templateId, useEnhancement, scaleFactor)
 
-                if (tplGray.width > scaledRoi.width || tplGray.height > scaledRoi.height) {
-                    Timber.w("MATCH_ALL: Template larger than search area")
+                // Multi-scale choice for find-all: run the best-match
+                // sweep ONCE to pick the single winning scale (1.0 fast
+                // path included), then find all occurrences at THAT
+                // scale only. Deliberately NOT one find-all per scale:
+                // occurrences of one element rendered at a single size
+                // on a real screen, and mixing scales would re-report
+                // the same element at neighbouring scales as extra
+                // "matches" even with NMS (their rectangles differ).
+                val outcome = MultiScaleTemplateSearch.searchBest(
+                    src = optimizedSource,
+                    roiX = scaledRoi.x,
+                    roiY = scaledRoi.y,
+                    roiW = scaledRoi.width,
+                    roiH = scaledRoi.height,
+                    template = tplGray,
+                    threshold = adjustedThreshold
+                )
+                val best = outcome.best ?: return@measureTimeMillis
+                if (best.confidence < adjustedThreshold) {
+                    Timber.i(
+                        "MATCH_ALL: no scale reached threshold (best=%.3f at scale=%.2f)",
+                        best.confidence,
+                        outcome.scale
+                    )
                     return@measureTimeMillis
                 }
+                val winTpl = outcome.template ?: tplGray
+                val winScale = outcome.scale
 
-                val blankRadiusX = (tplGray.width / 2 + (minDistance * scaleFactor).toInt()).coerceAtLeast(1)
-                val blankRadiusY = (tplGray.height / 2 + (minDistance * scaleFactor).toInt()).coerceAtLeast(1)
+                val blankRadiusX = (winTpl.width / 2 + (minDistance * scaleFactor).toInt()).coerceAtLeast(1)
+                val blankRadiusY = (winTpl.height / 2 + (minDistance * scaleFactor).toInt()).coerceAtLeast(1)
 
                 val matches = NativeVision.matchTemplateAll(
                     src = optimizedSource,
@@ -288,7 +346,7 @@ class TemplateMatchingEngine(
                     roiY = scaledRoi.y,
                     roiW = scaledRoi.width,
                     roiH = scaledRoi.height,
-                    tpl = tplGray,
+                    tpl = winTpl,
                     threshold = adjustedThreshold,
                     maxResults = maxResults,
                     blankRadiusX = blankRadiusX,
@@ -298,9 +356,22 @@ class TemplateMatchingEngine(
                 val roiOffsetX = roi?.x ?: 0
                 val roiOffsetY = roi?.y ?: 0
 
+                // Match rectangle size in source coordinates (native
+                // size at scale 1.0, appeared size otherwise).
+                val boxW = if (winScale == TemplateScalePlan.NATIVE_SCALE) {
+                    templateImage.width
+                } else {
+                    (winTpl.width / scaleFactor).toInt().coerceAtLeast(1)
+                }
+                val boxH = if (winScale == TemplateScalePlan.NATIVE_SCALE) {
+                    templateImage.height
+                } else {
+                    (winTpl.height / scaleFactor).toInt().coerceAtLeast(1)
+                }
+
                 for (match in matches) {
-                    val scaledCenterX = match.x + tplGray.width / 2.0
-                    val scaledCenterY = match.y + tplGray.height / 2.0
+                    val scaledCenterX = match.x + winTpl.width / 2.0
+                    val scaledCenterY = match.y + winTpl.height / 2.0
                     val centerX = (scaledCenterX / scaleFactor).toInt() + roiOffsetX
                     val centerY = (scaledCenterY / scaleFactor).toInt() + roiOffsetY
 
@@ -311,11 +382,12 @@ class TemplateMatchingEngine(
                             centerX = centerX,
                             centerY = centerY,
                             boundingBox = Rect(
-                                centerX - templateImage.width / 2,
-                                centerY - templateImage.height / 2,
-                                centerX + templateImage.width / 2,
-                                centerY + templateImage.height / 2
-                            )
+                                centerX - boxW / 2,
+                                centerY - boxH / 2,
+                                centerX + boxW / 2,
+                                centerY + boxH / 2
+                            ),
+                            scale = winScale
                         )
                     )
                 }

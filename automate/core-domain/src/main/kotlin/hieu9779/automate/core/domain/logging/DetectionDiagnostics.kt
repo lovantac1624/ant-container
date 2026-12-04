@@ -67,6 +67,19 @@ object DetectLogLines {
     private fun bestScore(confidence: Float): String =
         if (confidence > 0f) score(confidence) else "n/a"
 
+    /** ` scale=0.67` suffix, or empty when no scale is supplied. */
+    private fun scaleSuffix(scale: Float?): String =
+        scale?.let { " scale=${String.format(Locale.US, "%.2f", it)}" } ?: ""
+
+    /**
+     * Scale suffix for a MISS line: the winning scale is only
+     * meaningful when the matcher actually produced a score — with
+     * `best=n/a` there is no winning scale, so it is omitted rather
+     * than printing a misleading default.
+     */
+    private fun missScaleSuffix(scale: Float?, confidence: Float?): String =
+        if (confidence != null && confidence > 0f) scaleSuffix(scale) else ""
+
     /** Short form of a macro/template id for log lines (first 8 chars). */
     fun shortId(id: String): String = id.take(8)
 
@@ -90,17 +103,18 @@ object DetectLogLines {
         threshold: Float? = null,
         elapsedMs: Long,
         tapOk: Boolean? = null,
-        cached: Boolean = false
+        cached: Boolean = false,
+        scale: Float? = null
     ): String {
         val ref = templateRef(templateName, templateId)
         val src = if (cached) " source=cached" else ""
         val thr = threshold?.let { score(it) } ?: "?"
         return if (found) {
-            "$PREFIX tap_on_template $ref FOUND at ($x,$y) conf=${confidence?.let { score(it) } ?: "?"} " +
+            "$PREFIX tap_on_template $ref FOUND at ($x,$y) conf=${confidence?.let { score(it) } ?: "?"}${scaleSuffix(scale)} " +
                 "threshold=$thr in ${elapsedMs}ms tap=${tapOk?.let { if (it) "ok" else "FAILED" } ?: "?"}$src"
         } else {
             "$PREFIX tap_on_template $ref NOT FOUND in ${elapsedMs}ms threshold=$thr " +
-                "best=${confidence?.let { bestScore(it) } ?: "n/a"}$src"
+                "best=${confidence?.let { bestScore(it) } ?: "n/a"}${missScaleSuffix(scale, confidence)}$src"
         }
     }
 
@@ -113,14 +127,15 @@ object DetectLogLines {
         y: Int? = null,
         confidence: Float? = null,
         threshold: Float,
-        elapsedMs: Long
+        elapsedMs: Long,
+        scale: Float? = null
     ): String {
         val ref = templateRef(templateName, templateId)
         return if (found) {
-            "$PREFIX find_template $ref FOUND at ($x,$y) conf=${confidence?.let { score(it) } ?: "?"} " +
+            "$PREFIX find_template $ref FOUND at ($x,$y) conf=${confidence?.let { score(it) } ?: "?"}${scaleSuffix(scale)} " +
                 "threshold=${score(threshold)} in ${elapsedMs}ms -> var='$variableName'"
         } else {
-            "$PREFIX find_template $ref NOT FOUND best=${confidence?.let { bestScore(it) } ?: "n/a"} " +
+            "$PREFIX find_template $ref NOT FOUND best=${confidence?.let { bestScore(it) } ?: "n/a"}${missScaleSuffix(scale, confidence)} " +
                 "threshold=${score(threshold)} in ${elapsedMs}ms -> var='$variableName' (EMPTY)"
         }
     }
@@ -134,7 +149,8 @@ object DetectLogLines {
         firstY: Int? = null,
         firstConfidence: Float? = null,
         threshold: Float,
-        elapsedMs: Long
+        elapsedMs: Long,
+        scale: Float? = null
     ): String {
         val ref = templateRef(templateName, templateId)
         val first = if (count > 0 && firstX != null && firstY != null) {
@@ -142,8 +158,38 @@ object DetectLogLines {
         } else {
             ""
         }
-        return "$PREFIX find_all_templates $ref count=$count$first " +
+        // All matches of one find-all run share the single winning
+        // scale chosen by the engine, so one scale= covers the line.
+        val scalePart = if (count > 0) scaleSuffix(scale) else ""
+        return "$PREFIX find_all_templates $ref count=$count$first$scalePart " +
             "threshold=${score(threshold)} in ${elapsedMs}ms -> table='$tableVariable'"
+    }
+
+    /**
+     * CustomSwipe's template-anchor search — the one template consumer
+     * the original detection-logging pass skipped. The anchor point is
+     * the match centre in screen coordinates (where the swipe path is
+     * re-based to).
+     */
+    fun customSwipeAnchor(
+        templateName: String?,
+        templateId: String,
+        found: Boolean,
+        x: Int? = null,
+        y: Int? = null,
+        confidence: Float? = null,
+        threshold: Float,
+        elapsedMs: Long,
+        scale: Float? = null
+    ): String {
+        val ref = templateRef(templateName, templateId)
+        return if (found) {
+            "$PREFIX custom_swipe_anchor $ref FOUND at ($x,$y) conf=${confidence?.let { score(it) } ?: "?"}${scaleSuffix(scale)} " +
+                "threshold=${score(threshold)} in ${elapsedMs}ms"
+        } else {
+            "$PREFIX custom_swipe_anchor $ref NOT FOUND in ${elapsedMs}ms threshold=${score(threshold)} " +
+                "best=${confidence?.let { bestScore(it) } ?: "n/a"}${missScaleSuffix(scale, confidence)}"
+        }
     }
 
     fun tapText(
@@ -210,13 +256,14 @@ object DetectLogLines {
         confidence: Float? = null,
         threshold: Float,
         inverted: Boolean,
-        skipOnPass: Boolean
+        skipOnPass: Boolean,
+        scale: Float? = null
     ): String {
         val ref = templateRef(templateName, templateId)
         val mode = if (skipOnPass) " skipOnPass=true" else ""
         val inv = if (inverted) " inverted=true" else ""
         return "$PREFIX condition template_visible $ref result=$result found=$found " +
-            "conf=${confidence?.let { score(it) } ?: "?"} best=${confidence?.let { bestScore(it) } ?: "n/a"} " +
+            "conf=${confidence?.let { score(it) } ?: "?"} best=${confidence?.let { bestScore(it) } ?: "n/a"}${missScaleSuffix(scale, confidence)} " +
             "threshold=${score(threshold)}$inv$mode"
     }
 

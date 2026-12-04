@@ -36,6 +36,7 @@ import hieu9779.automate.core.domain.model.TableColumn
 import hieu9779.automate.core.domain.model.TableColumnType
 import hieu9779.automate.core.domain.model.TableRow
 import hieu9779.automate.core.domain.model.TableSchema
+import hieu9779.automate.core.domain.model.TemplateTapTarget
 import hieu9779.automate.core.domain.executor.TableVariableData
 import hieu9779.automate.core.domain.logging.DetectLogLines
 import hieu9779.automate.core.domain.logging.DetectionDiagnostics
@@ -453,6 +454,17 @@ class GestureActionExecutor(
                 )
 
                 if (!matchResult.found) {
+                    DetectionDiagnostics.report(
+                        DetectLogLines.customSwipeAnchor(
+                            templateName = template.name,
+                            templateId = templateId,
+                            found = false,
+                            confidence = matchResult.confidence,
+                            threshold = template.threshold,
+                            elapsedMs = System.currentTimeMillis() - startTime,
+                            scale = matchResult.scale
+                        )
+                    )
                     return ActionResult.Failure(
                         action,
                         "Template not found on screen: $templateId",
@@ -460,11 +472,26 @@ class GestureActionExecutor(
                     )
                 }
 
-                // Scale detected center from bitmap to screen coordinates
+                // Scale detected center from bitmap to screen coordinates.
+                // The match centre is scale-invariant as a point, so a
+                // multi-scale hit needs no anchor correction here.
                 val scaleX = screenW.toFloat() / screenBitmap.width
                 val scaleY = screenH.toFloat() / screenBitmap.height
                 val detectedX = (matchResult.centerX * scaleX).toInt()
                 val detectedY = (matchResult.centerY * scaleY).toInt()
+                DetectionDiagnostics.report(
+                    DetectLogLines.customSwipeAnchor(
+                        templateName = template.name,
+                        templateId = templateId,
+                        found = true,
+                        x = detectedX,
+                        y = detectedY,
+                        confidence = matchResult.confidence,
+                        threshold = template.threshold,
+                        elapsedMs = System.currentTimeMillis() - startTime,
+                        scale = matchResult.scale
+                    )
+                )
 
                 // Anchor: first waypoint treated as recorded reference position
                 val anchorX = (action.waypoints[0].x * screenW).toInt()
@@ -816,9 +843,15 @@ class GestureActionExecutor(
             if (cachedMatch != null) {
                 Timber.d("TapOnTemplate using cached coords for '${action.templateId}' at (${cachedMatch.centerX}, ${cachedMatch.centerY})")
 
-                // Apply offset if any
-                val targetX = cachedMatch.centerX + action.offsetX
-                val targetY = cachedMatch.centerY + action.offsetY
+                // Apply offset if any, scaled by the cached match's
+                // winning scale (see TemplateTapTarget).
+                val (targetX, targetY) = TemplateTapTarget.point(
+                    centerX = cachedMatch.centerX,
+                    centerY = cachedMatch.centerY,
+                    offsetX = action.offsetX,
+                    offsetY = action.offsetY,
+                    matchScale = cachedMatch.scale
+                )
 
                 // Perform tap
                 if (!gestureDispatcher.isAvailable()) {
@@ -832,7 +865,8 @@ class GestureActionExecutor(
                             confidence = cachedMatch.confidence,
                             elapsedMs = System.currentTimeMillis() - startTime,
                             tapOk = false,
-                            cached = true
+                            cached = true,
+                            scale = cachedMatch.scale
                         )
                     )
                     executionContext.detectionStats.record(true)
@@ -850,7 +884,8 @@ class GestureActionExecutor(
                         confidence = cachedMatch.confidence,
                         elapsedMs = System.currentTimeMillis() - startTime,
                         tapOk = success,
-                        cached = true
+                        cached = true,
+                        scale = cachedMatch.scale
                     )
                 )
                 executionContext.detectionStats.record(true)
@@ -951,13 +986,26 @@ class GestureActionExecutor(
                 // Calculate scaling factors
                 val scaleX = screenSize.x.toFloat() / screenBitmap.width
                 val scaleY = screenSize.y.toFloat() / screenBitmap.height
-                
+
                 // Use pre-calculated center point with scaling
                 val centerX = (matchResult.centerX * scaleX).toInt()
                 val centerY = (matchResult.centerY * scaleY).toInt()
-                
+
+                // Tap target: match centre plus the action's stored
+                // offset, scaled by the match's winning scale (see
+                // TemplateTapTarget). This path previously dropped
+                // the offset entirely; the cached path above already
+                // applied it.
+                val (targetX, targetY) = TemplateTapTarget.point(
+                    centerX = centerX,
+                    centerY = centerY,
+                    offsetX = action.offsetX,
+                    offsetY = action.offsetY,
+                    matchScale = matchResult.scale
+                )
+
                 Timber.d("Template matched at (${matchResult.centerX}, ${matchResult.centerY}) on bitmap ${screenBitmap.width}x${screenBitmap.height}")
-                Timber.d("Scaled to ($centerX, $centerY) for screen ${screenSize.x}x${screenSize.y}")
+                Timber.d("Scaled to ($centerX, $centerY) for screen ${screenSize.x}x${screenSize.y}; tap target ($targetX, $targetY) at match scale ${matchResult.scale}")
 
                 // Perform tap
                 if (!gestureDispatcher.isAvailable()) {
@@ -966,30 +1014,32 @@ class GestureActionExecutor(
                             templateName = template.name,
                             templateId = action.templateId,
                             found = true,
-                            x = centerX,
-                            y = centerY,
+                            x = targetX,
+                            y = targetY,
                             confidence = matchResult.confidence,
                             threshold = effectiveThreshold,
                             elapsedMs = System.currentTimeMillis() - startTime,
-                            tapOk = false
+                            tapOk = false,
+                            scale = matchResult.scale
                         )
                     )
                     executionContext?.detectionStats?.record(true)
                     return ActionResult.Failure(action, "Accessibility service not available", System.currentTimeMillis() - startTime)
                 }
 
-                val success = gestureDispatcher.tap(centerX, centerY)
+                val success = gestureDispatcher.tap(targetX, targetY)
                 DetectionDiagnostics.report(
                     DetectLogLines.tapOnTemplate(
                         templateName = template.name,
                         templateId = action.templateId,
                         found = true,
-                        x = centerX,
-                        y = centerY,
+                        x = targetX,
+                        y = targetY,
                         confidence = matchResult.confidence,
                         threshold = effectiveThreshold,
                         elapsedMs = System.currentTimeMillis() - startTime,
-                        tapOk = success
+                        tapOk = success,
+                        scale = matchResult.scale
                     )
                 )
                 executionContext?.detectionStats?.record(true)
@@ -1007,7 +1057,8 @@ class GestureActionExecutor(
                         found = false,
                         confidence = matchResult.confidence,
                         threshold = effectiveThreshold,
-                        elapsedMs = System.currentTimeMillis() - startTime
+                        elapsedMs = System.currentTimeMillis() - startTime,
+                        scale = matchResult.scale
                     )
                 )
                 executionContext?.detectionStats?.record(false)
@@ -1149,7 +1200,8 @@ class GestureActionExecutor(
                         y = centerY,
                         confidence = matchResult.confidence,
                         threshold = effectiveThreshold,
-                        elapsedMs = System.currentTimeMillis() - startTime
+                        elapsedMs = System.currentTimeMillis() - startTime,
+                        scale = matchResult.scale
                     )
                 )
                 executionContext.detectionStats.record(true)
@@ -1168,7 +1220,8 @@ class GestureActionExecutor(
                         found = false,
                         confidence = matchResult.confidence,
                         threshold = effectiveThreshold,
-                        elapsedMs = System.currentTimeMillis() - startTime
+                        elapsedMs = System.currentTimeMillis() - startTime,
+                        scale = matchResult.scale
                     )
                 )
                 executionContext.detectionStats.record(false)
@@ -1341,7 +1394,8 @@ class GestureActionExecutor(
                     firstY = sortedMatches.firstOrNull()?.centerY,
                     firstConfidence = sortedMatches.firstOrNull()?.confidence,
                     threshold = effectiveThreshold,
-                    elapsedMs = System.currentTimeMillis() - startTime
+                    elapsedMs = System.currentTimeMillis() - startTime,
+                    scale = sortedMatches.firstOrNull()?.scale
                 )
             )
             executionContext.detectionStats.record(rows.isNotEmpty())
@@ -1350,8 +1404,10 @@ class GestureActionExecutor(
             sortedMatches.forEachIndexed { index, match ->
                 val bitmapCenterX = (match.centerX / scaleX).toInt()
                 val bitmapCenterY = (match.centerY / scaleY).toInt()
-                val halfW = templateBitmap.width / 2
-                val halfH = templateBitmap.height / 2
+                // Overlay rectangle uses the size the template
+                // appeared at (native size × winning match scale).
+                val halfW = (templateBitmap.width * match.scale / 2).toInt()
+                val halfH = (templateBitmap.height * match.scale / 2).toInt()
                 val rect = Rect(bitmapCenterX - halfW, bitmapCenterY - halfH, bitmapCenterX + halfW, bitmapCenterY + halfH)
                 debugOverlayHelper.showMatch(
                     matchRect = rect,

@@ -396,7 +396,8 @@ class ConditionEvaluatorImpl(
                     templateId = condition.templateId,
                     centerX = screenCenterX,
                     centerY = screenCenterY,
-                    confidence = result.confidence
+                    confidence = result.confidence,
+                    scale = result.scale
                 )
                 Timber.d("Cached template match for '${condition.templateId}' at ($screenCenterX, $screenCenterY)")
             }
@@ -414,7 +415,8 @@ class ConditionEvaluatorImpl(
                         confidence = result.confidence,
                         threshold = effectiveThreshold,
                         inverted = condition.isInverted,
-                        skipOnPass = condition.skipOnPass
+                        skipOnPass = condition.skipOnPass,
+                        scale = result.scale
                     )
                 )
             }

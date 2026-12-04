@@ -9,7 +9,9 @@ data class MatchResult(
     val centerX: Int = 0,
     val centerY: Int = 0,
     val confidence: Float = 0f,
-    val boundingBox: BoundingBox? = null
+    val boundingBox: BoundingBox? = null,
+    /** Appearance scale of the winning match (see detection MatchResult). */
+    val scale: Float = 1.0f
 ) {
     companion object {
         /**
@@ -24,13 +26,15 @@ data class MatchResult(
             centerX: Int,
             centerY: Int,
             confidence: Float,
-            boundingBox: BoundingBox
+            boundingBox: BoundingBox,
+            scale: Float = 1.0f
         ) = MatchResult(
             found = true,
             centerX = centerX,
             centerY = centerY,
             confidence = confidence,
-            boundingBox = boundingBox
+            boundingBox = boundingBox,
+            scale = scale
         )
     }
 }

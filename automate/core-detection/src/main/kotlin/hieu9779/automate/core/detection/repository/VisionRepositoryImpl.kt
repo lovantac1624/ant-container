@@ -72,7 +72,8 @@ class VisionRepositoryImpl(
                         centerX = result.centerX,
                         centerY = result.centerY,
                         confidence = result.confidence,
-                        boundingBox = result.boundingBox?.toBoundingBox()
+                        boundingBox = result.boundingBox?.toBoundingBox(),
+                        scale = result.scale
                     )
                 )
             } else {

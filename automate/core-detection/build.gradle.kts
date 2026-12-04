@@ -52,4 +52,9 @@ dependencies {
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.core.ktx)
+
+    // JVM unit tests for the pure matching logic (scale plan +
+    // multi-scale search over synthetic GrayImages; NativeVision
+    // falls back to its Kotlin matcher off-device).
+    testImplementation(libs.junit)
 }

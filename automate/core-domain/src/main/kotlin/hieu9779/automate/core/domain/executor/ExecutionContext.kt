@@ -19,7 +19,14 @@ data class TemplateMatchCache(
     val centerX: Int,
     val centerY: Int,
     val confidence: Float,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    /**
+     * Appearance scale of the cached match (multi-scale template
+     * matching). TapOnTemplate multiplies its stored offsetX/offsetY —
+     * authored in the template's native frame — by this factor so the
+     * tap lands on the corresponding point of the scaled match.
+     */
+    val scale: Float = 1.0f
 )
 
 /**
@@ -274,12 +281,14 @@ class ExecutionContext(
         templateId: String,
         centerX: Int,
         centerY: Int,
-        confidence: Float
+        confidence: Float,
+        scale: Float = 1.0f
     ) {
         templateMatchCache[templateId] = TemplateMatchCache(
             centerX = centerX,
             centerY = centerY,
-            confidence = confidence
+            confidence = confidence,
+            scale = scale
         )
     }
     
