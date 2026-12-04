@@ -74,6 +74,7 @@ type session struct {
 	offerReady, answerReady, ended chan struct{}
 	https                          *httpsSession
 	xepGach                        *xepGachSession
+	autoMate                       *autoMateSession
 }
 
 type relay struct {
@@ -339,6 +340,9 @@ func (r *relay) handler() http.Handler {
 	mux.HandleFunc("GET /api/sessions/{id}/xep-gach", r.viewerXepGach)
 	mux.HandleFunc("POST /api/sessions/{id}/xep-gach", r.viewerXepGach)
 	mux.HandleFunc("POST /api/sessions/{id}/xep-gach/host", r.hostXepGach)
+	mux.HandleFunc("GET /api/sessions/{id}/automate", r.viewerAutoMate)
+	mux.HandleFunc("POST /api/sessions/{id}/automate", r.viewerAutoMate)
+	mux.HandleFunc("POST /api/sessions/{id}/automate/host", r.hostAutoMate)
 	mux.HandleFunc("DELETE /api/sessions/{id}/viewer", r.disconnectViewer)
 	mux.HandleFunc("POST /api/sessions/{id}/{kind}", r.publish)
 	mux.HandleFunc("GET /api/sessions/{id}/{kind}", r.receive)
@@ -413,6 +417,9 @@ func (r *relay) create(w http.ResponseWriter, q *http.Request) {
 	if q.Header.Get("X-Ant-Xep-Gach") == "1" {
 		s.xepGach = &xepGachSession{}
 	}
+	if q.Header.Get("X-Ant-Auto-Mate") == "1" {
+		s.autoMate = &autoMateSession{}
+	}
 	if r.useHTTPS {
 		s.https = &httpsSession{
 			frameReady: make(chan struct{}), inputReady: make(chan struct{}),
@@ -477,6 +484,7 @@ func (r *relay) sessionInfo(s *session) map[string]any {
 	expires := s.expires
 	https := s.https
 	xepGach := s.xepGach
+	autoMate := s.autoMate
 	r.mu.Unlock()
 	transport := "webrtc"
 	ice := r.currentICE()
@@ -485,7 +493,7 @@ func (r *relay) sessionInfo(s *session) map[string]any {
 		ice = []iceServer{}
 	}
 	return map[string]any{"expiresAt": expires.UnixMilli(), "iceServers": ice, "transport": transport,
-		"webSocket": https != nil && https.stream, "xepGach": xepGach != nil}
+		"webSocket": https != nil && https.stream, "xepGach": xepGach != nil, "autoMate": autoMate != nil}
 }
 
 // drainWindow is how long a standing session stays unclaimable after its

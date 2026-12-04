@@ -10,6 +10,15 @@ const disconnect = document.getElementById("disconnect");
 const xepGach = document.getElementById("xep-gach");
 const xepGachToggle = document.getElementById("xep-gach-toggle");
 const xepGachStatus = document.getElementById("xep-gach-status");
+const autoMate = document.getElementById("automate");
+const autoMateToggle = document.getElementById("automate-toggle");
+const autoMateStatus = document.getElementById("automate-status");
+const autoMateModal = document.getElementById("automate-modal");
+const autoMateMacroName = document.getElementById("automate-macro-name");
+const autoMateFields = document.getElementById("automate-fields");
+const autoMateFixed = document.getElementById("automate-fixed");
+const autoMateCancel = document.getElementById("automate-cancel");
+const autoMateRun = document.getElementById("automate-run");
 const join = document.getElementById("join");
 const joinForm = document.getElementById("join-form");
 const joinCode = document.getElementById("join-code");
@@ -73,6 +82,12 @@ let xepGachState, xepGachPending, xepGachIntent, xepGachPosting, xepGachError, x
 let xepGachRevision = 0;
 let xepGachGeneration = 0;
 let xepGachBound = false;
+let autoMateState, autoMatePending, autoMateIntent, autoMatePosting, autoMateError, autoMateTimer;
+let autoMateRevision = 0;
+let autoMateGeneration = 0;
+let autoMateBound = false;
+let autoMateMacro, autoMateSchemaVars;
+const AUTOMATE_EDITABLE = ["STRING", "NUMBER", "BOOLEAN", "DROPDOWN"];
 
 function setStatus(state, message) {
   status.dataset.state = state;
@@ -89,6 +104,7 @@ function refreshControls() {
   back.disabled = !ready || !hasPicture;
   display.dataset.controlling = String(ready && hasPicture);
   renderXepGach();
+  renderAutoMate();
   if (ready) {
     setStatus("connected", usingStream ? t("Đang điều khiển · Luồng trực tiếp")
       : usingHTTPS ? t("Đang điều khiển qua HTTPS") : t("Đang điều khiển"));
@@ -117,8 +133,11 @@ function end(message) {
   clearTimeout(keyEndTimer);
   keyTime.hidden = true;
   clearTimeout(xepGachTimer);
+  clearTimeout(autoMateTimer);
+  autoMateModal.hidden = true;
   clearTimeout(reconnectTimer);
   xepGachGeneration++;
+  autoMateGeneration++;
   control?.close();
   peer?.close();
   control = undefined;
@@ -131,6 +150,7 @@ function end(message) {
   disconnect.disabled = true;
   display.dataset.controlling = "false";
   renderXepGach();
+  renderAutoMate();
   setStatus("ended", t("Đã ngắt kết nối"));
   notice.textContent = message;
   notice.hidden = false;
@@ -259,6 +279,169 @@ function watchXepGach() {
       }
     }
     if (!ended && generation === xepGachGeneration) xepGachTimer = setTimeout(poll, 750);
+  }
+  poll();
+}
+
+function autoMateIsActiveState(state) {
+  return state === "on" || state === "queued";
+}
+
+function renderAutoMate() {
+  if (autoMate.hidden) return;
+  const pending = autoMatePosting || autoMatePending;
+  const available = autoMateState === "on" || autoMateState === "off" || autoMateState === "queued";
+  const disabled = display.dataset.controlling !== "true" || !available || Boolean(pending);
+  if (autoMateToggle.disabled !== disabled) autoMateToggle.disabled = disabled;
+  const buttonLabel = autoMateIsActiveState(autoMateState) ? t("🤖 Tắt AutoMate") : t("🤖 Bật AutoMate");
+  if (autoMateToggle.textContent !== buttonLabel) autoMateToggle.textContent = buttonLabel;
+  const state = ended ? "unavailable" : autoMateState;
+  const active = !pending && autoMateIsActiveState(state) ? state : "";
+  if (autoMateStatus.dataset.state !== active) autoMateStatus.dataset.state = active;
+  if (autoMateToggle.dataset.state !== active) autoMateToggle.dataset.state = active;
+  const title = state === "unassigned" ? t("Máy chưa được gán macro")
+    : state === "unavailable" || state === undefined ? t("AutoMate không khả dụng") : "";
+  if (autoMateToggle.title !== title) autoMateToggle.title = title;
+  const label = { on: t("Đang chạy"), queued: t("Đang chờ slot trống"), off: t("Đã tắt"),
+    unassigned: t("Máy chưa được gán macro"), unavailable: t("AutoMate không khả dụng") };
+  const message = ended ? t("Đã ngắt kết nối") : pending ? t("Đang gửi lệnh…")
+    : autoMateError || label[state] || t("Đang đọc trạng thái…");
+  if (autoMateStatus.textContent !== message) autoMateStatus.textContent = message;
+}
+
+function applyAutoMateStatus(report) {
+  if (report.state !== autoMateState) autoMateError = undefined;
+  if (typeof report.macroName === "string") autoMateMacro = report.macroName;
+  if (Array.isArray(report.variables)) autoMateSchemaVars = report.variables;
+  autoMateState = report.state;
+  autoMatePending = report.pending;
+  if (!report.pending && autoMateIntent !== undefined) {
+    if (autoMateIsActiveState(report.state) !== autoMateIntent) {
+      autoMateError = autoMateIntent ? t("Chưa bật được AutoMate") : t("Chưa tắt được AutoMate");
+    }
+    autoMateIntent = undefined;
+  }
+  renderAutoMate();
+}
+
+async function sendAutoMate(enabled, variables) {
+  autoMateRevision++;
+  autoMateIntent = enabled;
+  autoMateError = undefined;
+  autoMatePosting = true;
+  renderAutoMate();
+  try {
+    const payload = variables ? { enabled, variables } : { enabled };
+    const report = await signal("automate", activeController, payload);
+    if (!ended) applyAutoMateStatus(report);
+  } catch {
+    if (!ended) autoMateError = t("Không gửi được lệnh AutoMate. Thử lại.");
+    autoMateIntent = undefined;
+  } finally {
+    autoMatePosting = false;
+    renderAutoMate();
+  }
+}
+
+function openAutoMateForm(editable) {
+  autoMateMacroName.textContent = autoMateMacro || "AutoMate";
+  autoMateFields.replaceChildren();
+  for (const variable of editable) {
+    const wrap = document.createElement("div");
+    wrap.className = "am-field";
+    const label = document.createElement("label");
+    label.textContent = variable.name;
+    if (variable.group) {
+      const group = document.createElement("span");
+      group.className = "am-group";
+      group.textContent = ` · ${variable.group}`;
+      label.append(group);
+    }
+    let field;
+    if (variable.type === "BOOLEAN") {
+      wrap.classList.add("am-check");
+      field = document.createElement("input");
+      field.type = "checkbox";
+      field.checked = String(variable.initialValue).toLowerCase() === "true";
+      wrap.append(field, label);
+    } else if (variable.type === "DROPDOWN") {
+      field = document.createElement("select");
+      for (const option of variable.options || []) {
+        const entry = document.createElement("option");
+        entry.value = option;
+        entry.textContent = option;
+        entry.selected = option === variable.initialValue;
+        field.append(entry);
+      }
+      wrap.append(label, field);
+    } else {
+      field = document.createElement("input");
+      field.type = variable.type === "NUMBER" ? "number" : "text";
+      field.value = variable.initialValue ?? "";
+      wrap.append(label, field);
+    }
+    field.dataset.amName = variable.name;
+    autoMateFields.append(wrap);
+  }
+  const fixed = (autoMateSchemaVars || []).filter(v => !AUTOMATE_EDITABLE.includes(v.type));
+  autoMateFixed.hidden = !fixed.length;
+  if (fixed.length) {
+    autoMateFixed.textContent = t("Giữ nguyên theo macro: {0}", fixed.map(v => v.name).join(", "));
+  }
+  autoMateModal.hidden = false;
+}
+
+function watchAutoMate() {
+  autoMate.hidden = false;
+  renderAutoMate();
+  // Bound once, like the Xep Gach toggle: reconnects re-enter safely.
+  if (!autoMateBound) {
+    autoMateBound = true;
+    autoMateToggle.addEventListener("click", () => {
+      if (autoMateToggle.disabled) return;
+      if (autoMateIsActiveState(autoMateState)) {
+        sendAutoMate(false);
+        return;
+      }
+      // A macro with editable variables is configured first (the Run
+      // Macro screen's step): the form is prefilled with the authored
+      // defaults. COORDINATE/TABLE/OBJECT variables keep the macro's
+      // stored value and never block the form.
+      const editable = (autoMateSchemaVars || []).filter(v => AUTOMATE_EDITABLE.includes(v.type));
+      if (editable.length) openAutoMateForm(editable);
+      else sendAutoMate(true);
+    });
+    autoMateCancel.addEventListener("click", () => { autoMateModal.hidden = true; });
+    autoMateModal.addEventListener("click", event => {
+      if (event.target === autoMateModal) autoMateModal.hidden = true;
+    });
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape") autoMateModal.hidden = true;
+    });
+    autoMateRun.addEventListener("click", () => {
+      const variables = {};
+      for (const field of autoMateFields.querySelectorAll("[data-am-name]")) {
+        variables[field.dataset.amName] = field.type === "checkbox"
+          ? String(field.checked) : field.value;
+      }
+      autoMateModal.hidden = true;
+      sendAutoMate(true, variables);
+    });
+  }
+  async function poll() {
+    const revision = autoMateRevision;
+    const generation = autoMateGeneration;
+    if (!autoMatePosting && !ended) {
+      try {
+        const report = await signal("automate", activeController);
+        if (!ended && revision === autoMateRevision) applyAutoMateStatus(report);
+      } catch {
+        if (!ended && revision === autoMateRevision) {
+          applyAutoMateStatus({ state: "unavailable", pending: false });
+        }
+      }
+    }
+    if (!ended && generation === autoMateGeneration) autoMateTimer = setTimeout(poll, 750);
   }
   poll();
 }
@@ -1102,6 +1285,7 @@ async function enterSession(session, controller, standing) {
   activeController = controller;
   notice.textContent = t("Đang chờ hình ảnh từ Ant Container…");
   if (session.xepGach && !ended) watchXepGach();
+  if (session.autoMate && !ended) watchAutoMate();
   // Standing rooms are renewed by the app, so the first expiry does not apply;
   // the session ends when the phone stops sharing or the connection drops.
   if (!standing) {

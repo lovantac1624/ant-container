@@ -58,6 +58,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
+import vn.antcontainer.automate.AutoMateMultiRunner;
 import vn.antcontainer.virtualdisplay.VirtualDisplayManager;
 import vn.antcontainer.virtualdisplay.VirtualDisplayOverlayWindow;
 import vn.antcontainer.virtualdisplay.VirtualDisplayTouchBridge;
@@ -160,6 +161,7 @@ final class WebControlSession {
     private VirtualDisplayTouchBridge.Client pointerTarget;
     private float lastX, lastY;
     private int lastXepGachCommand;
+    private int lastAutoMateCommand;
     private final Runnable gestureTimeout = this::cancelGesture;
 
     WebControlSession(Context context, VirtualDisplayManager.Session session, WebControlSignaling signaling) {
@@ -346,6 +348,7 @@ final class WebControlSession {
         DataChannel channel = null;
         DataChannel moveChannel = null;
         Thread xepGachWorker = null;
+        Thread autoMateWorker = null;
         Thread renewWorker = null;
         try {
             requireDisplay();
@@ -360,7 +363,8 @@ final class WebControlSession {
                     + " standing=" + (roomCode != null)
                     + " iceServers=" + room.iceServers.size()
                     + " iceSchemes=" + iceSchemes(room)
-                    + " xepGach=" + room.xepGach);
+                    + " xepGach=" + room.xepGach
+                    + " autoMate=" + room.autoMate);
             if (roomCode != null) {
                 WebControlSignaling.Room renewRoom = room;
                 renewWorker = new Thread(() -> renewLoop(renewRoom), "AntWebRenew");
@@ -371,6 +375,11 @@ final class WebControlSession {
                 WebControlSignaling.Room activeRoom = room;
                 xepGachWorker = new Thread(() -> syncXepGach(activeRoom), "AntWebXepGach");
                 xepGachWorker.start();
+            }
+            if (room.autoMate) {
+                WebControlSignaling.Room activeRoom = room;
+                autoMateWorker = new Thread(() -> syncAutoMate(activeRoom), "AntWebAutoMate");
+                autoMateWorker.start();
             }
             link = room.viewerLink;
             status = "Đang chuẩn bị video…";
@@ -469,6 +478,7 @@ final class WebControlSession {
             }
             activeRoom = null;
             if (xepGachWorker != null) xepGachWorker.interrupt();
+            if (autoMateWorker != null) autoMateWorker.interrupt();
             if (renewWorker != null) renewWorker.interrupt();
             try {
                 display.release();
@@ -739,6 +749,103 @@ final class WebControlSession {
                 if (stopped.get()) return;
                 sentAt = SystemClock.elapsedRealtime();
                 command = signaling.reportXepGach(room, report);
+                if (command != null && command.optInt("id") > report.getInt("ack")
+                        && command.opt("enabled") instanceof Boolean
+                        && !"unavailable".equals(report.getString("state"))) continue;
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (IOException | JSONException | ExecutionException | TimeoutException error) {
+                command = null;
+            } finally {
+                sample.cancel(false);
+            }
+            try {
+                Thread.sleep(850);
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    /** Flattens a command's variables JSON object into a string map. */
+    private static java.util.Map<String, String> jsonVariables(JSONObject variables) {
+        java.util.Map<String, String> result = new java.util.HashMap<>();
+        if (variables == null) return result;
+        java.util.Iterator<String> names = variables.keys();
+        while (names.hasNext()) {
+            String name = names.next();
+            Object value = variables.opt(name);
+            if (value instanceof String) result.put(name, (String) value);
+        }
+        return result;
+    }
+
+    /**
+     * Buyer AutoMate channel, mirroring syncXepGach: reports this region's
+     * AutoMate state to the relay and applies the buyer's toggle commands.
+     * A fresh command starts the region's ASSIGNED macro through the
+     * runner's web entry point (web-owned, so this very viewer does not
+     * trip the interlock) or stops that region only. Sampling runs on the
+     * main thread like the Xep Gach sample.
+     */
+    private void syncAutoMate(WebControlSignaling.Room room) {
+        JSONObject command = null;
+        long sentAt = 0;
+        while (!stopped.get()) {
+            int commandId = command == null ? 0 : command.optInt("id");
+            Boolean enabled = command != null && command.opt("enabled") instanceof Boolean
+                    ? command.optBoolean("enabled") : null;
+            JSONObject commandVariables = command == null ? null : command.optJSONObject("variables");
+            long validUntil = command == null ? 0 : sentAt + Math.min(5_000, command.optLong("validForMs"));
+            // Schema load can hit the macro database: it runs here on the
+            // worker thread (cached in the runner), never in the sample.
+            vn.antcontainer.automate.WebMacroSchema schema =
+                    AutoMateMultiRunner.INSTANCE.webMacroSchema(regionId);
+            FutureTask<JSONObject> sample = new FutureTask<>(() -> {
+                String state = "unavailable";
+                JSONObject report = new JSONObject().put("ack", lastAutoMateCommand);
+                if (!stopped.get() && inputEnabled && SystemClock.elapsedRealtime() < deadline
+                        && !DataBackupManager.areRegionsSuspended()) {
+                    boolean fresh = commandId > lastAutoMateCommand
+                            && SystemClock.elapsedRealtime() < validUntil && enabled != null;
+                    lastAutoMateCommand = Math.max(lastAutoMateCommand, commandId);
+                    if (fresh) {
+                        if (enabled) {
+                            AutoMateMultiRunner.INSTANCE.startFromWeb(regionId,
+                                    jsonVariables(commandVariables));
+                        } else {
+                            AutoMateMultiRunner.INSTANCE.stopFromWeb(regionId);
+                        }
+                    }
+                    state = AutoMateMultiRunner.INSTANCE.webControlState(regionId);
+                    report.put("ack", lastAutoMateCommand);
+                    if (schema != null) {
+                        report.put("macroName", schema.getName());
+                        org.json.JSONArray definitions = new org.json.JSONArray();
+                        for (vn.antcontainer.automate.WebVariableDef variable : schema.getVariables()) {
+                            JSONObject definition = new JSONObject()
+                                    .put("name", variable.getName())
+                                    .put("type", variable.getType())
+                                    .put("initialValue", variable.getInitialValue())
+                                    .put("options", new org.json.JSONArray(variable.getOptions()));
+                            if (variable.getGroup() != null) {
+                                definition.put("group", variable.getGroup());
+                            }
+                            definitions.put(definition);
+                        }
+                        report.put("variables", definitions);
+                    }
+                }
+                return report.put("state", state);
+            });
+            if (!main.post(sample)) return;
+            try {
+                JSONObject report = sample.get(1, TimeUnit.SECONDS);
+                if (stopped.get()) return;
+                sentAt = SystemClock.elapsedRealtime();
+                command = signaling.reportAutoMate(room, report);
                 if (command != null && command.optInt("id") > report.getInt("ack")
                         && command.opt("enabled") instanceof Boolean
                         && !"unavailable".equals(report.getString("state"))) continue;
@@ -1071,6 +1178,7 @@ final class WebControlSession {
             stopReason = reason;
             status = reason;
             setInputEnabled(false);
+            AutoMateMultiRunner.INSTANCE.stopWebOwned(regionId);
             iceReady.countDown();
         }
     }

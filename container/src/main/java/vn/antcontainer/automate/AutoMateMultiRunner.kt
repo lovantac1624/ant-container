@@ -2,6 +2,7 @@ package vn.antcontainer.automate
 
 import android.content.Context
 import hieu9779.automate.core.domain.executor.MacroEngine
+import hieu9779.automate.core.domain.repository.MacroRepository
 import hieu9779.automate.core.domain.executor.RegionCoroutineContext
 import hieu9779.automate.core.domain.model.ExecutionState
 import hieu9779.automate.feature.execution.engine.MacroExecutionEngine
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.koin.core.context.GlobalContext
 import timber.log.Timber
 import vn.antcontainer.WebControlLiveGate
@@ -65,6 +67,29 @@ object AutoMateMultiRunner {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val engines = ConcurrentHashMap<Int, MacroEngine>()
     private val jobs = ConcurrentHashMap<Int, Job>()
+
+    /**
+     * Regions whose current instance was started by the buyer from the Web
+     * Control play page. Web-owned instances are exempt from the
+     * viewer-active interlock (see [AutoMateWebInterlock]): the active
+     * viewer IS the buyer who started the run. Cleared whenever the
+     * region's instance stops or finishes.
+     */
+    private val webOwnedRegions = ConcurrentHashMap.newKeySet<Int>()
+
+    /**
+     * Runtime variables the buyer supplied for a web-owned run, keyed by
+     * region. Set when the web start is accepted (so a QUEUED web run
+     * keeps its configuration until promotion), consumed by the launch,
+     * and cleared with the web-owned marker. Per-run only: never written
+     * back into the macro or the assignment.
+     */
+    private val webRunVariables = ConcurrentHashMap<Int, Map<String, String>>()
+
+    /** Assigned-macro schema cache for the Web Control report, per region. */
+    private val webSchemaCache = ConcurrentHashMap<Int, WebMacroSchema>()
+
+    fun isWebOwned(regionId: Int): Boolean = webOwnedRegions.contains(regionId)
 
     @Volatile
     private var appContext: Context? = null
@@ -153,6 +178,92 @@ object AutoMateMultiRunner {
     }
 
     /**
+     * Web Control buyer entry point: starts the macro ASSIGNED to this
+     * region, marked web-owned so the viewer-active interlock does not
+     * block or watchdog-stop it (the viewer is the buyer who asked).
+     * Returns false when the region has no assignment or already has an
+     * instance.
+     */
+    fun startFromWeb(
+        regionId: Int,
+        runtimeVariables: Map<String, String> = emptyMap()
+    ): Boolean {
+        val assignments = assignments() ?: return false
+        val macroId = assignments.assignedMacroId(regionId) ?: run {
+            publish()
+            return false
+        }
+        val factory = engineFactory() ?: return false
+        return startInternal(factory, regionId, macroId, 0, webOwned = true,
+            runtimeVariables = runtimeVariables)
+    }
+
+    /**
+     * The assigned macro's name + variable definitions for the Web Control
+     * report, or null when the region has no assignment (or the macro is
+     * gone). Cached per region while the assignment is unchanged. Loads
+     * synchronously — call from a worker thread, never the main thread.
+     */
+    fun webMacroSchema(regionId: Int): WebMacroSchema? {
+        val macroId = assignments()?.assignedMacroId(regionId) ?: run {
+            webSchemaCache.remove(regionId)
+            return null
+        }
+        webSchemaCache[regionId]?.let { if (it.macroId == macroId) return it }
+        val repo = try {
+            GlobalContext.getOrNull()?.get<MacroRepository>()
+        } catch (t: Throwable) {
+            Timber.w(t, "AutoMateMultiRunner: macro repository unavailable")
+            null
+        } ?: return webSchemaCache[regionId]
+        val macro = try {
+            runBlocking { repo.getMacroById(macroId) }
+        } catch (t: Throwable) {
+            Timber.w(t, "AutoMateMultiRunner: macro load failed region=$regionId")
+            null
+        } ?: return null
+        val schema = WebMacroSchema(
+            macroId = macro.id,
+            name = macro.name,
+            variables = macro.variables.map { variable ->
+                WebVariableDef(
+                    name = variable.name,
+                    type = variable.type.name,
+                    initialValue = variable.initialValue,
+                    options = variable.options,
+                    group = variable.group
+                )
+            }
+        )
+        webSchemaCache[regionId] = schema
+        return schema
+    }
+
+    /** Web Control buyer entry point: stops this region's instance only. */
+    fun stopFromWeb(regionId: Int) {
+        stop(regionId)
+    }
+
+    /**
+     * Stops the region's instance only when it is web-owned. Called when
+     * the Web Control session that owns the run finishes or expires, so a
+     * buyer-started macro never outlives the buyer's session; a locally
+     * started instance is left alone.
+     */
+    fun stopWebOwned(regionId: Int) {
+        if (isWebOwned(regionId)) {
+            Timber.i("AutoMateMultiRunner: region=$regionId web session ended — stopping web-owned instance")
+            stop(regionId)
+        }
+    }
+
+    /** State string for the Web Control host sync (see [AutoMateWebInterlock.webState]). */
+    fun webControlState(regionId: Int): String {
+        val hasAssignment = assignments()?.assignedMacroId(regionId) != null
+        return AutoMateWebInterlock.webState(registry.statusOf(regionId), hasAssignment)
+    }
+
+    /**
      * Direct start used by the in-window macro panel: starts [macroId] on
      * [regionId] WITHOUT consulting [AutoMateRegionAssignments] — the user
      * tapped the macro in the machine's own panel, so no assignment step is
@@ -180,9 +291,14 @@ object AutoMateMultiRunner {
         factory: (Int?) -> MacroExecutionEngine,
         regionId: Int,
         macroId: String,
-        startIndex: Int
+        startIndex: Int,
+        webOwned: Boolean = false,
+        runtimeVariables: Map<String, String> = emptyMap()
     ): Boolean {
-        if (WebControlLiveGate.isRegionViewerActive(regionId)) {
+        if (AutoMateWebInterlock.viewerBlocksStart(
+                WebControlLiveGate.isRegionViewerActive(regionId), webOwned
+            )
+        ) {
             registry.markSkipped(regionId, macroId, "Đang có khách Web Control")
             publish()
             Timber.i("AutoMateMultiRunner: region=$regionId skipped (Web Control live)")
@@ -194,13 +310,22 @@ object AutoMateMultiRunner {
                 false
             }
             AutoMateInstanceRegistry.StartDecision.QUEUED -> {
+                if (webOwned) {
+                    webOwnedRegions.add(regionId)
+                    webRunVariables[regionId] = runtimeVariables
+                }
                 publish()
                 Timber.i("AutoMateMultiRunner: region=$regionId queued (cap $MAX_INSTANCES)")
                 true
             }
             AutoMateInstanceRegistry.StartDecision.STARTED -> {
+                if (webOwned) {
+                    webOwnedRegions.add(regionId)
+                    webRunVariables[regionId] = runtimeVariables
+                }
                 publish()
-                launchInstance(factory, regionId, macroId, startIndex * START_STAGGER_MS)
+                launchInstance(factory, regionId, macroId, startIndex * START_STAGGER_MS,
+                    runtimeVariables)
                 true
             }
         }
@@ -255,6 +380,8 @@ object AutoMateMultiRunner {
 
     /** Stops ONE region's instance; other regions keep running. */
     fun stop(regionId: Int) {
+        webOwnedRegions.remove(regionId)
+        webRunVariables.remove(regionId)
         val was = registry.requestStop(regionId)
         publish()
         if (was == null) return
@@ -281,7 +408,8 @@ object AutoMateMultiRunner {
         factory: (Int?) -> MacroExecutionEngine,
         regionId: Int,
         macroId: String,
-        staggerMs: Long
+        staggerMs: Long,
+        runtimeVariables: Map<String, String> = emptyMap()
     ) {
         val engine = factory(regionId)
         engines[regionId] = engine
@@ -319,7 +447,7 @@ object AutoMateMultiRunner {
                 val watchdog = launchSessionWatchdog(regionId)
                 val pauseSync = launchPauseStateSync(engine) { syncPauseIfMine(it) }
                 try {
-                    val result = engine.executeMacro(macroId)
+                    val result = engine.executeMacro(macroId, runtimeVariables)
                     val state = if (result.success) {
                         AutoMateInstanceRegistry.State.COMPLETED
                     } else {
@@ -347,6 +475,11 @@ object AutoMateMultiRunner {
                 }
                 if (jobs[regionId] === jobHolder[0]) {
                     jobs.remove(regionId)
+                    // This run is the region's current one, so its
+                    // web-owned marker (if any) dies with it; a replaced
+                    // run must not clear the NEW run's marker.
+                    webOwnedRegions.remove(regionId)
+                    webRunVariables.remove(regionId)
                 }
                 VirtualDisplayTargetManager.releaseCaptureForRegion(regionId)
                 promoteQueued()
@@ -391,7 +524,10 @@ object AutoMateMultiRunner {
     private fun CoroutineScope.launchSessionWatchdog(regionId: Int): Job = launch {
         while (isActive) {
             delay(SESSION_WATCH_MS)
-            if (WebControlLiveGate.isRegionViewerActive(regionId)) {
+            if (AutoMateWebInterlock.watchdogStopsForViewer(
+                    WebControlLiveGate.isRegionViewerActive(regionId), isWebOwned(regionId)
+                )
+            ) {
                 Timber.i(
                     "AutoMateMultiRunner: region=$regionId Web Control viewer connected — stopping its instance"
                 )
@@ -417,16 +553,21 @@ object AutoMateMultiRunner {
         val next = registry.promoteNextQueued() ?: return
         publish()
         val status = registry.statusOf(next) ?: return
-        if (WebControlLiveGate.isRegionViewerActive(next) ||
+        if (AutoMateWebInterlock.promotionBlockedByViewer(
+                WebControlLiveGate.isRegionViewerActive(next), isWebOwned(next)
+            ) ||
             !VirtualDisplayTargetManager.hasLiveSession(next)
         ) {
             registry.finish(next, AutoMateInstanceRegistry.State.SKIPPED, "Máy không còn sẵn sàng")
+            webOwnedRegions.remove(next)
+            webRunVariables.remove(next)
             publish()
             promoteQueued()
             return
         }
         val factory = engineFactory() ?: return
         Timber.i("AutoMateMultiRunner: promoting queued region=$next (context=${context.packageName})")
-        launchInstance(factory, next, status.macroId, START_STAGGER_MS)
+        launchInstance(factory, next, status.macroId, START_STAGGER_MS,
+            webRunVariables[next] ?: emptyMap())
     }
 }

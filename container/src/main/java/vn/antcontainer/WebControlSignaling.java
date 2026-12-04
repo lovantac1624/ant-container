@@ -31,11 +31,12 @@ final class WebControlSignaling {
         final boolean httpsRelay;
         final boolean webSocket;
         final boolean xepGach;
+        final boolean autoMate;
         // Standing room code this session is bound to; null for one-shot link sessions.
         final String code;
 
         Room(String endpoint, String hostToken, String viewerLink, List<PeerConnection.IceServer> iceServers,
-             boolean httpsRelay, boolean webSocket, boolean xepGach, String code) {
+             boolean httpsRelay, boolean webSocket, boolean xepGach, boolean autoMate, String code) {
             this.endpoint = endpoint;
             this.hostToken = hostToken;
             this.viewerLink = viewerLink;
@@ -43,6 +44,7 @@ final class WebControlSignaling {
             this.httpsRelay = httpsRelay;
             this.webSocket = webSocket;
             this.xepGach = xepGach;
+            this.autoMate = autoMate;
             this.code = code;
         }
     }
@@ -103,7 +105,7 @@ final class WebControlSignaling {
         }
         return new Room("/api/sessions/" + id, hostToken, origin + "/#id=" + id + "&key=" + viewerToken, ice,
                 "https".equals(value.optString("transport")), value.optBoolean("webSocket"), value.optBoolean("xepGach"),
-                roomCode);
+                value.optBoolean("autoMate"), roomCode);
     }
 
     /**
@@ -138,6 +140,11 @@ final class WebControlSignaling {
         } catch (IOException | JSONException error) {
             return RENEW_FAILED;
         }
+    }
+
+    JSONObject reportAutoMate(Room room, JSONObject report) throws IOException, JSONException {
+        JSONObject reply = request("POST", room.endpoint + "/automate/host", room.hostToken, report);
+        return reply != null ? reply.optJSONObject("command") : null;
     }
 
     JSONObject reportXepGach(Room room, JSONObject report) throws IOException, JSONException {
@@ -261,6 +268,7 @@ final class WebControlSignaling {
             connection.setRequestProperty("X-Ant-HTTPS-Relay", "1");
             connection.setRequestProperty("X-Ant-WebSocket", "1");
             connection.setRequestProperty("X-Ant-Xep-Gach", "1");
+            connection.setRequestProperty("X-Ant-Auto-Mate", "1");
             if (roomCode != null) connection.setRequestProperty("X-Ant-Room-Code", roomCode);
             if (payload != null) {
                 connection.setDoOutput(true);

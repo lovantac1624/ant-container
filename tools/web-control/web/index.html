@@ -75,10 +75,26 @@
           <button id="xep-gach-toggle" type="button" aria-describedby="xep-gach-status" disabled data-i18n="Bật Auto Xếp Gạch">Bật Auto Xếp Gạch</button>
           <span id="xep-gach-status" role="status" data-i18n="Đang đọc trạng thái…">Đang đọc trạng thái…</span>
         </div>
+        <div class="xep-gach" id="automate" hidden>
+          <button id="automate-toggle" type="button" aria-describedby="automate-status" disabled data-i18n="Bật AutoMate">🤖 Bật AutoMate</button>
+          <span id="automate-status" role="status" data-i18n="Đang đọc trạng thái…">Đang đọc trạng thái…</span>
+        </div>
         <button id="disconnect" type="button" disabled data-i18n="Ngắt kết nối">Ngắt kết nối</button>
         <button id="report" type="button" data-i18n="Báo lỗi cho shop">Báo lỗi cho shop</button>
       </div>
       <p class="kb-hint" data-i18n="Gõ bàn phím là chữ vào thẳng game · Trên điện thoại: giữ màn hình nửa giây để bật bàn phím">Gõ bàn phím là chữ vào thẳng game · Trên điện thoại: giữ màn hình nửa giây để bật bàn phím</p>
+      <div class="am-modal" id="automate-modal" hidden>
+        <div class="am-panel" role="dialog" aria-modal="true" aria-labelledby="automate-modal-title">
+          <h2 id="automate-modal-title">🤖 <span id="automate-macro-name">AutoMate</span></h2>
+          <p class="am-hint" data-i18n="Cấu hình trước khi chạy — để nguyên là dùng giá trị mặc định của macro">Cấu hình trước khi chạy — để nguyên là dùng giá trị mặc định của macro</p>
+          <div id="automate-fields"></div>
+          <p id="automate-fixed" class="am-hint" hidden></p>
+          <div class="am-actions">
+            <button id="automate-cancel" type="button" data-i18n="Hủy">Hủy</button>
+            <button id="automate-run" type="button" data-i18n="Chạy macro">Chạy macro</button>
+          </div>
+        </div>
+      </div>
       <input id="kb-catcher" type="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-hidden="true" tabindex="-1">
       <button id="fs-menu" type="button" aria-label="Hiện hoặc ẩn thanh điều khiển" data-i18n-aria="Hiện hoặc ẩn thanh điều khiển">•••</button>
     </section>
