@@ -213,6 +213,13 @@ class TemplateMatchingEngine(
                             centerY + templateImage.height / 2
                         )
                     )
+                } else {
+                    // Miss: keep the peak score in the result so callers
+                    // can log `best=` — the single most diagnostic number
+                    // for a failed search (near-miss vs totally absent).
+                    // Consumers gate on `found`, so this changes no
+                    // behaviour; previously the score was discarded here.
+                    matchResult = MatchResult(found = false, confidence = best.confidence)
                 }
             }
 

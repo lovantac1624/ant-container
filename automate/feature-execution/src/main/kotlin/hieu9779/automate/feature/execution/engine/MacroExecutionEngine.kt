@@ -9,6 +9,8 @@ import hieu9779.automate.core.domain.executor.ConditionEvaluator
 import hieu9779.automate.core.domain.executor.ExecutionContext
 import hieu9779.automate.core.domain.executor.MacroEngine
 import hieu9779.automate.core.domain.executor.RegionCoroutineContext
+import hieu9779.automate.core.domain.logging.DetectLogLines
+import hieu9779.automate.core.domain.logging.DetectionDiagnostics
 import hieu9779.automate.core.domain.model.*
 import hieu9779.automate.core.domain.repository.ExecutionFailureLogger
 import hieu9779.automate.core.domain.repository.ExecutionRecordRepository
@@ -235,6 +237,25 @@ class MacroExecutionEngine(
                     currentExecutionJob = null
                     currentExecutionInfo = null
                 }
+            }
+        }
+
+        if (!isSubMacro) {
+            // One-line detection tally for the diagnostics log: proves
+            // from a field log whether recognition actually matched
+            // during this run, without reading every per-action line.
+            val stats = executionContext.detectionStats
+            if (stats.searches > 0) {
+                DetectionDiagnostics.report(
+                    DetectLogLines.summary(
+                        macroId = macro.id,
+                        regionId = executionContext.regionId ?: boundRegionId,
+                        searches = stats.searches,
+                        found = stats.found,
+                        missed = stats.missed,
+                        elapsedMs = totalExecutionTime
+                    )
+                )
             }
         }
 

@@ -23,6 +23,25 @@ data class TemplateMatchCache(
 )
 
 /**
+ * Per-execution detection outcome counters (template/text/color
+ * searches performed by ACTIONS — conditions are not counted). The
+ * executor records each resolved search; the engine reads the totals
+ * once at the end of a run for the `AutoMateVD detect summary` line.
+ */
+class DetectionStats {
+    private val foundCount = java.util.concurrent.atomic.AtomicInteger(0)
+    private val missedCount = java.util.concurrent.atomic.AtomicInteger(0)
+
+    fun record(found: Boolean) {
+        if (found) foundCount.incrementAndGet() else missedCount.incrementAndGet()
+    }
+
+    val found: Int get() = foundCount.get()
+    val missed: Int get() = missedCount.get()
+    val searches: Int get() = found + missed
+}
+
+/**
  * Stores TABLE variable data: schema + rows.
  */
 data class TableVariableData(
@@ -47,6 +66,9 @@ class ExecutionContext(
 ) {
     private val variables = mutableMapOf<String, Any>()
     private val variableTypes = mutableMapOf<String, VariableType>()
+
+    /** Detection outcome counters for this execution (see [DetectionStats]). */
+    val detectionStats = DetectionStats()
     
     // Template match cache: templateId -> cached result
     private val templateMatchCache = mutableMapOf<String, TemplateMatchCache>()

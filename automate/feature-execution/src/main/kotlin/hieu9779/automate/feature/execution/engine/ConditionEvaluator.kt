@@ -22,6 +22,9 @@ import hieu9779.automate.core.domain.model.VariableOperator
 import hieu9779.automate.core.domain.model.VariableType
 
 import hieu9779.automate.feature.execution.debug.DebugOverlayHelper
+import hieu9779.automate.core.domain.logging.DetectLogLines
+import hieu9779.automate.core.domain.logging.DetectThrottle
+import hieu9779.automate.core.domain.logging.DetectionDiagnostics
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlin.coroutines.coroutineContext
@@ -35,6 +38,15 @@ class ConditionEvaluatorImpl(
     private val visionRepository: VisionRepository,
     private val settingsRepository: SettingsRepository
 ) : ConditionEvaluator {
+
+    /**
+     * Detection-outcome diagnostics throttle: conditions re-evaluate on
+     * every retry attempt, so a line reaches the diagnostics log only
+     * when a condition's outcome changes or every 5 s while it holds —
+     * enough to prove recognition works (or not) from a field log
+     * without flooding it.
+     */
+    private val detectThrottle = DetectThrottle()
 
     /**
      * Single condition evaluation - delegates to batch evaluation for consistency.
@@ -213,7 +225,7 @@ class ConditionEvaluatorImpl(
                 }
                 
                 for (condition in skipOnPassTexts) {
-                    val result = evaluateTextWithBitmap(condition, screenBitmap, context)
+                    val result = evaluateTextWithBitmap(condition, screenBitmap, context, skipOnPass = true)
                     if (result) {
                         Timber.d("SkipOnPass triggered by text '${condition.text}' (attempt $attempt)")
                         screenBitmap.recycle()
@@ -222,7 +234,7 @@ class ConditionEvaluatorImpl(
                 }
 
                 for (condition in skipOnPassColors) {
-                    val result = evaluateColorWithBitmap(condition, screenBitmap, context)
+                    val result = evaluateColorWithBitmap(condition, screenBitmap, context, skipOnPass = true)
                     if (result) {
                         Timber.d("SkipOnPass triggered by color '${condition.colorHex}' (attempt $attempt)")
                         screenBitmap.recycle()
@@ -236,11 +248,11 @@ class ConditionEvaluatorImpl(
                 }
 
                 val textResults = regularTexts.map { condition ->
-                    evaluateTextWithBitmap(condition, screenBitmap, context)
+                    evaluateTextWithBitmap(condition, screenBitmap, context, skipOnPass = false)
                 }
 
                 val colorResults = regularColors.map { condition ->
-                    evaluateColorWithBitmap(condition, screenBitmap, context)
+                    evaluateColorWithBitmap(condition, screenBitmap, context, skipOnPass = false)
                 }
 
                 // 2f. Recursively evaluate group conditions (they use their own retry from parent)
@@ -390,6 +402,23 @@ class ConditionEvaluatorImpl(
             }
 
             val isFound = if (condition.isInverted) !result.found else result.found
+
+            val throttleKey = "tpl:${condition.templateId}:inv=${condition.isInverted}:skip=${condition.skipOnPass}"
+            if (detectThrottle.shouldLog(throttleKey, isFound)) {
+                DetectionDiagnostics.report(
+                    DetectLogLines.conditionTemplate(
+                        templateName = template.name,
+                        templateId = condition.templateId,
+                        result = isFound,
+                        found = result.found,
+                        confidence = result.confidence,
+                        threshold = effectiveThreshold,
+                        inverted = condition.isInverted,
+                        skipOnPass = condition.skipOnPass
+                    )
+                )
+            }
+
             return isFound
 
         } finally {
@@ -403,7 +432,8 @@ class ConditionEvaluatorImpl(
     private suspend fun evaluateTextWithBitmap(
         condition: MacroCondition.TextVisible,
         screenBitmap: Bitmap,
-        execContext: ExecutionContext? = null
+        execContext: ExecutionContext? = null,
+        skipOnPass: Boolean = false
     ): Boolean {
         // Scale region with cross-device support
         val scaledRegion = condition.searchRegion?.let { region ->
@@ -432,6 +462,19 @@ class ConditionEvaluatorImpl(
 
         Timber.d("Text '${condition.text}' | Found: $isVisible | Inverted: ${condition.isInverted} | Result: $finalResult")
 
+        val throttleKey = "txt:${condition.text}:inv=${condition.isInverted}:skip=$skipOnPass"
+        if (detectThrottle.shouldLog(throttleKey, finalResult)) {
+            DetectionDiagnostics.report(
+                DetectLogLines.conditionText(
+                    text = condition.text,
+                    result = finalResult,
+                    found = isVisible,
+                    inverted = condition.isInverted,
+                    skipOnPass = skipOnPass
+                )
+            )
+        }
+
         return finalResult
     }
 
@@ -443,7 +486,8 @@ class ConditionEvaluatorImpl(
     private fun evaluateColorWithBitmap(
         condition: MacroCondition.ColorVisible,
         screenBitmap: Bitmap,
-        execContext: ExecutionContext? = null
+        execContext: ExecutionContext? = null,
+        skipOnPass: Boolean = false
     ): Boolean {
         val target = hieu9779.automate.core.domain.util.ColorMatching.parseHexColor(condition.colorHex)
         if (target == null) {
@@ -466,16 +510,38 @@ class ConditionEvaluatorImpl(
         val h = if (scaledRegion == null) screenBitmap.height else scaledRegion.height.coerceIn(1, screenBitmap.height - y0)
         val pixels = IntArray(w * h)
         screenBitmap.getPixels(pixels, 0, w, x0, y0, w, h)
-        val found = hieu9779.automate.core.domain.util.ColorMatching.findFirstMatch(
+        val match = hieu9779.automate.core.domain.util.ColorMatching.findFirstMatch(
             pixels = pixels,
             width = w,
             height = h,
             target = target,
             tolerance = condition.tolerance,
             region = null
-        ) != null
+        )
+        val found = match != null
         val result = if (condition.isInverted) !found else found
         Timber.d("Color '${condition.colorHex}' tol=${condition.tolerance} | Found: $found | Inverted: ${condition.isInverted} | Result: $result")
+
+        val throttleKey = "clr:${condition.colorHex}:inv=${condition.isInverted}:skip=$skipOnPass"
+        if (detectThrottle.shouldLog(throttleKey, result)) {
+            // Match coords are in the cropped bitmap space; scale to screen space.
+            val screenSize = ScreenSizeUtils.getRealScreenSize(context)
+            val matchX = match?.let { (it.x + x0) * screenSize.x / screenBitmap.width }
+            val matchY = match?.let { (it.y + y0) * screenSize.y / screenBitmap.height }
+            DetectionDiagnostics.report(
+                DetectLogLines.conditionColor(
+                    colorHex = condition.colorHex,
+                    result = result,
+                    found = found,
+                    x = matchX,
+                    y = matchY,
+                    tolerance = condition.tolerance,
+                    inverted = condition.isInverted,
+                    skipOnPass = skipOnPass
+                )
+            )
+        }
+
         return result
     }
 

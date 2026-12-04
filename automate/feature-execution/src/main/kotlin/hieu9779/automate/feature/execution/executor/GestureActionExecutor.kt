@@ -37,6 +37,8 @@ import hieu9779.automate.core.domain.model.TableColumnType
 import hieu9779.automate.core.domain.model.TableRow
 import hieu9779.automate.core.domain.model.TableSchema
 import hieu9779.automate.core.domain.executor.TableVariableData
+import hieu9779.automate.core.domain.logging.DetectLogLines
+import hieu9779.automate.core.domain.logging.DetectionDiagnostics
 import java.util.UUID
 
 /**
@@ -745,9 +747,31 @@ class GestureActionExecutor(
                 val scaleY = screenSize.y.toFloat() / screenBitmap.height
                 val coordinate = Coordinate((match.x * scaleX).toInt(), (match.y * scaleY).toInt())
                 Timber.d("FindColor: '${action.colorHex}' found at $coordinate")
+                DetectionDiagnostics.report(
+                    DetectLogLines.findColor(
+                        colorHex = action.colorHex,
+                        variableName = action.variableName,
+                        found = true,
+                        x = coordinate.x,
+                        y = coordinate.y,
+                        tolerance = action.tolerance,
+                        elapsedMs = System.currentTimeMillis() - startTime
+                    )
+                )
+                executionContext.detectionStats.record(true)
                 executionContext.setVariable(action.variableName, coordinate)
             } else {
                 Timber.d("FindColor: '${action.colorHex}' not found, storing EMPTY")
+                DetectionDiagnostics.report(
+                    DetectLogLines.findColor(
+                        colorHex = action.colorHex,
+                        variableName = action.variableName,
+                        found = false,
+                        tolerance = action.tolerance,
+                        elapsedMs = System.currentTimeMillis() - startTime
+                    )
+                )
+                executionContext.detectionStats.record(false)
                 debugOverlayHelper.showNotFound()
                 executionContext.setVariable(action.variableName, Coordinate.EMPTY)
             }
@@ -791,21 +815,49 @@ class GestureActionExecutor(
             val cachedMatch = executionContext.getCachedTemplateMatch(action.templateId)
             if (cachedMatch != null) {
                 Timber.d("TapOnTemplate using cached coords for '${action.templateId}' at (${cachedMatch.centerX}, ${cachedMatch.centerY})")
-                
+
                 // Apply offset if any
                 val targetX = cachedMatch.centerX + action.offsetX
                 val targetY = cachedMatch.centerY + action.offsetY
-                
+
                 // Perform tap
                 if (!gestureDispatcher.isAvailable()) {
+                    DetectionDiagnostics.report(
+                        DetectLogLines.tapOnTemplate(
+                            templateName = null,
+                            templateId = action.templateId,
+                            found = true,
+                            x = targetX,
+                            y = targetY,
+                            confidence = cachedMatch.confidence,
+                            elapsedMs = System.currentTimeMillis() - startTime,
+                            tapOk = false,
+                            cached = true
+                        )
+                    )
+                    executionContext.detectionStats.record(true)
                     return ActionResult.Failure(action, "Accessibility service not available", System.currentTimeMillis() - startTime)
                 }
-                
+
                 val success = gestureDispatcher.tap(targetX, targetY)
+                DetectionDiagnostics.report(
+                    DetectLogLines.tapOnTemplate(
+                        templateName = null,
+                        templateId = action.templateId,
+                        found = true,
+                        x = targetX,
+                        y = targetY,
+                        confidence = cachedMatch.confidence,
+                        elapsedMs = System.currentTimeMillis() - startTime,
+                        tapOk = success,
+                        cached = true
+                    )
+                )
+                executionContext.detectionStats.record(true)
                 if (!success) {
                     return ActionResult.Failure(action, "Failed to dispatch tap gesture after retries", System.currentTimeMillis() - startTime)
                 }
-                
+
                 return ActionResult.Success(action, System.currentTimeMillis() - startTime)
             } else {
                 Timber.d("TapOnTemplate no cached match for '${action.templateId}', falling back to detection")
@@ -906,20 +958,59 @@ class GestureActionExecutor(
                 
                 Timber.d("Template matched at (${matchResult.centerX}, ${matchResult.centerY}) on bitmap ${screenBitmap.width}x${screenBitmap.height}")
                 Timber.d("Scaled to ($centerX, $centerY) for screen ${screenSize.x}x${screenSize.y}")
-                
+
                 // Perform tap
                 if (!gestureDispatcher.isAvailable()) {
-                     return ActionResult.Failure(action, "Accessibility service not available", System.currentTimeMillis() - startTime)
+                    DetectionDiagnostics.report(
+                        DetectLogLines.tapOnTemplate(
+                            templateName = template.name,
+                            templateId = action.templateId,
+                            found = true,
+                            x = centerX,
+                            y = centerY,
+                            confidence = matchResult.confidence,
+                            threshold = effectiveThreshold,
+                            elapsedMs = System.currentTimeMillis() - startTime,
+                            tapOk = false
+                        )
+                    )
+                    executionContext?.detectionStats?.record(true)
+                    return ActionResult.Failure(action, "Accessibility service not available", System.currentTimeMillis() - startTime)
                 }
-                
+
                 val success = gestureDispatcher.tap(centerX, centerY)
+                DetectionDiagnostics.report(
+                    DetectLogLines.tapOnTemplate(
+                        templateName = template.name,
+                        templateId = action.templateId,
+                        found = true,
+                        x = centerX,
+                        y = centerY,
+                        confidence = matchResult.confidence,
+                        threshold = effectiveThreshold,
+                        elapsedMs = System.currentTimeMillis() - startTime,
+                        tapOk = success
+                    )
+                )
+                executionContext?.detectionStats?.record(true)
                 if (!success) {
-                     return ActionResult.Failure(action, "Failed to dispatch tap gesture after retries", System.currentTimeMillis() - startTime)
+                    return ActionResult.Failure(action, "Failed to dispatch tap gesture after retries", System.currentTimeMillis() - startTime)
                 }
-                
+
                 return ActionResult.Success(action, System.currentTimeMillis() - startTime)
             } else {
                 Timber.d("Template not found")
+                DetectionDiagnostics.report(
+                    DetectLogLines.tapOnTemplate(
+                        templateName = template.name,
+                        templateId = action.templateId,
+                        found = false,
+                        confidence = matchResult.confidence,
+                        threshold = effectiveThreshold,
+                        elapsedMs = System.currentTimeMillis() - startTime
+                    )
+                )
+                executionContext?.detectionStats?.record(false)
                 return ActionResult.TemplateNotFound(
                     action,
                     1, // Single attempt since condition already verified
@@ -1048,14 +1139,40 @@ class GestureActionExecutor(
                 val centerY = (matchResult.centerY * scaleY).toInt()
 
                 Timber.d("FindTemplate: Template found at ($centerX, $centerY)")
-                
+                DetectionDiagnostics.report(
+                    DetectLogLines.findTemplate(
+                        templateName = template.name,
+                        templateId = action.templateId,
+                        variableName = action.variableName,
+                        found = true,
+                        x = centerX,
+                        y = centerY,
+                        confidence = matchResult.confidence,
+                        threshold = effectiveThreshold,
+                        elapsedMs = System.currentTimeMillis() - startTime
+                    )
+                )
+                executionContext.detectionStats.record(true)
+
                 // Store coordinate in variable
                 executionContext.setVariable(action.variableName, Coordinate(centerX, centerY))
-                
+
                 return ActionResult.Success(action, System.currentTimeMillis() - startTime)
             } else {
                 Timber.d("FindTemplate: Template not found, storing EMPTY")
-                
+                DetectionDiagnostics.report(
+                    DetectLogLines.findTemplate(
+                        templateName = template.name,
+                        templateId = action.templateId,
+                        variableName = action.variableName,
+                        found = false,
+                        confidence = matchResult.confidence,
+                        threshold = effectiveThreshold,
+                        elapsedMs = System.currentTimeMillis() - startTime
+                    )
+                )
+                executionContext.detectionStats.record(false)
+
                 // Show "not found" in debug overlay
                 debugOverlayHelper.showNotFound()
                 
@@ -1214,6 +1331,20 @@ class GestureActionExecutor(
             executionContext.setTableData(action.tableVariable, tableData)
             
             Timber.d("FindAllTemplates: Found ${rows.size} matches, stored in '${action.tableVariable}'")
+            DetectionDiagnostics.report(
+                DetectLogLines.findAllTemplates(
+                    templateName = template.name,
+                    templateId = action.templateId,
+                    tableVariable = action.tableVariable,
+                    count = rows.size,
+                    firstX = sortedMatches.firstOrNull()?.centerX,
+                    firstY = sortedMatches.firstOrNull()?.centerY,
+                    firstConfidence = sortedMatches.firstOrNull()?.confidence,
+                    threshold = effectiveThreshold,
+                    elapsedMs = System.currentTimeMillis() - startTime
+                )
+            )
+            executionContext.detectionStats.record(rows.isNotEmpty())
             
             // Show debug overlay for all matches
             sortedMatches.forEachIndexed { index, match ->
@@ -1611,6 +1742,19 @@ class GestureActionExecutor(
                     )
                     
                     val success = gestureDispatcher.tap(x, y)
+                    DetectionDiagnostics.report(
+                        DetectLogLines.tapText(
+                            text = resolvedText,
+                            found = true,
+                            x = x,
+                            y = y,
+                            confidence = match.confidence,
+                            elapsedMs = System.currentTimeMillis() - startTime,
+                            timeoutMs = timeout,
+                            tapOk = success
+                        )
+                    )
+                    executionContext?.detectionStats?.record(true)
                     if (success) {
                         return ActionResult.Success(action, System.currentTimeMillis() - startTime)
                     } else {
@@ -1620,12 +1764,21 @@ class GestureActionExecutor(
             } finally {
                 bitmap.recycle()
             }
-            
+
             delay(200) // Retry interval
         }
-        
+
+        DetectionDiagnostics.report(
+            DetectLogLines.tapText(
+                text = resolvedText,
+                found = false,
+                elapsedMs = System.currentTimeMillis() - startTime,
+                timeoutMs = timeout
+            )
+        )
+        executionContext?.detectionStats?.record(false)
         return ActionResult.Failure(
-            action, 
+            action,
             context.getString(R.string.executor_error_text_not_found, resolvedText),
             System.currentTimeMillis() - startTime
         )
@@ -1730,19 +1883,42 @@ class GestureActionExecutor(
                     )
                     
                     Timber.d("FindTextToCoordinate: Text found at ($x, $y)")
-                    
+                    DetectionDiagnostics.report(
+                        DetectLogLines.findText(
+                            text = resolvedText,
+                            variableName = action.variableName,
+                            found = true,
+                            x = x,
+                            y = y,
+                            confidence = match.confidence,
+                            elapsedMs = System.currentTimeMillis() - startTime,
+                            timeoutMs = timeout
+                        )
+                    )
+                    executionContext.detectionStats.record(true)
+
                     // Store coordinate in variable
                     executionContext.setVariable(action.variableName, Coordinate(x, y))
-                    
+
                     return ActionResult.Success(action, System.currentTimeMillis() - startTime)
                 }
             } finally {
                 bitmap.recycle()
             }
-            
+
             delay(200) // Retry interval
         }
-        
+
+        DetectionDiagnostics.report(
+            DetectLogLines.findText(
+                text = resolvedText,
+                variableName = action.variableName,
+                found = false,
+                elapsedMs = System.currentTimeMillis() - startTime,
+                timeoutMs = timeout
+            )
+        )
+        executionContext.detectionStats.record(false)
         Timber.i("FindTextToCoordinate: Text not found, storing EMPTY")
         
         // Show "not found" in debug overlay
@@ -1784,6 +1960,13 @@ class GestureActionExecutor(
             val text = visionRepository.readText(bitmap, scaledRegion)
             val preview = text.take(120).replace('\n', '⏎')
             Timber.i("ReadText ←  text.length=${text.length} preview=\"$preview${if (text.length > 120) "…" else ""}\"")
+            DetectionDiagnostics.report(
+                DetectLogLines.readText(
+                    variableName = varName,
+                    charCount = text.length,
+                    elapsedMs = System.currentTimeMillis() - startTime
+                )
+            )
 
             // Cast to declared variable type so downstream consumers (HTTP body interpolation,
             // condition evaluation, runtime UI) see the expected shape. If the variable was

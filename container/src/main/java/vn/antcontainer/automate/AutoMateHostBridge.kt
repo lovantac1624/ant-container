@@ -147,6 +147,12 @@ object AutoMateHostBridge {
             OverlayDiagnostics.reporter = { message ->
                 vn.antcontainer.LaunchDiagnostics.record(message)
             }
+            // Detection outcomes (template/text/color found-or-missed)
+            // into the same uploaded diagnostics log, for the same
+            // reason: capture lines alone cannot prove recognition.
+            hieu9779.automate.core.domain.logging.DetectionDiagnostics.reporter = { message ->
+                vn.antcontainer.LaunchDiagnostics.record(message)
+            }
             VirtualDisplayManager.addSessionListener { _ ->
                 VirtualDisplayTargetManager.refreshActiveRegions(app)
             }
