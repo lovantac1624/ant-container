@@ -36,7 +36,10 @@ import vn.antcontainer.LaunchDiagnostics
  * builder, history — see AutoMateStudioContent) is hosted in a
  * [ComposeView] attached into the window's overlay container
  * (vdAutoMateOverlay / rfAutoMateOverlay), sized to fill most of the VD
- * area, with a ✕ chip to close it.
+ * area, with a ✕ chip to close it. The chip sits in a band reserved
+ * above the ComposeView (see [closeChipBandHeightDp]) — never over
+ * content: overlaid directly, it covered the Builder top bar's Play
+ * All button at the window's top-right corner.
  *
  * The session is PINNED to this window's region: the controller installs
  * the Studio pin (VirtualDisplayTargetManager.setStudioPin) while the
@@ -392,6 +395,28 @@ class AutoMateStudioWindow(
             present -> OwnersGateAction.RESUME
             else -> OwnersGateAction.PAUSE
         }
+
+        /** Diameter (dp) of the ✕ close chip in the window's top-right corner. */
+        const val CLOSE_CHIP_SIZE_DP: Int = 30
+
+        /** Gap (dp) between the close chip and the window's top/right edges. */
+        const val CLOSE_CHIP_MARGIN_DP: Int = 8
+
+        /**
+         * Height (dp) of the band reserved at the top of the window
+         * root for the close chip: the ComposeView is laid out BELOW
+         * this band, so the chip — a native view floating over the
+         * window's top-right corner — can never cover Studio content.
+         * It used to overlay the ComposeView directly and sat exactly
+         * on the Builder top bar's rightmost action (its Play All /
+         * Stop Test button, the action right after the camera icon),
+         * hiding the button and stealing its taps (field report
+         * 2026-12-04: "nút x trên góc phải bên trên đang che nút
+         * play"). The band is the chip's full footprint (top margin +
+         * size) plus one margin of breathing room below it.
+         */
+        fun closeChipBandHeightDp(): Int =
+            CLOSE_CHIP_SIZE_DP + 2 * CLOSE_CHIP_MARGIN_DP
     }
 
     private fun rootLayoutParams(host: FrameLayout): FrameLayout.LayoutParams {
@@ -489,15 +514,23 @@ class AutoMateStudioWindow(
             }
             visibility = View.GONE
         }
+        // The ComposeView starts BELOW the close chip's band (see
+        // closeChipBandHeightDp): the band shows the window root's
+        // own dark background, so the chip floats in reserved space
+        // at the top-right instead of over the Studio's top bar —
+        // whose rightmost action (the Builder's Play All / Stop Test)
+        // it used to cover completely.
         rootLayout.addView(
             composeView,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
-            )
+            ).apply { topMargin = dp(closeChipBandHeightDp()) }
         )
 
-        // Close chip floating over the Studio's top-right corner.
+        // Close chip in the reserved band at the Studio's top-right
+        // corner (never over content — see the ComposeView's top
+        // margin above).
         val closeChip = TextView(context).apply {
             text = "✕"
             setTextColor(Color.parseColor("#F8FAFC"))
@@ -511,8 +544,14 @@ class AutoMateStudioWindow(
             }
             elevation = dp(6).toFloat()
             layoutParams = FrameLayout.LayoutParams(
-                dp(30), dp(30), Gravity.TOP or Gravity.END
-            ).apply { setMargins(dp(8), dp(8), dp(8), dp(8)) }
+                dp(CLOSE_CHIP_SIZE_DP), dp(CLOSE_CHIP_SIZE_DP),
+                Gravity.TOP or Gravity.END
+            ).apply {
+                setMargins(
+                    dp(CLOSE_CHIP_MARGIN_DP), dp(CLOSE_CHIP_MARGIN_DP),
+                    dp(CLOSE_CHIP_MARGIN_DP), dp(CLOSE_CHIP_MARGIN_DP)
+                )
+            }
             setOnClickListener { onCloseRequested() }
         }
         rootLayout.addView(closeChip)

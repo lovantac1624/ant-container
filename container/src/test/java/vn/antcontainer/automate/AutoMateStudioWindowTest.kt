@@ -40,6 +40,20 @@ class AutoMateStudioWindowTest {
     }
 
     @Test
+    fun closeChipBand_coversChipFootprintWithGapBelow() {
+        // The band must clear the chip's full footprint (top margin +
+        // size) so no Studio content — in particular the Builder top
+        // bar's rightmost Play All / Stop Test action — can ever sit
+        // under the chip, and still leave a gap below the chip.
+        val chipBottom = AutoMateStudioWindow.CLOSE_CHIP_MARGIN_DP +
+            AutoMateStudioWindow.CLOSE_CHIP_SIZE_DP
+        assertEquals(
+            chipBottom + AutoMateStudioWindow.CLOSE_CHIP_MARGIN_DP,
+            AutoMateStudioWindow.closeChipBandHeightDp()
+        )
+    }
+
+    @Test
     fun ownersActionOnPresenceChange_hiddenStudio_followsPresence() {
         assertEquals(
             AutoMateStudioWindow.OwnersGateAction.RESUME,
