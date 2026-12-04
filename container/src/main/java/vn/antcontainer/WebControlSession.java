@@ -186,12 +186,33 @@ final class WebControlSession {
         return inputEnabled && !finished;
     }
 
-    private static synchronized void initialize(Context context) {
-        if (!initialized) {
+    private static synchronized void initialize(Context context) throws IOException {
+        if (initialized) return;
+        ClassLoader loader = WebControlSession.class.getClassLoader();
+        // Preflight: libjingle's JNI_OnLoad resolves org.webrtc.WebRtcClassLoader
+        // BY NAME to fetch the app class loader (native_api/jni/class_loader.cc).
+        // That class has no Java callers, so a minified build that drops or
+        // renames it makes the native FindClass return null and the following
+        // GetStaticMethodID aborts the whole process with SIGABRT — uncatchable.
+        // Detect that here and fail the session closed with a clear log instead.
+        try {
+            Class.forName("org.webrtc.WebRtcClassLoader", false, loader);
+        } catch (ClassNotFoundException | LinkageError error) {
+            LaunchDiagnostics.record("WebControl: WebRTC init FAILED preflight:"
+                    + " org.webrtc.WebRtcClassLoader not resolvable classLoader=" + loader
+                    + " error=" + error);
+            throw new IOException("Thư viện WebRTC thiếu lớp cầu nối native (WebRtcClassLoader).", error);
+        }
+        try {
             PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(context)
                     .setEnableInternalTracer(false).createInitializationOptions());
-            initialized = true;
+        } catch (RuntimeException | LinkageError error) {
+            LaunchDiagnostics.record("WebControl: WebRTC init FAILED: " + error);
+            throw new IOException("Không khởi tạo được WebRTC: " + error.getMessage(), error);
         }
+        initialized = true;
+        LaunchDiagnostics.record("WebControl: WebRTC initialized ok classLoader=" + loader
+                + " contextPackage=" + context.getPackageName());
     }
 
     void run(String publisherKey) {
@@ -364,6 +385,7 @@ final class WebControlSession {
                     .setVideoEncoderFactory(new DefaultVideoEncoderFactory(egl.getEglBaseContext(), false, false))
                     .setVideoDecoderFactory(new DefaultVideoDecoderFactory(egl.getEglBaseContext()))
                     .createPeerConnectionFactory();
+            LaunchDiagnostics.record("WebControl: WebRTC factory created region=" + regionId);
             turnConfigured = hasTurnServer(room);
             PeerConnection.RTCConfiguration configuration = new PeerConnection.RTCConfiguration(room.iceServers);
             configuration.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN;

@@ -20,6 +20,24 @@
 -keep class com.xepgach.ScreenCaptureService { *; }
 -keep class com.xepgach.XepGachLauncherActivity { *; }
 
+# WebRTC (io.github.webrtc-sdk:android): the AAR ships NO consumer ProGuard
+# rules (no proguard.txt in the 150.7871.09 AAR), and libjingle_peerconnection_so
+# resolves Java classes/members BY NAME at runtime — starting inside JNI_OnLoad,
+# where sdk/android/native_api/jni/class_loader.cc looks up
+# org.webrtc.WebRtcClassLoader.getClassLoader() to obtain the app class loader.
+# WebRtcClassLoader has no Java callers, so without these keeps R8 shrinks it
+# away entirely and renames the other org.webrtc / org.jni_zero classes; the
+# native FindClass then returns null and the following GetStaticMethodID call
+# aborts the whole process (SIGABRT, "JNI DETECTED ERROR: java_class == null")
+# on every WebRTC session start in release builds.
+-keep class org.webrtc.** { *; }
+-keep class org.jni_zero.** { *; }
+# org.jni_zero.JniZeroJni is referenced by JniZero.setJniClassLoader but is not
+# shipped in the webrtc-sdk AAR (its natives are registered by the main library);
+# R8's missing-class check needs this targeted suppression once the keeps above
+# stop the class from being shrunk away.
+-dontwarn org.jni_zero.JniZeroJni
+
 # Keep @Keep annotated members and JNI native declarations
 -keep @androidx.annotation.Keep class * { *; }
 -keepclassmembers class * {
