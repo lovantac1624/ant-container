@@ -27,6 +27,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import hieu9779.automate.core.domain.model.ExecutionState
+import hieu9779.automate.core.ui.window.OverlayDiagnostics
 import hieu9779.automate.feature.execution.R
 
 
@@ -160,6 +161,20 @@ private fun ExpandedStrip(
     onStop: () -> Unit,
     onKill: () -> Unit
 ) {
+    // Composition proof for field diagnosis: the strip — and with it
+    // the Play/Pause control below, which is ALWAYS composed (never
+    // state-gated) — entered the composition. If this line appears
+    // while no strip is visible on screen, the strip is composed but
+    // its AnimatedVisibility expand transition is not progressing:
+    // the host window's composition frame clock is paused (in-window
+    // hosting couples it to the hosting window's lifecycle owners).
+    LaunchedEffect(Unit) {
+        OverlayDiagnostics.report(
+            "AutoMateVD execution control strip composed: " +
+                "state=${executionState.javaClass.simpleName} playComposed=true"
+        )
+    }
+
     val isRunning = executionState is ExecutionState.Running || executionState is ExecutionState.LoopDelaying
     val isPaused = executionState is ExecutionState.Paused
     val isRunningOrPaused = isRunning || isPaused

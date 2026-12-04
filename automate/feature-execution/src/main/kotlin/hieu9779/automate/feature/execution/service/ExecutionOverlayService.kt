@@ -352,8 +352,27 @@ class ExecutionOverlayService : ComposeOverlayService() {
         
         if (macroId != null) {
             lifecycleScope.launch {
-                val macro = macroRepository.getMacroById(macroId)
+                val macro = try {
+                    macroRepository.getMacroById(macroId)
+                } catch (e: Exception) {
+                    // Used to propagate out of the launch (crashing the
+                    // service) with nothing in any log a field check can
+                    // read; now the load result is always reported and
+                    // the service stops cleanly.
+                    Timber.e(e, "Failed to load macro $macroId")
+                    OverlayDiagnostics.report(
+                        "AutoMateVD execution macro load FAILED: macro=$macroId " +
+                            "(${e.javaClass.simpleName}: ${e.message})"
+                    )
+                    stopSelf()
+                    return@launch
+                }
                 if (macro != null) {
+                    OverlayDiagnostics.report(
+                        "AutoMateVD execution macro loaded: macro=${macro.id} " +
+                            "variables=${macro.variables.size} " +
+                            "presetVars=${runtimeVariablesBundle != null}"
+                    )
                     // Check if we have pre-configured variables (from group run)
                     if (runtimeVariablesBundle != null) {
                         // Extract variables from bundle and run immediately
@@ -401,6 +420,9 @@ class ExecutionOverlayService : ComposeOverlayService() {
                         }
                     }
                 } else {
+                    OverlayDiagnostics.report(
+                        "AutoMateVD execution macro NOT FOUND: macro=$macroId (service stopping)"
+                    )
                     stopSelf()
                 }
             }
@@ -675,7 +697,10 @@ class ExecutionOverlayService : ComposeOverlayService() {
                                 },
                                 onExpandedChanged = { expanded ->
                                     OverlayDiagnostics.report(
-                                        "AutoMateVD execution control floating button tapped: expanded=$expanded"
+                                        "AutoMateVD execution control floating button tapped: expanded=$expanded " +
+                                            "overlayState=${overlayState.javaClass.simpleName} " +
+                                            "engineState=${executionState.javaClass.simpleName} " +
+                                            "macro=${currentMacro?.id ?: "null"}"
                                     )
                                 }
                             )

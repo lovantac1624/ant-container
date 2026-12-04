@@ -31,15 +31,32 @@ import java.util.concurrent.ConcurrentHashMap
  * open the soft keyboard) to the window that registered the region's
  * container, remembering the last value so a recreated window replays
  * it on subscription.
+ *
+ * It also tracks hosted-control PRESENCE per region: whether an
+ * [hieu9779.automate.core.ui.window.OverlayWindowManager] currently
+ * holds a host-change listener for the region, which happens exactly
+ * while a run's execution control has selected that region's window
+ * as its host (the manager is the only addListener caller). Presence
+ * matters because the hosting window's view-tree lifecycle owner is
+ * the Studio's (see AutoMateStudioWindow): pausing it for a hidden
+ * Studio also pauses the window recomposer's composition frame
+ * clock, which freezes every animation of any OTHER composition in
+ * the window — the hosted control's expanding strip never grew, so
+ * its Play button never appeared. Windows subscribe to presence to
+ * keep their owners running while a control is hosted.
  */
 object AutoMateOverlayHostRegistry : OverlayHostProvider {
 
     private val containers = ConcurrentHashMap<Int, WeakReference<FrameLayout>>()
     private val listeners = ConcurrentHashMap<Int, MutableSet<() -> Unit>>()
     private val focusListeners = ConcurrentHashMap<Int, MutableSet<(Boolean) -> Unit>>()
+    private val controlListeners = ConcurrentHashMap<Int, MutableSet<(Boolean) -> Unit>>()
 
     /** Last focus need published per region, replayed to late-registering windows. */
     private val focusNeededStates = ConcurrentHashMap<Int, Boolean>()
+
+    /** Last hosted-control presence per region, replayed to late-registering windows. */
+    private val controlPresentStates = ConcurrentHashMap<Int, Boolean>()
 
     /** Called by the per-window controller when its window hands over its overlay container. */
     fun register(regionId: Int, container: FrameLayout) {
@@ -69,10 +86,51 @@ object AutoMateOverlayHostRegistry : OverlayHostProvider {
         listeners.computeIfAbsent(regionId) {
             ConcurrentHashMap.newKeySet()
         }.add(listener)
+        updateControlPresence(regionId)
     }
 
     override fun removeListener(regionId: Int, listener: () -> Unit) {
         listeners[regionId]?.remove(listener)
+        updateControlPresence(regionId)
+    }
+
+    /**
+     * Recomputes whether a run's execution control is currently
+     * hosted for [regionId] (an OverlayWindowManager holds a
+     * host-change listener for it) and, on a transition, remembers
+     * the value and forwards it to the region's presence subscribers.
+     */
+    private fun updateControlPresence(regionId: Int) {
+        val present = listeners[regionId]?.isNotEmpty() == true
+        val previous = controlPresentStates.put(regionId, present)
+        if (previous == present) return
+        // Recorded in the app diagnostics log so a field check can
+        // follow the frame-clock chain end to end: this transition is
+        // what keeps the hosting window's lifecycle owners running
+        // (or lets them pause) while its Studio is hidden.
+        vn.antcontainer.LaunchDiagnostics.record(
+            "AutoMateVD hosted control presence: region=$regionId present=$present"
+        )
+        // Copy: a listener may unregister itself while being notified.
+        controlListeners[regionId]?.toList()?.forEach { it(present) }
+    }
+
+    /**
+     * Subscribes [listener] to the hosted-control presence of
+     * [regionId] and immediately replays the last known value (false
+     * when no control was ever hosted): a window created while a
+     * run's control is already hosted must keep its lifecycle owners
+     * running from the start, not wait for the next transition.
+     */
+    fun addControlPresentListener(regionId: Int, listener: (Boolean) -> Unit) {
+        controlListeners.computeIfAbsent(regionId) {
+            ConcurrentHashMap.newKeySet()
+        }.add(listener)
+        listener(controlPresentStates[regionId] ?: false)
+    }
+
+    fun removeControlPresentListener(regionId: Int, listener: (Boolean) -> Unit) {
+        controlListeners[regionId]?.remove(listener)
     }
 
     /**

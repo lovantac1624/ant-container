@@ -41,7 +41,10 @@ import vn.antcontainer.WebControlLiveGate
  * control shows its variable panel, the controller forwards the
  * registry's focus need to the hosting window ([PanelFocusListener]),
  * which lends the window focus so the panel's text fields can open
- * the soft keyboard.
+ * the soft keyboard. It also forwards the control's PRESENCE to the
+ * Studio window, which keeps its lifecycle owners (the window's
+ * composition frame clock) running while a control is hosted — see
+ * AutoMateStudioWindow's frame-clock note.
  *
  * Lifecycle note: [destroy] cancels ONLY the status observation and
  * removes the Studio view. It must never stop the runner — a
@@ -126,6 +129,22 @@ class VirtualDisplayAutoMateController @JvmOverloads constructor(
         panelFocusListener?.onPanelFocusNeeded(needed)
     }
 
+    /**
+     * Stable registry subscription forwarding hosted-control presence
+     * (a run's floating control living in this window) to the Studio
+     * window, which keeps its lifecycle owners — the window's
+     * composition frame clock — running while a control is present
+     * (see AutoMateStudioWindow's frame-clock note). Registered
+     * alongside the overlay container in [setPanelContainer] (the
+     * registry replays the current presence on registration) and
+     * removed in [destroy]. Unlike the focus subscription this one is
+     * unconditional: the frame-clock coupling applies to both hosts,
+     * not just the windowed one that needs the focus loan.
+     */
+    private val controlPresentListener: (Boolean) -> Unit = { present ->
+        studioWindow.setHostedControlPresent(present)
+    }
+
     init {
         // Notify the initial state right away, then follow status changes.
         notifyIfChanged(uiStateFor(AutoMateMultiRunner.statuses.value[regionId]))
@@ -185,6 +204,7 @@ class VirtualDisplayAutoMateController @JvmOverloads constructor(
             panelContainer?.let {
                 AutoMateOverlayHostRegistry.unregister(regionId, it)
                 AutoMateOverlayHostRegistry.removeFocusNeededListener(regionId, focusNeededListener)
+                AutoMateOverlayHostRegistry.removeControlPresentListener(regionId, controlPresentListener)
             }
             panelContainer = container
             container?.let {
@@ -192,6 +212,7 @@ class VirtualDisplayAutoMateController @JvmOverloads constructor(
                 if (panelFocusListener != null) {
                     AutoMateOverlayHostRegistry.addFocusNeededListener(regionId, focusNeededListener)
                 }
+                AutoMateOverlayHostRegistry.addControlPresentListener(regionId, controlPresentListener)
             }
         }
         studioWindow.setContainer(container)
@@ -239,6 +260,7 @@ class VirtualDisplayAutoMateController @JvmOverloads constructor(
         hideStudioWindow()
         studioWindow.destroy()
         AutoMateOverlayHostRegistry.removeFocusNeededListener(regionId, focusNeededListener)
+        AutoMateOverlayHostRegistry.removeControlPresentListener(regionId, controlPresentListener)
         // Instance-checked: a successor window for this region may
         // already have registered its own container — never remove that.
         panelContainer?.let { AutoMateOverlayHostRegistry.unregister(regionId, it) }

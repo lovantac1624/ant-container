@@ -84,6 +84,22 @@ import vn.antcontainer.LaunchDiagnostics
  * resized / maximized / moved between the windowed and fullscreen
  * hosts. The standalone [AutoMateStudioActivity] is unaffected — it
  * keeps the host density.
+ *
+ * Frame-clock coupling (why [hide] must not always pause the owners):
+ * the window's Compose recomposer resolves its lifecycle at the
+ * window's ROOT view — i.e. at these owners, not at each ComposeView —
+ * and compose-ui pauses that recomposer's composition frame clock
+ * while the lifecycle is below STARTED (ON_STOP →
+ * pauseCompositionFrameClock). Snapshot recomposition keeps applying,
+ * but every withFrameNanos-driven animation in EVERY composition of
+ * the window freezes. A run's floating control lives in this same
+ * window while the Studio is hidden; pausing the owners for the
+ * hidden Studio therefore froze the control's AnimatedVisibility
+ * expand transition at size zero — its strip (and the Play button in
+ * it) never appeared even though taps toggled its state. So while a
+ * hosted control is present ([setHostedControlPresent]) the owners
+ * stay RESUMED with the Studio hidden, and pause again only once the
+ * control is gone.
  */
 class AutoMateStudioWindow(
     private val regionId: Int,
@@ -93,6 +109,14 @@ class AutoMateStudioWindow(
     private var root: FrameLayout? = null
     private var owners: StudioWindowOwners? = null
     private var showing = false
+
+    /**
+     * True while a run's execution control is hosted in this window
+     * (fed by the controller from AutoMateOverlayHostRegistry). While
+     * present, the owners must stay RESUMED even with the Studio
+     * hidden — see the class doc's frame-clock note.
+     */
+    private var hostedControlPresent = false
 
     /**
      * Laid-out width (px) of the Studio ComposeView, fed by its layout
@@ -202,8 +226,49 @@ class AutoMateStudioWindow(
 
     fun hide() {
         showing = false
-        owners?.pause()
+        if (shouldPauseOwnersOnHide(hostedControlPresent)) {
+            owners?.pause()
+        } else {
+            // A run's floating control is hosted in this window: the
+            // owners ARE the window's composition lifecycle, so
+            // pausing them would freeze the control's animations
+            // (its expanding strip) for the whole run. They pause
+            // when the control goes away — see
+            // setHostedControlPresent.
+            LaunchDiagnostics.record(
+                "AutoMateVD studio owners kept running for hosted control: region=$regionId"
+            )
+        }
         root?.visibility = View.GONE
+    }
+
+    /**
+     * Feeds the hosted-control presence for this window (the registry
+     * replays the current value on subscription, so this also fires
+     * for a window created mid-run). While the Studio is showing the
+     * owners are RESUMED anyway; while it is hidden, a present
+     * control resumes them (its animations need the window's frame
+     * clock) and the control's departure pauses them again, back to
+     * the hidden Studio's quiesced state.
+     */
+    fun setHostedControlPresent(present: Boolean) {
+        if (hostedControlPresent == present) return
+        hostedControlPresent = present
+        when (ownersActionOnPresenceChange(showing, present)) {
+            OwnersGateAction.RESUME -> {
+                LaunchDiagnostics.record(
+                    "AutoMateVD studio owners resumed for hosted control: region=$regionId"
+                )
+                owners?.resume()
+            }
+            OwnersGateAction.PAUSE -> {
+                LaunchDiagnostics.record(
+                    "AutoMateVD studio owners paused (hosted control gone): region=$regionId"
+                )
+                owners?.pause()
+            }
+            OwnersGateAction.NONE -> Unit
+        }
     }
 
     /** Full teardown (host window closing). Never stops a macro. */
@@ -284,17 +349,45 @@ class AutoMateStudioWindow(
         savedRootBackPressedOwner = null
     }
 
-    private companion object {
+    /** What a hosted-control presence change should do to the owners. */
+    enum class OwnersGateAction { RESUME, PAUSE, NONE }
+
+    companion object {
         // The exact tag ids the androidx ViewTree* setters write, so the
         // save/restore above reads/writes the same slots.
-        val TAG_LIFECYCLE_OWNER: Int =
+        private val TAG_LIFECYCLE_OWNER: Int =
             androidx.lifecycle.runtime.R.id.view_tree_lifecycle_owner
-        val TAG_VIEW_MODEL_STORE_OWNER: Int =
+        private val TAG_VIEW_MODEL_STORE_OWNER: Int =
             androidx.lifecycle.viewmodel.R.id.view_tree_view_model_store_owner
-        val TAG_SAVED_STATE_OWNER: Int =
+        private val TAG_SAVED_STATE_OWNER: Int =
             androidx.savedstate.R.id.view_tree_saved_state_registry_owner
-        val TAG_BACK_PRESSED_DISPATCHER_OWNER: Int =
+        private val TAG_BACK_PRESSED_DISPATCHER_OWNER: Int =
             androidx.activity.R.id.view_tree_on_back_pressed_dispatcher_owner
+
+        /**
+         * Pure hide rule: hiding the Studio pauses its owners ONLY
+         * while no run's control is hosted in the window — a hosted
+         * control shares the window's composition frame clock, which
+         * a paused (below-STARTED) lifecycle stops. Kept static and
+         * Android-free so the rule is JVM-unit-testable.
+         */
+        fun shouldPauseOwnersOnHide(hostedControlPresent: Boolean): Boolean =
+            !hostedControlPresent
+
+        /**
+         * Pure presence-change rule: while the Studio is showing, its
+         * owners are RESUMED regardless (NONE); while it is hidden, a
+         * hosted control needs them RESUMED and its departure lets
+         * them PAUSE back to the quiesced state.
+         */
+        fun ownersActionOnPresenceChange(
+            showing: Boolean,
+            present: Boolean
+        ): OwnersGateAction = when {
+            showing -> OwnersGateAction.NONE
+            present -> OwnersGateAction.RESUME
+            else -> OwnersGateAction.PAUSE
+        }
     }
 
     private fun rootLayoutParams(host: FrameLayout): FrameLayout.LayoutParams {
