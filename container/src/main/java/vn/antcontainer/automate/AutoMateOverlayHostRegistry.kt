@@ -112,6 +112,15 @@ object AutoMateOverlayHostRegistry : OverlayHostProvider {
      */
     override fun onFocusNeededChanged(regionId: Int, needed: Boolean) {
         focusNeededStates[regionId] = needed
+        // Recorded in the app diagnostics log so a field check can
+        // tell the overlay's focus publish apart from the hosting
+        // window's grant ("window focus granted for variable panel"):
+        // if this line appears without the grant, the window side of
+        // the chain is at fault, and vice versa.
+        vn.antcontainer.LaunchDiagnostics.record(
+            "AutoMateVD focus need received: region=$regionId needed=$needed " +
+                "listeners=${focusListeners[regionId]?.size ?: 0}"
+        )
         // Copy: a listener may unregister itself while being notified.
         focusListeners[regionId]?.toList()?.forEach { it(needed) }
     }

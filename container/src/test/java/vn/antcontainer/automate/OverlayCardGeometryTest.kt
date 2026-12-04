@@ -80,4 +80,18 @@ class OverlayCardGeometryTest {
             0.001f
         )
     }
+
+    @Test
+    fun centeredGravity_viewFillsContainer_returnsZero() {
+        // The in-app EXPANDED frame now fills the container
+        // (MATCH_PARENT height), so once laid out the view height
+        // equals the container height and the card translation must
+        // settle at exactly 0 — the panel sheet then occupies the
+        // whole frame and aligns itself inside it.
+        assertEquals(
+            0f,
+            expandedCardTranslationY(Gravity.CENTER, paramsY = 0, containerHeight = 1000, viewHeight = 1000),
+            0.001f
+        )
+    }
 }

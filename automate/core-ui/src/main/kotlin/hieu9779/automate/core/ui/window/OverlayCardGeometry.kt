@@ -3,23 +3,26 @@ package hieu9779.automate.core.ui.window
 import android.view.Gravity
 
 /**
- * Pure geometry for the in-app EXPANDED overlay: a floating card, not
- * a container-filling layer.
+ * Pure geometry for the in-app EXPANDED overlay's vertical placement.
  *
  * The system overlay's expanded mode (the runtime variable panel) is
  * a card — MATCH_PARENT width × WRAP_CONTENT height, gravity CENTER —
  * floating over the screen with FLAG_NOT_TOUCH_MODAL, so touches
- * outside the card pass through. The in-app host mirrors that inside
- * its container: the view takes the container's width, wraps its
- * height, and is positioned by translation. This function computes
- * the card's vertical translation from the same inputs the system
- * window uses (the expanded params' gravity and y), so both hosts
- * place the card identically.
+ * outside the card pass through. The in-app host instead gives the
+ * view a container-filling frame (MATCH_PARENT × MATCH_PARENT): the
+ * panel is a near-full-height bottom sheet whose layout contract
+ * (fillMaxSize / fillMaxHeight against a bounded height) only holds
+ * when its host offers the full height, which the system window does
+ * implicitly (its WRAP_CONTENT height grows to the display because
+ * the content fills the measure bound) but a wrap-content frame
+ * inside a layout host does not. With a filling frame the laid-out
+ * view height equals the container height and this function yields 0;
+ * on the transition pass (the view still measured at its collapsed
+ * height) it yields the provisional centering, corrected by the
+ * host's layout listeners once the real sizes land.
  *
  * Returns 0 while either size is unknown (before the first layout
- * pass); the host's layout listeners re-run the computation once the
- * real sizes land, so the card settles without a visible jump in
- * practice.
+ * pass).
  */
 fun expandedCardTranslationY(
     gravity: Int,

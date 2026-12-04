@@ -20,6 +20,7 @@ import hieu9779.automate.core.domain.monitor.OrientationChangeDetector
 import hieu9779.automate.core.domain.monitor.ScreenStateMonitor
 import hieu9779.automate.core.domain.service.AccessibilityServiceState
 import hieu9779.automate.core.ui.util.ScreenSizeUtils
+import hieu9779.automate.core.ui.window.OverlayDiagnostics
 import hieu9779.automate.core.ui.window.OverlayHosts
 import hieu9779.automate.feature.execution.di.executionModule
 import hieu9779.automate.feature.execution.gesture.AccessibilityGestureDispatcher
@@ -127,6 +128,13 @@ object AutoMateHostBridge {
             // embedded Studio host their floating control inside that
             // region's VD window (fed by the per-window controllers).
             OverlayHosts.provider = AutoMateOverlayHostRegistry
+            // Overlay events (attach / taps / variable panel / focus
+            // need) into the app diagnostics log: Timber alone goes to
+            // the AutoMate execution-log store, which the uploaded
+            // diagnostics log never includes.
+            OverlayDiagnostics.reporter = { message ->
+                vn.antcontainer.LaunchDiagnostics.record(message)
+            }
             VirtualDisplayManager.addSessionListener { _ ->
                 VirtualDisplayTargetManager.refreshActiveRegions(app)
             }

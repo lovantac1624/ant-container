@@ -44,9 +44,15 @@ fun ExecutionControls(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onStop: () -> Unit,
-    onKill: () -> Unit
+    onKill: () -> Unit,
+    /** Reports floating-button expand/collapse (tap on the FAB toggles it); used for diagnostics. */
+    onExpandedChanged: (Boolean) -> Unit = {}
 ) {
     var isExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isExpanded) {
+        onExpandedChanged(isExpanded)
+    }
 
     val isRunning = executionState is ExecutionState.Running || executionState is ExecutionState.LoopDelaying
     val isPaused = executionState is ExecutionState.Paused

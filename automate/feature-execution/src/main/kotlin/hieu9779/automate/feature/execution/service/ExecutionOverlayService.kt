@@ -19,6 +19,7 @@ import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import hieu9779.automate.core.ui.service.ComposeOverlayService
+import hieu9779.automate.core.ui.window.OverlayDiagnostics
 import hieu9779.automate.core.ui.window.OverlayWindowManager
 import hieu9779.automate.core.domain.executor.MacroEngine
 import hieu9779.automate.feature.execution.ui.ExecutionControls
@@ -309,6 +310,10 @@ class ExecutionOverlayService : ComposeOverlayService() {
                 null
             }
             overlayWindowManager.setHostRegion(hostRegion)
+            OverlayDiagnostics.report(
+                "AutoMateVD execution service start: macroId=${intent.getStringExtra(EXTRA_MACRO_ID)} " +
+                    if (hostRegion != null) "host=in-window region=$hostRegion" else "host=system"
+            )
         }
         ensureOverlayShown()
 
@@ -453,6 +458,13 @@ class ExecutionOverlayService : ComposeOverlayService() {
                             .collectAsState(initial = emptyList())
                         
                         androidx.compose.runtime.LaunchedEffect(state.macro.id) {
+                            // Reaching this effect proves the Configuring
+                            // branch actually composed (the panel is on
+                            // screen); its absence after a "panel shown"
+                            // line would isolate a composition failure.
+                            OverlayDiagnostics.report(
+                                "AutoMateVD variable panel composed: macro=${state.macro.id}"
+                            )
                             cachedValues = settingsRepository.getCachedVariableValues(state.macro.id)
                             cachedLoopValues = settingsRepository.getCachedLoopConfig(state.macro.id)
                             val loaded = settingsRepository.getExpandedVariableGroups(state.macro.id)
@@ -527,6 +539,9 @@ class ExecutionOverlayService : ComposeOverlayService() {
                                 },
                                 onRun = { variables, tableNextRowOverrides, runtimeLoopConfig ->
                                     Timber.d("User clicked Run with variables: $variables, tableNextRowOverrides: $tableNextRowOverrides, loopConfig: $runtimeLoopConfig, groupThreshold: $currentGroupThreshold, sourceScreen: ${sourceScreenWidth}x${sourceScreenHeight}, extraPostDelay: ${currentExtraPostDelay}ms")
+                                    OverlayDiagnostics.report(
+                                        "AutoMateVD variable panel run tapped: macro=${state.macro.id} variables=${variables.size}"
+                                    )
                                     lifecycleScope.launch {
                                         // Cache the variable values for next time
                                         settingsRepository.setCachedVariableValues(state.macro.id, variables)
@@ -559,6 +574,9 @@ class ExecutionOverlayService : ComposeOverlayService() {
                                     }
                                 },
                                 onCancel = {
+                                    OverlayDiagnostics.report(
+                                        "AutoMateVD variable panel hidden: macro=${state.macro.id} (cancel)"
+                                    )
                                     // Go back to Idle state instead of closing
                                     _overlayState.value = OverlayState.Idle
                                     overlayWindowManager.setWindowMode(OverlayWindowManager.WindowMode.COLLAPSED)
@@ -584,35 +602,81 @@ class ExecutionOverlayService : ComposeOverlayService() {
                                 executionState = executionState,
                                 onPlay = {
                                     Timber.d("Play clicked")
-                                    // Reload macro from DB to get latest tableNextRow values
-                                    currentMacro?.let { macro ->
+                                    val macro = currentMacro
+                                    OverlayDiagnostics.report(
+                                        "AutoMateVD execution control play tapped: " +
+                                            "macro=${macro?.id ?: "null"} engineState=${executionState.javaClass.simpleName}"
+                                    )
+                                    if (macro == null) {
+                                        // Used to be a silent no-op: the tap
+                                        // looked completely dead in the field.
+                                        Timber.w("Play clicked with no current macro - ignoring")
+                                    } else {
+                                        // Open the variable panel IMMEDIATELY
+                                        // with the cached macro. The panel
+                                        // used to open only after an async
+                                        // DB reload finished, so any failure
+                                        // or stall in that reload silently
+                                        // swallowed the tap and the panel
+                                        // never appeared.
+                                        _overlayState.value = OverlayState.Configuring(macro)
+                                        overlayWindowManager.setWindowMode(OverlayWindowManager.WindowMode.EXPANDED)
+                                        OverlayDiagnostics.report(
+                                            "AutoMateVD variable panel shown: macro=${macro.id}"
+                                        )
+                                        // Reload the macro from DB in the
+                                        // background to pick up the latest
+                                        // tableNextRow values; swap it in
+                                        // only if it actually changed, and
+                                        // never let a reload failure close
+                                        // or block the already-open panel.
                                         lifecycleScope.launch {
-                                            val freshMacro = macroRepository.getMacroById(macro.id) ?: macro
-                                            currentMacro = freshMacro // Update cached macro
-                                            
-                                            // Always show config dialog (loop config + variables if any)
-                                            _overlayState.value = OverlayState.Configuring(freshMacro)
-                                            overlayWindowManager.setWindowMode(OverlayWindowManager.WindowMode.EXPANDED)
+                                            try {
+                                                val freshMacro = macroRepository.getMacroById(macro.id) ?: macro
+                                                if (freshMacro != macro) {
+                                                    currentMacro = freshMacro
+                                                    val current = _overlayState.value
+                                                    if (current is OverlayState.Configuring &&
+                                                        current.macro.id == macro.id
+                                                    ) {
+                                                        _overlayState.value = OverlayState.Configuring(freshMacro)
+                                                    }
+                                                }
+                                            } catch (e: Exception) {
+                                                Timber.e(e, "Failed to reload macro for variable panel")
+                                                OverlayDiagnostics.report(
+                                                    "AutoMateVD variable panel macro reload FAILED: macro=${macro.id} (${e.javaClass.simpleName}: ${e.message})"
+                                                )
+                                            }
                                         }
                                     }
                                 },
-                                onPause = { 
+                                onPause = {
                                     Timber.d("Pause clicked")
-                                    executionEngine.pause() 
+                                    OverlayDiagnostics.report("AutoMateVD execution control pause tapped")
+                                    executionEngine.pause()
                                 },
-                                onResume = { 
+                                onResume = {
                                     Timber.d("Resume clicked")
+                                    OverlayDiagnostics.report("AutoMateVD execution control resume tapped")
                                     executionEngine.resume()
                                 },
-                                onStop = { 
+                                onStop = {
                                     Timber.d("Stop clicked - stopping execution but keeping overlay")
+                                    OverlayDiagnostics.report("AutoMateVD execution control stop tapped")
                                     executionEngine.stop()
                                     // Stay in Running state so user can click Play again
                                 },
                                 onKill = {
                                     Timber.d("Kill clicked - closing overlay")
+                                    OverlayDiagnostics.report("AutoMateVD execution control kill tapped")
                                     executionEngine.stop()
                                     stopSelf()
+                                },
+                                onExpandedChanged = { expanded ->
+                                    OverlayDiagnostics.report(
+                                        "AutoMateVD execution control floating button tapped: expanded=$expanded"
+                                    )
                                 }
                             )
                         }

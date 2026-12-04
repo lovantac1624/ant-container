@@ -111,6 +111,10 @@ class OverlayWindowManager(
      */
     fun setHostRegion(regionId: Int?) {
         if (hostRegionId == regionId) return
+        OverlayDiagnostics.report(
+            "AutoMateVD execution control host selected: " +
+                if (regionId != null) "in-window region=$regionId" else "system"
+        )
         // Leaving a region (or in-app hosting altogether) ends that
         // region's focus grant: the panel that asked for it no longer
         // lives in that window.
@@ -151,6 +155,9 @@ class OverlayWindowManager(
     private fun syncFocusNeed() {
         val region = hostRegionId ?: return
         focusNeed.onExpandedChanged(expandedMode)?.let {
+            OverlayDiagnostics.report(
+                "AutoMateVD execution control focus need published: region=$region needed=$it"
+            )
             OverlayHosts.provider?.onFocusNeededChanged(region, it)
         }
     }
@@ -189,6 +196,9 @@ class OverlayWindowManager(
         if (container == null) {
             attachedContainer = null
             _inAppDensityFactor.value = null
+            OverlayDiagnostics.report(
+                "AutoMateVD execution control attach deferred: host=in-window region=$region (no live container)"
+            )
             return
         }
         if (view.parent !== container) {
@@ -238,14 +248,20 @@ class OverlayWindowManager(
      * drag that hits an edge responds immediately when it reverses and
      * a container shrink pulls the view back inside).
      *
-     * Expanded mode is a floating CARD, mirroring the system overlay:
-     * the view takes the container's width, wraps its height and is
-     * positioned by the expanded params' gravity (see
-     * [expandedCardTranslationY]). It never fills the container and
-     * carries no scrim background, so it occupies only the card's own
-     * bounds — touches outside the card reach the VD below, like the
-     * system overlay's FLAG_NOT_TOUCH_MODAL, and the collapsed button
-     * underneath is never covered by a container-wide layer.
+     * Expanded mode FILLS the container (MATCH_PARENT × MATCH_PARENT),
+     * mirroring what the system overlay effectively does: there the
+     * window's height is WRAP_CONTENT, but the panel content is a
+     * near-full-height bottom sheet built on fillMaxSize /
+     * fillMaxHeight(0.95f), so the window grows to the full display
+     * height. A WRAP_CONTENT-height frame inside a FrameLayout host
+     * cannot offer that contract — the sheet would have to size itself
+     * against a wrap-content bound — so the in-app frame takes the
+     * container's full height and the sheet lays itself out inside it
+     * (bottom-aligned, 95% height), exactly as on the system overlay.
+     * The view carries no background, so the strip above the sheet
+     * stays transparent. (An earlier revision used a floating card
+     * here; in the field the variable panel then never appeared —
+     * see the git history of this function.)
      *
      * Collapsed mode restores the button exactly: its own frame size
      * from the params, its translation from the params, no background.
@@ -270,10 +286,16 @@ class OverlayWindowManager(
             setFrameSize(
                 view,
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
+                ViewGroup.LayoutParams.MATCH_PARENT
             )
             if (view.background != null) view.background = null
             if (view.translationX != 0f) view.translationX = 0f
+            // The frame now fills the container, so once it is laid
+            // out view.height == containerHeight and this yields 0;
+            // on the transition pass (the view is still measured at
+            // its collapsed height) it yields the same provisional
+            // centering the card used, corrected by the layout
+            // listeners on the pass that follows.
             val ty = expandedCardTranslationY(
                 params.gravity, params.y, containerHeight, view.height
             )
@@ -302,10 +324,17 @@ class OverlayWindowManager(
         _inAppDensityFactor.value = factor
         if (hostLogPending && factor != null) {
             hostLogPending = false
+            val scaleText = String.format(Locale.US, "%.2f", factor)
             Timber.i(
                 "AutoMateVD execution control hosted: region=%d scale=%s",
                 region ?: -1,
-                String.format(Locale.US, "%.2f", factor)
+                scaleText
+            )
+            // Mirror to the app diagnostics log: the Timber line goes
+            // to the AutoMate execution-log store, which field
+            // investigations never see.
+            OverlayDiagnostics.report(
+                "AutoMateVD execution control attached: host=in-window region=${region ?: -1} scale=$scaleText"
             )
         }
     }
@@ -397,8 +426,14 @@ class OverlayWindowManager(
                 windowManager.addView(view, overlayParams)
                 attachedToSystem = true
                 Timber.d("Overlay view added to WindowManager")
+                OverlayDiagnostics.report(
+                    "AutoMateVD execution control attached: host=system"
+                )
             } catch (e: Exception) {
                 Timber.e(e, "Failed to add overlay view")
+                OverlayDiagnostics.report(
+                    "AutoMateVD execution control attach FAILED: host=system (${e.javaClass.simpleName}: ${e.message})"
+                )
             }
         }
     }
@@ -408,6 +443,12 @@ class OverlayWindowManager(
         // host window's focus grant ends here, whatever state the
         // panel was left in.
         endFocusNeedSession(hostRegionId)
+        if (overlayView != null) {
+            OverlayDiagnostics.report(
+                "AutoMateVD execution control detached: " +
+                    if (isInApp()) "host=in-window region=$hostRegionId" else "host=system"
+            )
+        }
         overlayView?.let {
             if (isInApp() || attachedContainer != null) {
                 unregisterHostListener()
@@ -437,7 +478,15 @@ class OverlayWindowManager(
     }
 
     fun setFullScreen(isFullScreen: Boolean) {
+        val wasExpanded = expandedMode
         expandedMode = isFullScreen
+        if (expandedMode != wasExpanded) {
+            OverlayDiagnostics.report(
+                "AutoMateVD execution control window mode: " +
+                    (if (isFullScreen) "EXPANDED (fullscreen)" else "COLLAPSED (fullscreen off)") +
+                    if (isInApp()) " host=in-window region=$hostRegionId" else " host=system"
+            )
+        }
         overlayParams?.let { params ->
             if (isFullScreen) {
                 params.width = WindowManager.LayoutParams.MATCH_PARENT
@@ -666,7 +715,14 @@ class OverlayWindowManager(
     }
 
     fun setWindowMode(mode: WindowMode) {
+        val wasExpanded = expandedMode
         expandedMode = mode == WindowMode.EXPANDED
+        if (expandedMode != wasExpanded) {
+            OverlayDiagnostics.report(
+                "AutoMateVD execution control window mode: $mode " +
+                    if (isInApp()) "host=in-window region=$hostRegionId" else "host=system"
+            )
+        }
         overlayParams?.let { params ->
             when (mode) {
                 WindowMode.COLLAPSED -> {
