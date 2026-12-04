@@ -82,16 +82,18 @@ val DarkOnTertiary = Color(0xFF4C1D95)
 val DarkTertiaryContainer = Color(0xFF4C1D95) // Violet 900
 val DarkOnTertiaryContainer = Color(0xFFDDD6FE) // Violet 200
 
-// Backgrounds - Deep Dark (Slate palette)
-val DarkBackground = Color(0xFF0F172A) // Slate 900
+// Backgrounds - Deep Dark. Aligned with the standalone AutoMate app's dark
+// builder palette (scaffold #10101C, surfaces #1A1A2E — cf. BuilderColors in
+// feature-overlay) so the embedded Studio and the standalone app look alike.
+val DarkBackground = Color(0xFF10101C)
 val DarkOnBackground = Color(0xFFF1F5F9) // Slate 100
-val DarkSurface = Color(0xFF1E293B) // Slate 800
+val DarkSurface = Color(0xFF1A1A2E)
 val DarkOnSurface = Color(0xFFE2E8F0) // Slate 200
-val DarkSurfaceVariant = Color(0xFF334155) // Slate 700
-val DarkOnSurfaceVariant = Color(0xFF94A3B8) // Slate 400
-val DarkSurfaceContainer = Color(0xFF1E293B) // Slate 800
-val DarkSurfaceContainerHigh = Color(0xFF334155) // Slate 700
-val DarkSurfaceContainerHighest = Color(0xFF475569) // Slate 600
+val DarkSurfaceVariant = Color(0xFF262640)
+val DarkOnSurfaceVariant = Color(0xFFA2A2C0)
+val DarkSurfaceContainer = Color(0xFF1A1A2E)
+val DarkSurfaceContainerHigh = Color(0xFF23233C)
+val DarkSurfaceContainerHighest = Color(0xFF2C2C48)
 
 // Error (Red 400)
 val DarkError = Color(0xFFF87171)
@@ -100,12 +102,12 @@ val DarkErrorContainer = Color(0xFF7F1D1D) // Red 900
 val DarkOnErrorContainer = Color(0xFFFECACA) // Red 200
 
 // Outline
-val DarkOutline = Color(0xFF475569) // Slate 600
-val DarkOutlineVariant = Color(0xFF334155) // Slate 700
+val DarkOutline = Color(0xFF3D3D5C)
+val DarkOutlineVariant = Color(0xFF2A2A44)
 
 // Inverse
 val DarkInverseSurface = Color(0xFFE2E8F0) // Slate 200
-val DarkInverseOnSurface = Color(0xFF1E293B) // Slate 800
+val DarkInverseOnSurface = Color(0xFF1A1A2E)
 val DarkInversePrimary = Color(0xFF3B82F6) // Blue 500
 
 // Scrim
@@ -147,8 +149,8 @@ object ExtendedColors {
     const val GlassBorderAlphaLight = 0.5f
     
     // Dark Theme Glass
-    val GlassSurfaceDark = Color(0xFF1E293B)
-    val GlassBorderDark = Color(0xFF475569)
+    val GlassSurfaceDark = Color(0xFF1A1A2E)
+    val GlassBorderDark = Color(0xFF3D3D5C)
     const val GlassAlphaDark = 0.6f
     const val GlassBorderAlphaDark = 0.4f
     

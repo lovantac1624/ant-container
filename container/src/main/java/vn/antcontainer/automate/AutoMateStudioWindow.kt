@@ -22,6 +22,7 @@ import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import hieu9779.automate.core.ui.theme.AutoMateTheme
+import hieu9779.automate.core.ui.theme.ThemeMode
 import java.util.Locale
 import timber.log.Timber
 import vn.antcontainer.LaunchDiagnostics
@@ -447,7 +448,10 @@ class AutoMateStudioWindow(
                 LocalOnBackPressedDispatcherOwner provides windowOwners,
                 LocalDensity provides studioVdDensity(vdContentWidthPx, hostDensity)
             ) {
-                AutoMateTheme {
+                // The Studio is always dark (user request 2026-12-04),
+                // matching the standalone AutoMate app's dark builder:
+                // background #10101C, surfaces #1A1A2E.
+                AutoMateTheme(themeMode = ThemeMode.Dark) {
                     AutoMateStudioContent(
                         onExitStudio = onCloseRequested,
                         pinnedRegionId = regionId,
@@ -459,9 +463,9 @@ class AutoMateStudioWindow(
 
         val rootLayout = FrameLayout(context).apply {
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#0F172A"))
+                setColor(Color.parseColor("#10101C"))
                 cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), Color.parseColor("#334155"))
+                setStroke(dp(1), Color.parseColor("#2E2E4A"))
             }
             clipToOutline = true
             outlineProvider = object : ViewOutlineProvider() {
@@ -488,8 +492,8 @@ class AutoMateStudioWindow(
             contentDescription = "Đóng Studio AutoMate"
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.argb(242, 30, 41, 59))
-                setStroke(dp(1), Color.parseColor("#334155"))
+                setColor(Color.argb(242, 26, 26, 46))
+                setStroke(dp(1), Color.parseColor("#2E2E4A"))
             }
             elevation = dp(6).toFloat()
             layoutParams = FrameLayout.LayoutParams(

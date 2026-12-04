@@ -61,6 +61,7 @@ import androidx.navigation.toRoute
 import hieu9779.automate.core.ui.components.navigation.GlassBottomBar
 import hieu9779.automate.core.ui.components.navigation.GlassBottomBarItem
 import hieu9779.automate.core.ui.theme.AutoMateTheme
+import hieu9779.automate.core.ui.theme.ThemeMode
 import hieu9779.automate.feature.execution.history.ExecutionDashboardScreen
 import hieu9779.automate.feature.execution.history.ExecutionHistoryScreen
 import hieu9779.automate.feature.execution.service.AccessibilityHostBridge
@@ -117,7 +118,9 @@ class AutoMateStudioActivity : ComponentActivity() {
         syncTargetFromIntent(intent)
         enableEdgeToEdge()
         setContent {
-            AutoMateTheme {
+            // Same always-dark Studio as the in-window host (see
+            // AutoMateStudioWindow): background #10101C, surfaces #1A1A2E.
+            AutoMateTheme(themeMode = ThemeMode.Dark) {
                 val pinnedRegionId by pinnedRegionState
                 AutoMateStudioContent(
                     onExitStudio = { finish() },
