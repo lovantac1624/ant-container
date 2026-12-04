@@ -109,6 +109,27 @@ object AutoMateEmbeddedRunPolicy {
     fun dialogMode(embedded: Boolean): DialogMode =
         if (embedded) DialogMode.IN_COMPOSITION else DialogMode.PLATFORM
 
+    /** Where a Builder open from the Studio goes. */
+    enum class BuilderOpenRoute {
+        /** The Studio's own in-window Builder destination (StudioRoute.Builder). */
+        IN_WINDOW_NAVIGATION,
+
+        /** FloatingOverlayService.startBuilder — a system overlay on the host display. */
+        FLOATING_OVERLAY_SERVICE
+    }
+
+    /**
+     * Every Builder open (new macro, edit, single-action test) from an
+     * EMBEDDED Studio must stay inside that machine's VD window via
+     * its own navigation; the floating overlay builder would cover the
+     * HOST display (field report 2026-12-04: "không nằm trong máy
+     * ảo"). The standalone activity Studio keeps the floating builder,
+     * whose live-screen test flow needs the system overlay.
+     */
+    fun builderOpenRoute(embedded: Boolean): BuilderOpenRoute =
+        if (embedded) BuilderOpenRoute.IN_WINDOW_NAVIGATION
+        else BuilderOpenRoute.FLOATING_OVERLAY_SERVICE
+
     /** Which ExecutionOverlayService start entry an embedded start uses. */
     enum class ServiceEntry {
         /** ExecutionOverlayService.startInWindow — a plain macro run. */

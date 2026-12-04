@@ -1029,7 +1029,20 @@ internal fun AutoMateStudioContent(
                     onNavigateToBuilder = { macroId ->
                         navController.navigate(StudioRoute.Builder(macroId))
                     },
-                    onStartFloatingBuilder = { startBuilderOverlay(null) },
+                    onStartFloatingBuilder = {
+                        // Embedded (in-window) Studio: the Builder must
+                        // open INSIDE this machine's window via the
+                        // Studio's own navigation — the floating overlay
+                        // builder would cover the HOST display (field
+                        // report 2026-12-04: "không nằm trong máy ảo").
+                        // Standalone keeps the floating builder.
+                        when (AutoMateEmbeddedRunPolicy.builderOpenRoute(embedded)) {
+                            AutoMateEmbeddedRunPolicy.BuilderOpenRoute.IN_WINDOW_NAVIGATION ->
+                                navController.navigate(StudioRoute.Builder(null))
+                            AutoMateEmbeddedRunPolicy.BuilderOpenRoute.FLOATING_OVERLAY_SERVICE ->
+                                startBuilderOverlay(null)
+                        }
+                    },
                     onNavigateToHistory = { navController.navigate(StudioRoute.ExecutionDashboard) },
                     onRunMacro = { macroId -> launchWithAccessibilityAndProjection(macroId) },
                     onNavigateToPublishGroup = offlineToast,
@@ -1074,7 +1087,26 @@ internal fun AutoMateStudioContent(
                     macroId = args.macroId,
                     onNavigateBack = { navController.navigateUp() },
                     onStartOverlay = startCaptureOverlay,
-                    onTestAction = { startBuilderOverlay(args.macroId) }
+                    onTestAction = {
+                        // Single-action test is implemented by the
+                        // floating overlay builder (it must see/touch
+                        // the live target screen). Embedded, that
+                        // service would escape onto the host display —
+                        // so it stays unstarted here and the user is
+                        // told to run the macro from its Run control
+                        // instead. Standalone behavior unchanged.
+                        when (AutoMateEmbeddedRunPolicy.builderOpenRoute(embedded)) {
+                            AutoMateEmbeddedRunPolicy.BuilderOpenRoute.IN_WINDOW_NAVIGATION ->
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        message = "Test từng action chưa hỗ trợ trong Studio trong máy — hãy chạy macro bằng nút Run của nó",
+                                        duration = SnackbarDuration.Short
+                                    )
+                                }
+                            AutoMateEmbeddedRunPolicy.BuilderOpenRoute.FLOATING_OVERLAY_SERVICE ->
+                                startBuilderOverlay(args.macroId)
+                        }
+                    }
                 )
             }
         }

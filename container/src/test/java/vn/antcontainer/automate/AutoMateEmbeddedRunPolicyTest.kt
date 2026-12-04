@@ -2,6 +2,7 @@ package vn.antcontainer.automate
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import vn.antcontainer.automate.AutoMateEmbeddedRunPolicy.BuilderOpenRoute
 import vn.antcontainer.automate.AutoMateEmbeddedRunPolicy.DialogMode
 import vn.antcontainer.automate.AutoMateEmbeddedRunPolicy.HostMode
 import vn.antcontainer.automate.AutoMateEmbeddedRunPolicy.RunPath
@@ -153,4 +154,23 @@ class AutoMateEmbeddedRunPolicyTest {
         assertEquals(DialogMode.PLATFORM, AutoMateEmbeddedRunPolicy.dialogMode(embedded = false))
     }
 
+    // Builder opens: from the embedded Studio every Builder open must
+    // stay inside the machine's VD window (its own navigation); the
+    // floating overlay builder covers the HOST display. The activity
+    // Studio keeps the floating builder.
+    @Test
+    fun `embedded studio opens the builder inside the window`() {
+        assertEquals(
+            BuilderOpenRoute.IN_WINDOW_NAVIGATION,
+            AutoMateEmbeddedRunPolicy.builderOpenRoute(embedded = true)
+        )
+    }
+
+    @Test
+    fun `activity studio keeps the floating overlay builder`() {
+        assertEquals(
+            BuilderOpenRoute.FLOATING_OVERLAY_SERVICE,
+            AutoMateEmbeddedRunPolicy.builderOpenRoute(embedded = false)
+        )
+    }
 }
