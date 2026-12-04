@@ -475,6 +475,20 @@ internal fun AutoMateStudioContent(
     val context = LocalContext.current
     val activity = context as? Activity
     val navController = rememberNavController()
+    // A macro just saved by this region's touch recorder opens straight
+    // in the Builder: the recorder publishes (regionId, macroId) to the
+    // hub after its insert lands and re-shows this Studio; the effect
+    // fires when the (previously hidden) composition resumes and sees
+    // the replayed value. Embedded-only — the recorder exists only
+    // inside VD windows (see AutoMateRecorderHub's standalone note).
+    val savedRecorderMacro by AutoMateRecorderHub.savedMacro.collectAsState()
+    LaunchedEffect(savedRecorderMacro) {
+        val saved = savedRecorderMacro ?: return@LaunchedEffect
+        if (embedded && pinnedRegionId != null && saved.first == pinnedRegionId) {
+            AutoMateRecorderHub.consumeSavedMacro(saved.first, saved.second)
+            navController.navigate(StudioRoute.Builder(saved.second))
+        }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var pendingAction by remember { mutableStateOf<PendingProjectionAction?>(null) }
@@ -862,7 +876,48 @@ internal fun AutoMateStudioContent(
             // bar is redundant (this window is that machine's Studio) and
             // the multi-instance bar's assignment/run controls belong to
             // the activity session — embedded run controls live on the
-            // macro's native floating control instead.
+            // macro's native floating control instead. The one embedded
+            // exception is the recorder row below.
+            if (isMainTab && embedded && pinnedRegionId != null) {
+                // Touch recorder entry: embedded VD windows are the
+                // only place recording exists (the app owns that touch
+                // stream; standalone has no observe-only touch path —
+                // see AutoMateRecorderHub). Starting hides the Studio
+                // (onExitStudio) so the user touches the game itself;
+                // the recorder's own floating control (Stop / naming)
+                // lives in the window's overlay container meanwhile.
+                Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = {
+                            if (!checkWebControlInterlockOrWarn()) return@TextButton
+                            val started = AutoMateRecorderHub
+                                .controllerFor(pinnedRegionId)
+                                ?.startRecording() == true
+                            if (started) {
+                                onExitStudio()
+                            } else {
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        message = "Không bắt đầu ghi được — máy $pinnedRegionId đang ghi hoặc cửa sổ của máy chưa sẵn sàng",
+                                        duration = SnackbarDuration.Short
+                                    )
+                                }
+                            }
+                        }) {
+                            Text("⏺ Ghi thao tác")
+                        }
+                        Text(
+                            text = "Ghi lại thao tác chạm trên máy này thành macro mới",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+            }
             if (isMainTab && !embedded) {
                 Column {
                     if (pinnedRegionId != null) {

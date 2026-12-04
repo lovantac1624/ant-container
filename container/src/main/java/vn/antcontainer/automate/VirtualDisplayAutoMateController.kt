@@ -102,6 +102,20 @@ class VirtualDisplayAutoMateController @JvmOverloads constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
+    /**
+     * This window's touch recorder: observes (never alters) the
+     * window's texture touches while armed and turns them into a new
+     * macro. Registered in [AutoMateRecorderHub] so the embedded
+     * Studio's "Ghi thao tác" entry can start it for this region; its
+     * floating control lives in the same overlay container as the
+     * Studio (see [setPanelContainer]). On a successful save it brings
+     * this window's Studio back so the Studio can open the new macro
+     * in the Builder.
+     */
+    val recorder = AutoMateRecorderController(context, regionId) {
+        showStudioWindow()
+    }
+
     @Volatile
     private var lastNotified: Pair<Boolean, Boolean>? = null
 
@@ -146,6 +160,7 @@ class VirtualDisplayAutoMateController @JvmOverloads constructor(
     }
 
     init {
+        AutoMateRecorderHub.register(regionId, recorder)
         // Notify the initial state right away, then follow status changes.
         notifyIfChanged(uiStateFor(AutoMateMultiRunner.statuses.value[regionId]))
         scope.launch {
@@ -216,6 +231,27 @@ class VirtualDisplayAutoMateController @JvmOverloads constructor(
             }
         }
         studioWindow.setContainer(container)
+        recorder.setContainer(container)
+    }
+
+    /**
+     * Observe-only recorder feed, forwarded by the hosting window's
+     * texture-touch hook with the touch position normalized to the
+     * texture area and the VD frame size for conversion into action
+     * coordinates. Recording or not, this never affects the touch.
+     */
+    fun onTextureTouchObserved(
+        actionMasked: Int,
+        pointerIndex: Int,
+        normX: Float,
+        normY: Float,
+        eventTimeMs: Long,
+        frameWidth: Int,
+        frameHeight: Int
+    ) {
+        recorder.onTextureTouchObserved(
+            actionMasked, pointerIndex, normX, normY, eventTimeMs, frameWidth, frameHeight
+        )
     }
 
     /** 🤖 tap (window header button or fullscreen floating-menu entry): opens/closes the in-window Studio. */
@@ -257,6 +293,8 @@ class VirtualDisplayAutoMateController @JvmOverloads constructor(
      * (see class doc).
      */
     fun destroy() {
+        AutoMateRecorderHub.unregister(regionId, recorder)
+        recorder.destroy()
         hideStudioWindow()
         studioWindow.destroy()
         AutoMateOverlayHostRegistry.removeFocusNeededListener(regionId, focusNeededListener)

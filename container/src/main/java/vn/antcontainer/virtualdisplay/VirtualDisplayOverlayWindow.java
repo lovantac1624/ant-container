@@ -141,6 +141,19 @@ public class VirtualDisplayOverlayWindow {
             grantKeyFocus();
             return false;
         }
+        @Override public void onTextureTouchEvent(int actionMasked, int pointerIndex,
+                                                  float normX, float normY, long eventTimeMs) {
+            // Observe-only AutoMate recorder feed: converts the
+            // normalized position into this region's VD frame space
+            // (session width/height — the space the executor's
+            // TapCoordinate/Swipe actions use) inside the controller.
+            if (autoMateController == null) return;
+            VirtualDisplayManager.Session session = sessionController.getSession();
+            if (session == null || !session.isValid()) return;
+            autoMateController.onTextureTouchObserved(
+                    actionMasked, pointerIndex, normX, normY, eventTimeMs,
+                    session.width, session.height);
+        }
         @Override public int[] getRealScreenSize() { return windowState.getRealScreenSize(); }
     };
 

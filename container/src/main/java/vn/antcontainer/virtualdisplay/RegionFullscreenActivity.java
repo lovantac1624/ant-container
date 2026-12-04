@@ -526,6 +526,18 @@ public final class RegionFullscreenActivity extends Activity
         return textureContainer;
     }
 
+    @Override
+    public void onTextureTouchEvent(int actionMasked, int pointerIndex,
+                                    float normX, float normY, long eventTimeMs) {
+        // Observe-only AutoMate recorder feed (see the windowed host).
+        if (autoMateController == null) return;
+        VirtualDisplayManager.Session session = getDisplaySession();
+        if (session == null || !session.isValid()) return;
+        autoMateController.onTextureTouchObserved(
+                actionMasked, pointerIndex, normX, normY, eventTimeMs,
+                session.width, session.height);
+    }
+
     public void toggleAutoClick() {
         if (autoClicker != null) autoClicker.toggle();
     }

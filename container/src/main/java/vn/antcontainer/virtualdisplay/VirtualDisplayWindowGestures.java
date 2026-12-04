@@ -42,6 +42,16 @@ final class VirtualDisplayWindowGestures {
         void bringToFrontIfNotTop();
         View getTextureContainer();
         default boolean onTextureTouchDown() { return false; }
+        /**
+         * Observe-only tap on the texture touch stream (AutoMate
+         * recorder): called for every texture touch with the position
+         * normalized to the texture area, BEFORE the touch is forwarded
+         * to the guest. Implementations must only READ the values —
+         * the touch flow is never altered, consumed or delayed by this
+         * hook. Hosts that do not record simply inherit the no-op.
+         */
+        default void onTextureTouchEvent(int actionMasked, int pointerIndex,
+                                         float normX, float normY, long eventTimeMs) {}
         default int[] getRealScreenSize() {
             View root = getRootLayout();
             if (root != null) {
@@ -278,6 +288,21 @@ final class VirtualDisplayWindowGestures {
 
                 VirtualDisplayTouchBridge.Client bridge = host.getTouchBridgeClient();
                 int actionMasked = event.getActionMasked();
+                // Observe-only recorder hook: reads the primary
+                // pointer's normalized position and passes it on. It
+                // runs before every forwarding path (bridge, ADB
+                // fallback, consumed-by-down) and never changes what
+                // the touch does.
+                if (event.getPointerCount() > 0) {
+                    int observedIndex = (actionMasked == MotionEvent.ACTION_POINTER_DOWN
+                            || actionMasked == MotionEvent.ACTION_POINTER_UP)
+                            ? event.getActionIndex() : 0;
+                    if (observedIndex < event.getPointerCount()) {
+                        float normX = Math.max(0f, Math.min(1f, event.getX(observedIndex) / (float) viewW));
+                        float normY = Math.max(0f, Math.min(1f, event.getY(observedIndex) / (float) viewH));
+                        host.onTextureTouchEvent(actionMasked, observedIndex, normX, normY, event.getEventTime());
+                    }
+                }
                 if (actionMasked == MotionEvent.ACTION_DOWN && probeDowns < 3) {
                     probeDowns++;
                     LaunchDiagnostics.record("VDTouchProbe: overlay DOWN #"
