@@ -5,6 +5,8 @@ import hieu9779.automate.core.ui.components.dialogs.HostedAlertDialog
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
@@ -13,10 +15,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -52,6 +57,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -72,6 +78,7 @@ import hieu9779.automate.feature.macro.list.MacroListScreen
 import hieu9779.automate.feature.overlay.FloatingOverlayService
 import hieu9779.automate.feature.overlay.ScreenCaptureManager
 import hieu9779.automate.feature.overlay.builder.FullScreenBuilderScreen
+import hieu9779.automate.feature.overlay.capture.CaptureOverlayView
 import hieu9779.automate.feature.template.library.TemplateLibraryScreen
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -504,6 +511,16 @@ internal fun AutoMateStudioContent(
     val multiStatuses by AutoMateMultiRunner.statuses.collectAsState()
     var showAssignPicker by remember { mutableStateOf(false) }
     var showRecordModeChooser by remember { mutableStateOf(false) }
+    // In-window region picker state (embedded sessions only — see
+    // AutoMateEmbeddedRunPolicy.regionPickerRoute and
+    // startInWindowRegionPick below): the pinned region's captured VD
+    // frame awaiting a drag selection, plus the Builder callback the
+    // selection must be delivered to. Both stay null in the activity
+    // session, which never receives the picker hook.
+    var regionPickFrame by remember { mutableStateOf<Bitmap?>(null) }
+    var regionPickCallback by remember { mutableStateOf<((Rect) -> Unit)?>(null) }
+    var regionPickBusy by remember { mutableStateOf(false) }
+    val regionCaptureProvider = remember { VirtualDisplayScreenCaptureProvider() }
     var allMacros by remember {
         mutableStateOf<List<hieu9779.automate.core.domain.model.Macro>>(emptyList())
     }
@@ -910,6 +927,70 @@ internal fun AutoMateStudioContent(
         )
     }
 
+    /**
+     * In-window region picker for the embedded Studio's Builder
+     * ("Pick Region" in the condition / action editors). The
+     * Studio-hosted Builder (FullScreenBuilderScreen) historically
+     * received an EMPTY onPickRegion stub — the working picker exists
+     * only in the FloatingOverlayService builder, which an embedded
+     * session must never start (it would draw on the HOST display) —
+     * so the tap silently did nothing (field report 2026-12-04).
+     * Here the picker stays inside the machine's window: capture the
+     * pinned region's CURRENT VD frame, then show the shared
+     * CaptureOverlayView drag-select over it as an in-composition
+     * overlay on top of the Studio (rendered after the Scaffold at
+     * the end of this content — the 73f2645 z-order lesson). The
+     * Builder composition underneath is never navigated away, so the
+     * editor is still open when the rect is delivered; CaptureOverlay
+     * returns the selection in bitmap pixels, which ARE frame pixels
+     * (the capture is produced at the session's frame size), and
+     * [AutoMateEmbeddedRunPolicy.mapPickedRectToFrame] keeps that
+     * guarantee explicit. Only wired into the Builder when
+     * [AutoMateEmbeddedRunPolicy.regionPickerRoute] says IN_WINDOW;
+     * the activity session keeps its existing (stub) behaviour.
+     */
+    val startInWindowRegionPick: ((Rect) -> Unit) -> Unit = { onPicked ->
+        val regionId = pinnedRegionId
+        when {
+            AutoMateEmbeddedRunPolicy.regionPickerRoute(embedded) !=
+                AutoMateEmbeddedRunPolicy.RegionPickerRoute.IN_WINDOW || regionId == null -> {
+                LaunchDiagnostics.record(
+                    "AutoMateVD region picker REFUSED: region=$regionId " +
+                        "reason=not-embedded-or-unpinned"
+                )
+            }
+            regionPickBusy || regionPickFrame != null -> {
+                LaunchDiagnostics.record(
+                    "AutoMateVD region picker REFUSED: region=$regionId reason=already-open"
+                )
+            }
+            else -> {
+                LaunchDiagnostics.record(
+                    "AutoMateVD region picker opened: region=$regionId presentation=IN_WINDOW"
+                )
+                regionPickBusy = true
+                regionCaptureProvider.captureForRegion(regionId) { bitmap ->
+                    regionPickBusy = false
+                    if (bitmap == null) {
+                        LaunchDiagnostics.record(
+                            "AutoMateVD region picker REFUSED: region=$regionId " +
+                                "reason=frame-capture-failed"
+                        )
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                message = "Không chụp được khung hình máy $regionId — hãy mở lại máy rồi thử lại",
+                                duration = SnackbarDuration.Short
+                            )
+                        }
+                    } else {
+                        regionPickCallback = onPicked
+                        regionPickFrame = bitmap
+                    }
+                }
+            }
+        }
+    }
+
     val assignRegionCandidate = selectedRegionId
     if (showAssignPicker && assignRegionCandidate != null) {
         val assignRegion = assignRegionCandidate
@@ -1175,6 +1256,17 @@ internal fun AutoMateStudioContent(
                     macroId = args.macroId,
                     onNavigateBack = { navController.navigateUp() },
                     onStartOverlay = startCaptureOverlay,
+                    // Embedded: Pick Region opens the in-window picker
+                    // over this machine's VD frame (see
+                    // startInWindowRegionPick). Activity: no hook —
+                    // the Builder keeps its existing stub behaviour.
+                    onPickRegion = when (
+                        AutoMateEmbeddedRunPolicy.regionPickerRoute(embedded)
+                    ) {
+                        AutoMateEmbeddedRunPolicy.RegionPickerRoute.IN_WINDOW ->
+                            startInWindowRegionPick
+                        AutoMateEmbeddedRunPolicy.RegionPickerRoute.HOST_EXISTING -> null
+                    },
                     onTestAction = {
                         // Single-action test is implemented by the
                         // floating overlay builder (it must see/touch
@@ -1197,6 +1289,82 @@ internal fun AutoMateStudioContent(
                     }
                 )
             }
+        }
+    }
+
+    // In-window region picker overlay (embedded only — the state is
+    // set solely by startInWindowRegionPick, which the activity
+    // session never receives). Emitted AFTER the Scaffold so it draws
+    // and hit-tests ON TOP of the whole Studio: an in-composition
+    // overlay emitted before the Scaffold renders underneath it (the
+    // 73f2645 recorder-chooser failure). The Builder editor stays
+    // composed underneath; confirming delivers the rect to its
+    // callback and the editor reappears with the region set.
+    val pickFrame = regionPickFrame
+    if (pickFrame != null) {
+        val pickRegionId = pinnedRegionId
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        ) {
+            CaptureOverlayView(
+                screenshot = pickFrame,
+                onConfirm = { cropped, rect ->
+                    // The cropped bitmap is the template-capture
+                    // flow's product; region picking only needs the
+                    // rect, so release it instead of leaking it.
+                    cropped.recycle()
+                    val session = pickRegionId?.let {
+                        VirtualDisplayTargetManager.sessionForRegion(it)
+                    }
+                    val frameRect = if (session != null) {
+                        AutoMateEmbeddedRunPolicy.mapPickedRectToFrame(
+                            left = rect.left,
+                            top = rect.top,
+                            right = rect.right,
+                            bottom = rect.bottom,
+                            bitmapWidth = pickFrame.width,
+                            bitmapHeight = pickFrame.height,
+                            frameWidth = session.width,
+                            frameHeight = session.height
+                        )
+                    } else {
+                        null
+                    }
+                    val callback = regionPickCallback
+                    regionPickFrame = null
+                    regionPickCallback = null
+                    if (frameRect != null && callback != null) {
+                        LaunchDiagnostics.record(
+                            "AutoMateVD region picker confirmed: region=$pickRegionId " +
+                                "rect=(${frameRect.left},${frameRect.top})-" +
+                                "(${frameRect.right},${frameRect.bottom}) " +
+                                "${frameRect.width}x${frameRect.height}"
+                        )
+                        callback(
+                            Rect(
+                                frameRect.left,
+                                frameRect.top,
+                                frameRect.right,
+                                frameRect.bottom
+                            )
+                        )
+                    } else {
+                        LaunchDiagnostics.record(
+                            "AutoMateVD region picker REFUSED: region=$pickRegionId " +
+                                "reason=invalid-selection"
+                        )
+                    }
+                },
+                onCancel = {
+                    regionPickFrame = null
+                    regionPickCallback = null
+                    LaunchDiagnostics.record(
+                        "AutoMateVD region picker cancelled: region=$pickRegionId"
+                    )
+                }
+            )
         }
     }
 }

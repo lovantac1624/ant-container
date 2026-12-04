@@ -29,6 +29,13 @@ import org.koin.androidx.compose.koinViewModel
  * @param onNavigateBack Navigate back to the macro list.
  * @param onStartOverlay Launch the floating overlay for capture/pick operations.
  * @param onTestAction Trigger single-action test via overlay service.
+ * @param onPickRegion Host-provided region picker: receives a callback
+ *   to invoke with the picked rectangle (in the host's frame
+ *   coordinates). When null, "Pick Region" keeps its historical
+ *   behaviour in this screen — an empty stub, because the working
+ *   picker used to exist only in the floating overlay builder. Hosts
+ *   that cannot start that overlay (the VD-embedded Studio) provide
+ *   their own picker here instead of letting the tap die silently.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -36,7 +43,8 @@ fun FullScreenBuilderScreen(
     macroId: String? = null,
     onNavigateBack: () -> Unit,
     onStartOverlay: () -> Unit,
-    onTestAction: (BuilderActionItem) -> Unit
+    onTestAction: (BuilderActionItem) -> Unit,
+    onPickRegion: (((android.graphics.Rect) -> Unit) -> Unit)? = null
 ) {
     val viewModel: FloatingBuilderViewModel = koinViewModel()
     val context = LocalContext.current
@@ -129,7 +137,7 @@ fun FullScreenBuilderScreen(
                 onFocusChange = { /* no-op for full screen */ },
                 onTestAction = onTestAction,
                 onPickLocation = { /* requires overlay — delegate to service */ },
-                onPickRegion = { /* requires overlay — delegate to service */ },
+                onPickRegion = onPickRegion ?: { /* requires overlay — no host picker provided */ },
                 onCloseClick = onNavigateBack
             )
         }

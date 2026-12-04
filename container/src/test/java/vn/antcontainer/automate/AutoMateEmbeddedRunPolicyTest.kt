@@ -197,4 +197,110 @@ class AutoMateEmbeddedRunPolicyTest {
             AutoMateEmbeddedRunPolicy.recordChooserPresentation(embedded = false)
         )
     }
+
+    // Region picker routing: the Studio-hosted Builder's Pick Region
+    // used to land on an empty stub in BOTH Studio hosts — the working
+    // picker lives only in the floating overlay builder, which the
+    // embedded Studio must never start (host-display escape). Embedded
+    // sessions therefore get an in-window picker over the pinned
+    // region's captured VD frame; the activity Studio keeps its
+    // existing behaviour (no hook provided to the Builder).
+    @Test
+    fun `embedded studio picks regions inside the window`() {
+        assertEquals(
+            AutoMateEmbeddedRunPolicy.RegionPickerRoute.IN_WINDOW,
+            AutoMateEmbeddedRunPolicy.regionPickerRoute(embedded = true)
+        )
+    }
+
+    @Test
+    fun `activity studio keeps its existing region picker behaviour`() {
+        assertEquals(
+            AutoMateEmbeddedRunPolicy.RegionPickerRoute.HOST_EXISTING,
+            AutoMateEmbeddedRunPolicy.regionPickerRoute(embedded = false)
+        )
+    }
+
+    // Picked-rect mapping: the picker returns bitmap pixels; the saved
+    // search region must be in VD frame coordinates regardless of the
+    // Studio window's display scale or the capture's pixel size.
+    @Test
+    fun `picked rect at native frame size maps identically`() {
+        assertEquals(
+            AutoMateEmbeddedRunPolicy.FrameRect(100, 200, 460, 900),
+            AutoMateEmbeddedRunPolicy.mapPickedRectToFrame(
+                left = 100, top = 200, right = 460, bottom = 900,
+                bitmapWidth = 720, bitmapHeight = 1600,
+                frameWidth = 720, frameHeight = 1600
+            )
+        )
+    }
+
+    @Test
+    fun `picked rect over a double-size capture scales down to frame coordinates`() {
+        assertEquals(
+            AutoMateEmbeddedRunPolicy.FrameRect(100, 200, 460, 900),
+            AutoMateEmbeddedRunPolicy.mapPickedRectToFrame(
+                left = 200, top = 400, right = 920, bottom = 1800,
+                bitmapWidth = 1440, bitmapHeight = 3200,
+                frameWidth = 720, frameHeight = 1600
+            )
+        )
+    }
+
+    @Test
+    fun `picked rect over a half-size capture scales up to frame coordinates`() {
+        assertEquals(
+            AutoMateEmbeddedRunPolicy.FrameRect(100, 200, 460, 900),
+            AutoMateEmbeddedRunPolicy.mapPickedRectToFrame(
+                left = 50, top = 100, right = 230, bottom = 450,
+                bitmapWidth = 360, bitmapHeight = 800,
+                frameWidth = 720, frameHeight = 1600
+            )
+        )
+    }
+
+    @Test
+    fun `picked rect is clamped into the frame`() {
+        assertEquals(
+            AutoMateEmbeddedRunPolicy.FrameRect(0, 0, 720, 1600),
+            AutoMateEmbeddedRunPolicy.mapPickedRectToFrame(
+                left = -40, top = -10, right = 900, bottom = 2000,
+                bitmapWidth = 720, bitmapHeight = 1600,
+                frameWidth = 720, frameHeight = 1600
+            )
+        )
+    }
+
+    @Test
+    fun `degenerate picked rect is rejected`() {
+        assertEquals(
+            null,
+            AutoMateEmbeddedRunPolicy.mapPickedRectToFrame(
+                left = 300, top = 300, right = 300, bottom = 600,
+                bitmapWidth = 720, bitmapHeight = 1600,
+                frameWidth = 720, frameHeight = 1600
+            )
+        )
+    }
+
+    @Test
+    fun `picked rect with degenerate dimensions is rejected`() {
+        assertEquals(
+            null,
+            AutoMateEmbeddedRunPolicy.mapPickedRectToFrame(
+                left = 0, top = 0, right = 100, bottom = 100,
+                bitmapWidth = 0, bitmapHeight = 1600,
+                frameWidth = 720, frameHeight = 1600
+            )
+        )
+        assertEquals(
+            null,
+            AutoMateEmbeddedRunPolicy.mapPickedRectToFrame(
+                left = 0, top = 0, right = 100, bottom = 100,
+                bitmapWidth = 720, bitmapHeight = 1600,
+                frameWidth = 720, frameHeight = 0
+            )
+        )
+    }
 }

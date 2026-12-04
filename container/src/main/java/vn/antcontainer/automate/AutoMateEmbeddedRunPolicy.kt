@@ -1,5 +1,7 @@
 package vn.antcontainer.automate
 
+import kotlin.math.roundToInt
+
 /**
  * Pure routing/gating decisions for the Studio's Run flow, split by host:
  * the full-screen [AutoMateStudioActivity] versus the EMBEDDED (in-window)
@@ -186,4 +188,84 @@ object AutoMateEmbeddedRunPolicy {
         } else {
             ServiceEntry.PLAIN
         }
+
+    /** Where a Builder "Pick Region" request from a Studio session goes. */
+    enum class RegionPickerRoute {
+        /**
+         * An in-composition picker over the pinned machine's captured
+         * VD frame, rendered inside the Studio window itself. Required
+         * when embedded: the Studio-hosted Builder
+         * (FullScreenBuilderScreen) historically passed an EMPTY
+         * onPickRegion lambda ("requires overlay — delegate to
+         * service") that never delegated anywhere, so every Pick
+         * Region tap in the Studio Builder — condition editors and
+         * action editors alike — silently did nothing (field report
+         * 2026-12-04, build 3305754: tap leaves no trace in the log).
+         * The working picker lives only in the FloatingOverlayService
+         * builder over a MediaProjection screenshot, and the embedded
+         * Studio must never start that service: it would draw on the
+         * HOST display (the ad00796 rule). Picking over the region's
+         * own captured VD frame inside the window is the embedded
+         * equivalent — same static-screenshot drag-select semantics.
+         */
+        IN_WINDOW,
+
+        /**
+         * No picker is provided to the Studio Builder: the session
+         * keeps its existing behaviour (the no-op in
+         * FullScreenBuilderScreen; the floating overlay builder owns
+         * the working region picker). Used by the standalone Activity
+         * Studio, whose behaviour this fix deliberately does not
+         * change.
+         */
+        HOST_EXISTING
+    }
+
+    fun regionPickerRoute(embedded: Boolean): RegionPickerRoute =
+        if (embedded) RegionPickerRoute.IN_WINDOW else RegionPickerRoute.HOST_EXISTING
+
+    /** A rectangle in VD frame coordinates, Android-free for JVM tests. */
+    data class FrameRect(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+        val width: Int get() = right - left
+        val height: Int get() = bottom - top
+    }
+
+    /**
+     * Maps a rect picked over a captured frame bitmap into VD frame
+     * coordinates. The picker UI (CaptureOverlayView /
+     * CropOverlayView.getCropRect) already returns the selection in
+     * BITMAP pixels, undoing whatever display scaling the Studio
+     * window applied; the VD capture produces bitmaps at exactly the
+     * session's frame size, so the map is normally the identity. It
+     * still scales by frame/bitmap per axis (and clamps into the
+     * frame) so the saved search region is in frame coordinates
+     * (720×1600 space) even if a capture ever arrives at a different
+     * size. Returns null for degenerate input: non-positive bitmap or
+     * frame dimensions, or a selection that collapses to zero area
+     * after mapping/clamping.
+     */
+    fun mapPickedRectToFrame(
+        left: Int,
+        top: Int,
+        right: Int,
+        bottom: Int,
+        bitmapWidth: Int,
+        bitmapHeight: Int,
+        frameWidth: Int,
+        frameHeight: Int
+    ): FrameRect? {
+        if (bitmapWidth <= 0 || bitmapHeight <= 0 || frameWidth <= 0 || frameHeight <= 0) {
+            return null
+        }
+        val scaleX = frameWidth.toDouble() / bitmapWidth
+        val scaleY = frameHeight.toDouble() / bitmapHeight
+        val mappedLeft = (left * scaleX).roundToInt().coerceIn(0, frameWidth)
+        val mappedTop = (top * scaleY).roundToInt().coerceIn(0, frameHeight)
+        val mappedRight = (right * scaleX).roundToInt().coerceIn(0, frameWidth)
+        val mappedBottom = (bottom * scaleY).roundToInt().coerceIn(0, frameHeight)
+        if (mappedRight - mappedLeft <= 0 || mappedBottom - mappedTop <= 0) {
+            return null
+        }
+        return FrameRect(mappedLeft, mappedTop, mappedRight, mappedBottom)
+    }
 }
