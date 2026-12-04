@@ -17,10 +17,8 @@
     <string name="macro_last_run">Chạy lần cuối: %1$s</string>
     <string name="macro_never_run">Chưa chạy</string>
     <string name="macro_actions_count">%1$d hành động</string>
-    <string name="macro_search_hint">Tìm kiếm macro...</string>
     <string name="macro_modified_time">Sửa đổi %1$s</string>
-    <string name="search_clear_desc">Xóa tìm kiếm</string>
-    
+
     <!-- Import Indicators -->
     <string name="macro_by_author">bởi @%1$s</string>
     <string name="macro_update_available">Cập nhật</string>

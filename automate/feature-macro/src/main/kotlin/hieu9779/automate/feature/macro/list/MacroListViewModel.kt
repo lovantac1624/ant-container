@@ -20,7 +20,6 @@ import hieu9779.automate.core.domain.usecase.DuplicateResult
 import hieu9779.automate.core.domain.usecase.GetAllMacrosUseCase
 import hieu9779.automate.core.domain.usecase.UpdateMacroUseCase
 import hieu9779.automate.core.ui.util.ScreenSizeUtils
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -40,7 +39,6 @@ data class MacroListUiState(
     val groupedMacros: Map<String?, List<Macro>> = emptyMap(), // null key = uncategorized
     val expandedGroupIds: Set<String> = emptySet(),
     val viewMode: ViewMode = ViewMode.GROUPED,
-    val searchQuery: String = "",
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val showAddGroupDialog: Boolean = false,
@@ -54,12 +52,10 @@ data class MacroListUiState(
 private data class BasicState(
     val macros: List<Macro>,
     val groups: List<MacroGroup>,
-    val query: String,
     val expandedIds: Set<String>,
     val viewMode: ViewMode
 )
 
-@OptIn(FlowPreview::class)
 class MacroListViewModel(
     private val context: Context,
     private val getAllMacrosUseCase: GetAllMacrosUseCase,
@@ -71,9 +67,6 @@ class MacroListViewModel(
     private val analyticsTracker: AnalyticsTracker? = null,
     private val duplicateMacroUseCase: DuplicateMacroUseCase? = null
 ) : ViewModel() {
-    
-    private val _searchQuery = MutableStateFlow("")
-    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
     
     private val _allMacros = MutableStateFlow<List<Macro>>(emptyList())
     private val _groups = MutableStateFlow<List<MacroGroup>>(emptyList())
@@ -96,11 +89,10 @@ class MacroListViewModel(
     private val basicState = combine(
         _allMacros,
         _groups,
-        _searchQuery.debounce(300),
         _expandedGroupIds,
         _viewMode
-    ) { macros, groups, query, expandedIds, viewMode ->
-        BasicState(macros, groups, query, expandedIds, viewMode)
+    ) { macros, groups, expandedIds, viewMode ->
+        BasicState(macros, groups, expandedIds, viewMode)
     }
     
     // Combine dialog states
@@ -139,12 +131,8 @@ class MacroListViewModel(
         // IDs of imported groups — their macros should be hidden in list view
         val importedGroupIds = basic.groups.filter { it.isImported }.map { it.id }.toSet()
         
-        val filtered = if (basic.query.isBlank()) {
-            basic.macros
-        } else {
-            basic.macros.filter { it.name.contains(basic.query, ignoreCase = true) }
-        }
-        
+        val filtered = basic.macros
+
         // For list view (ALL), exclude macros belonging to imported groups
         val listViewMacros = filtered.filter { it.groupId !in importedGroupIds }
         
@@ -158,7 +146,6 @@ class MacroListViewModel(
             groupedMacros = grouped,
             expandedGroupIds = basic.expandedIds,
             viewMode = basic.viewMode,
-            searchQuery = basic.query,
             isLoading = false,
             isRefreshing = dialogs.isRefreshing,
             showAddGroupDialog = dialogs.showAddDialog,
@@ -278,10 +265,6 @@ class MacroListViewModel(
             }
             _groupUpdates.value = updates
         }
-    }
-    
-    fun onSearchQueryChanged(query: String) {
-        _searchQuery.value = query
     }
     
     fun deleteMacro(macro: Macro) {

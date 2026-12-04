@@ -50,7 +50,6 @@ fun MacroListScreen(
     viewModel: MacroListViewModel = koinViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val haptic = rememberHaptic()
     var showDeleteDialog by remember { mutableStateOf<Macro?>(null) }
     var showMoveGroupSheet by remember { mutableStateOf<Macro?>(null) }
@@ -66,7 +65,6 @@ fun MacroListScreen(
     )
 
     val callbacks = MacroListCallbacks(
-        onSearchQueryChanged = viewModel::onSearchQueryChanged,
         onRunMacro = onRunMacro,
         onToggleEnabled = viewModel::toggleMacroEnabled,
         onShowDeleteDialog = { showDeleteDialog = it },
@@ -105,7 +103,6 @@ fun MacroListScreen(
         compact = {
             MacroListPhoneLayout(
                 uiState = uiState,
-                searchQuery = searchQuery,
                 callbacks = callbacks,
                 navigation = navigation
             )
@@ -113,7 +110,6 @@ fun MacroListScreen(
         medium = {
             MacroListTabletLayout(
                 uiState = uiState,
-                searchQuery = searchQuery,
                 callbacks = callbacks,
                 navigation = navigation,
                 columns = 2
@@ -122,7 +118,6 @@ fun MacroListScreen(
         expanded = {
             MacroListTabletLayout(
                 uiState = uiState,
-                searchQuery = searchQuery,
                 callbacks = callbacks,
                 navigation = navigation,
                 columns = 3
@@ -228,7 +223,6 @@ fun MacroListScreen(
 @Composable
 private fun MacroListPhoneLayout(
     uiState: MacroListUiState,
-    searchQuery: String,
     callbacks: MacroListCallbacks,
     navigation: MacroListNavigation
 ) {
@@ -276,32 +270,6 @@ private fun MacroListPhoneLayout(
                     focusManager.clearFocus()
                 }
         ) {
-            // D1: Greeting header
-            GreetingHeader(
-                macroCount = uiState.allMacros.size,
-                modifier = Modifier.padding(
-                    start = Dimens.Spacing.md,
-                    end = Dimens.Spacing.md,
-                    top = Dimens.Spacing.sm
-                )
-            )
-
-            // D1: Stats bar (3 glass cards)
-            StatsBar(
-                macros = uiState.allMacros,
-                modifier = Modifier.padding(
-                    horizontal = Dimens.Spacing.md,
-                    vertical = Dimens.Spacing.xs
-                )
-            )
-
-            // Search Bar
-            SearchBar(
-                query = searchQuery,
-                onQueryChange = callbacks.onSearchQueryChanged,
-                modifier = Modifier.padding(Dimens.Spacing.md)
-            )
-
             // Macro List with Pull to Refresh
             PullToRefreshBox(
                 isRefreshing = uiState.isRefreshing,
@@ -497,7 +465,6 @@ private fun GroupedMacroList(
 @Composable
 private fun MacroListTabletLayout(
     uiState: MacroListUiState,
-    searchQuery: String,
     callbacks: MacroListCallbacks,
     navigation: MacroListNavigation,
     columns: Int
@@ -546,13 +513,6 @@ private fun MacroListTabletLayout(
                     focusManager.clearFocus()
                 }
         ) {
-            // Search Bar
-            SearchBar(
-                query = searchQuery,
-                onQueryChange = callbacks.onSearchQueryChanged,
-                modifier = Modifier.padding(Dimens.Spacing.md)
-            )
-
             // Macro Grid/List with Pull to Refresh
             PullToRefreshBox(
                 isRefreshing = uiState.isRefreshing,

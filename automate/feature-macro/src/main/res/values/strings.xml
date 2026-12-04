@@ -17,10 +17,8 @@
     <string name="macro_last_run">Last run: %1$s</string>
     <string name="macro_never_run">Never run</string>
     <string name="macro_actions_count">%1$d actions</string>
-    <string name="macro_search_hint">Search macros...</string>
     <string name="macro_modified_time">Modified %1$s</string>
-    <string name="search_clear_desc">Clear search</string>
-    
+
     <!-- Import Indicators -->
     <string name="macro_by_author">by @%1$s</string>
     <string name="macro_update_available">Update</string>

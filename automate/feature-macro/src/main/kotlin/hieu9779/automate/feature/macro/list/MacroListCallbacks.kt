@@ -10,9 +10,6 @@ import hieu9779.automate.core.domain.model.MacroGroup
  * Usage in layouts: `callbacks.onToggleViewMode()`, `callbacks.onRunMacro(id)`, etc.
  */
 data class MacroListCallbacks(
-    // Search
-    val onSearchQueryChanged: (String) -> Unit,
-
     // Macro actions
     val onRunMacro: (String) -> Unit,
     val onToggleEnabled: (String, Boolean) -> Unit,
