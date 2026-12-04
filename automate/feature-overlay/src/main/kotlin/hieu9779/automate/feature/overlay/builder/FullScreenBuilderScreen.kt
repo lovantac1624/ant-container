@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import hieu9779.automate.core.domain.model.Macro
 import hieu9779.automate.feature.overlay.builder.components.BuilderTab
 import hieu9779.automate.feature.overlay.builder.screens.BuilderScreenRouter
 import org.koin.androidx.compose.koinViewModel
@@ -36,6 +37,16 @@ import org.koin.androidx.compose.koinViewModel
  *   picker used to exist only in the floating overlay builder. Hosts
  *   that cannot start that overlay (the VD-embedded Studio) provide
  *   their own picker here instead of letting the tap die silently.
+ * @param onQuickTest Host-provided Quick Test route: receives the
+ *   macro built from the CURRENT editor buffer (see
+ *   [FloatingBuilderViewModel.buildQuickTestMacro]) and runs it with
+ *   the host's own presentation. When null, Quick Test keeps its
+ *   historical behaviour — the ViewModel executes the buffer directly
+ *   on the shared engine, with no floating control and no screen
+ *   change. That direct path cannot work in the VD-embedded Studio
+ *   (nothing hides the Studio, no execution lease is installed, no
+ *   control appears), so the embedded host provides this hook to run
+ *   the same buffer through the in-window execution control instead.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -44,7 +55,8 @@ fun FullScreenBuilderScreen(
     onNavigateBack: () -> Unit,
     onStartOverlay: () -> Unit,
     onTestAction: (BuilderActionItem) -> Unit,
-    onPickRegion: (((android.graphics.Rect) -> Unit) -> Unit)? = null
+    onPickRegion: (((android.graphics.Rect) -> Unit) -> Unit)? = null,
+    onQuickTest: ((Macro) -> Unit)? = null
 ) {
     val viewModel: FloatingBuilderViewModel = koinViewModel()
     val context = LocalContext.current
@@ -111,7 +123,18 @@ fun FullScreenBuilderScreen(
                             )
                         }
                     } else if (uiState.actions.isNotEmpty()) {
-                        IconButton(onClick = { viewModel.playAllActions() }) {
+                        IconButton(onClick = {
+                            // Host Quick Test route when provided
+                            // (embedded Studio); the direct engine
+                            // test otherwise.
+                            if (onQuickTest != null) {
+                                viewModel.buildQuickTestMacro()?.let { testMacro ->
+                                    onQuickTest(testMacro)
+                                }
+                            } else {
+                                viewModel.playAllActions()
+                            }
+                        }) {
                             Icon(
                                 Icons.Default.PlayArrow,
                                 contentDescription = "Play All",
@@ -138,6 +161,7 @@ fun FullScreenBuilderScreen(
                 onTestAction = onTestAction,
                 onPickLocation = { /* requires overlay — delegate to service */ },
                 onPickRegion = onPickRegion ?: { /* requires overlay — no host picker provided */ },
+                onQuickTest = onQuickTest,
                 onCloseClick = onNavigateBack
             )
         }

@@ -2,6 +2,7 @@ package hieu9779.automate.feature.overlay.builder.screens
 
 import android.util.Log
 import androidx.compose.runtime.*
+import hieu9779.automate.core.domain.model.Macro
 import hieu9779.automate.core.domain.model.MacroAction
 import hieu9779.automate.core.domain.model.MacroCondition
 import hieu9779.automate.core.domain.model.Region
@@ -29,6 +30,7 @@ fun BuilderScreenRouter(
     onPickLocation: (PickTarget) -> Unit,
     onPickRegion: ((android.graphics.Rect) -> Unit) -> Unit,
     onCaptureForSwipePath: ((android.graphics.Bitmap?) -> Unit) -> Unit = { it(null) },
+    onQuickTest: ((Macro) -> Unit)? = null,
     onCloseClick: () -> Unit
 ) {
     when (currentScreen) {
@@ -37,6 +39,7 @@ fun BuilderScreenRouter(
             selectedTab = selectedTab,
             onFocusChange = onFocusChange,
             onTestAction = onTestAction,
+            onQuickTest = onQuickTest,
             onCloseClick = onCloseClick
         )
         
@@ -78,6 +81,7 @@ private fun TabBasedMainScreen(
     selectedTab: BuilderTab,
     onFocusChange: (Boolean) -> Unit,
     onTestAction: (BuilderActionItem) -> Unit,
+    onQuickTest: ((Macro) -> Unit)? = null,
     onCloseClick: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -122,7 +126,20 @@ private fun TabBasedMainScreen(
             onPasteBelow = { index -> viewModel.pasteAction(index + 1) },
             onReorder = { from, to -> viewModel.reorderActions(from, to) },
             isPlayingTest = isPlayingTest,
-            onPlayAllClick = { viewModel.playAllActions() },
+            onPlayAllClick = {
+                // Host Quick Test route when provided (the
+                // VD-embedded Studio runs the editor buffer through
+                // its in-window execution control); the ViewModel's
+                // direct engine test otherwise (standalone builder,
+                // floating overlay builder).
+                if (onQuickTest != null) {
+                    viewModel.buildQuickTestMacro()?.let { testMacro ->
+                        onQuickTest(testMacro)
+                    }
+                } else {
+                    viewModel.playAllActions()
+                }
+            },
             onStopTestClick = { viewModel.stopTest() },
             onSaveClick = {
                 viewModel.saveMacro()

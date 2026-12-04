@@ -22,6 +22,7 @@ import hieu9779.automate.core.ui.service.ComposeOverlayService
 import hieu9779.automate.core.ui.window.OverlayDiagnostics
 import hieu9779.automate.core.ui.window.OverlayWindowManager
 import hieu9779.automate.core.domain.executor.MacroEngine
+import hieu9779.automate.core.domain.executor.QuickTestMacroStore
 import hieu9779.automate.feature.execution.ui.ExecutionControls
 import hieu9779.automate.feature.execution.R
 import org.koin.android.ext.android.inject
@@ -80,6 +81,39 @@ class ExecutionOverlayService : ComposeOverlayService() {
             hieu9779.automate.core.domain.executor.RegionCoroutineContext(it)
         } ?: kotlin.coroutines.EmptyCoroutineContext
 
+    /**
+     * True while the current start is a Builder Quick Test session
+     * (see [EXTRA_QUICK_TEST]): the staged editor buffer was executed
+     * immediately on load, and the session must END — control
+     * dismissed via stopSelf — as soon as that run terminates, so the
+     * host can hand the screen back to the Builder.
+     */
+    @Volatile
+    private var currentQuickTestSession = false
+
+    /** End-of-run detection for the live quick-test session. */
+    private val quickTestTracker = QuickTestSessionTracker()
+
+    /** Guards the single "quick test run ended" line per session. */
+    @Volatile
+    private var quickTestEndReported = false
+
+    /**
+     * Emits the session's one "quick test run ended" diagnostics line
+     * and drops the staged editor buffer. Called by the session
+     * tracker on a terminal engine state, and by [onServiceDestroyed]
+     * for sessions dismissed before any run ended (Kill).
+     */
+    private fun reportQuickTestEnded(reason: QuickTestSessionTracker.EndReason) {
+        if (quickTestEndReported) return
+        quickTestEndReported = true
+        OverlayDiagnostics.report(
+            "AutoMateVD quick test run ended: reason=${reason.wire} " +
+                "macro=${currentMacro?.id ?: QuickTestMacroStore.QUICK_TEST_MACRO_ID}"
+        )
+        QuickTestMacroStore.clear()
+    }
+
     /** Diagnostics line emitted at every execution start from this service. */
     private fun reportExecutionStart(macro: Macro) {
         val region = currentHostRegionId
@@ -93,6 +127,14 @@ class ExecutionOverlayService : ComposeOverlayService() {
      * Called when service is destroyed - ensure execution is stopped.
      */
     override fun onServiceDestroyed() {
+        // A quick-test session whose service dies before its run's end
+        // was reported (the control's Kill button, an external stop)
+        // ends here as KILLED, so the field log always carries exactly
+        // one "quick test run ended" line per session.
+        if (currentQuickTestSession && !quickTestEndReported) {
+            reportQuickTestEnded(QuickTestSessionTracker.EndReason.KILLED)
+        }
+        currentQuickTestSession = false
         Timber.d("ExecutionOverlayService destroyed - stopping any running execution")
         isRunning = false
         engineRef = null
@@ -123,6 +165,19 @@ class ExecutionOverlayService : ComposeOverlayService() {
         const val EXTRA_SOURCE_SCREEN_HEIGHT = "extra_source_screen_height"
         const val EXTRA_POST_DELAY = "extra_post_delay"
         const val EXTRA_AUTO_START = "extra_auto_start"
+
+        /**
+         * Marks a start as a Builder Quick Test session: the macro id
+         * is [QuickTestMacroStore.QUICK_TEST_MACRO_ID] and the macro
+         * itself (the Builder's current editor buffer, unsaved changes
+         * included) is staged in [QuickTestMacroStore] by the caller.
+         * A quick-test session executes the staged macro IMMEDIATELY
+         * on load — no variable panel, exactly like the Builder's own
+         * direct test run — and the service stops itself when that run
+         * terminates (finished / failed / stopped), dismissing the
+         * floating control so the host can restore the Builder.
+         */
+        const val EXTRA_QUICK_TEST = "extra_quick_test"
 
         /**
          * Optional region id binding the run's floating control to that
@@ -311,6 +366,23 @@ class ExecutionOverlayService : ComposeOverlayService() {
             launch(context, intent)
         }
 
+        /**
+         * Starts a Builder Quick Test session with the floating
+         * control hosted inside [regionId]'s own window — see
+         * [startInWindow] and [EXTRA_QUICK_TEST]. The caller must
+         * stage the editor-buffer macro in [QuickTestMacroStore]
+         * BEFORE this call; [macroId] is normally
+         * [QuickTestMacroStore.QUICK_TEST_MACRO_ID].
+         */
+        fun startQuickTestInWindow(context: Context, macroId: String, regionId: Int) {
+            val intent = Intent(context, ExecutionOverlayService::class.java).apply {
+                putExtra(EXTRA_MACRO_ID, macroId)
+                putExtra(EXTRA_HOST_REGION_ID, regionId)
+                putExtra(EXTRA_QUICK_TEST, true)
+            }
+            launch(context, intent)
+        }
+
         private fun launch(context: Context, intent: Intent) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -324,6 +396,25 @@ class ExecutionOverlayService : ComposeOverlayService() {
         isRunning = true
         engineRef = executionEngine
         createNotificationChannel()
+        // Quick Test session watchdog: while a quick-test session is
+        // live, feed the engine's state through the tracker; when the
+        // run it started terminates (finished / failed / stopped via
+        // the control's Stop button, which lands the engine on Idle),
+        // report the end and stop the service — dismissing the
+        // floating control is what lets the host restore the Builder
+        // screen the test was launched from. Outside quick-test
+        // sessions the tracker is simply kept re-armed.
+        lifecycleScope.launch {
+            executionEngine.executionState.collect { state ->
+                if (!currentQuickTestSession) {
+                    quickTestTracker.reset()
+                    return@collect
+                }
+                val reason = quickTestTracker.onState(state) ?: return@collect
+                reportQuickTestEnded(reason)
+                stopSelf()
+            }
+        }
         // The overlay view is NOT attached here: which host it belongs
         // to (system WindowManager vs a region's in-app window) is only
         // known once the first start intent arrives — see
@@ -362,6 +453,16 @@ class ExecutionOverlayService : ComposeOverlayService() {
             // and for this service's own execution launches.
             currentHostRegionId = hostRegion
             onHostRegionChanged?.invoke(hostRegion)
+            // The latest start intent decides the session kind: a
+            // quick-test extra opens a Quick Test session (tracker
+            // re-armed, end line unreported); any other start closes
+            // it, so a normal run can never inherit quick-test
+            // auto-dismissal.
+            currentQuickTestSession = intent.getBooleanExtra(EXTRA_QUICK_TEST, false)
+            if (currentQuickTestSession) {
+                quickTestTracker.reset()
+                quickTestEndReported = false
+            }
             OverlayDiagnostics.report(
                 "AutoMateVD execution service start: macroId=${intent.getStringExtra(EXTRA_MACRO_ID)} " +
                     if (hostRegion != null) "host=in-window region=$hostRegion" else "host=system"
@@ -405,7 +506,17 @@ class ExecutionOverlayService : ComposeOverlayService() {
         if (macroId != null) {
             lifecycleScope.launch(runRegionContext()) {
                 val macro = try {
-                    macroRepository.getMacroById(macroId)
+                    // A Quick Test start carries the well-known temp
+                    // id: its macro is the Builder's editor buffer,
+                    // staged in-process by the caller (it is NOT in
+                    // the repository — persisting an unsaved buffer
+                    // would leak a phantom "Test Macro" into the saved
+                    // list). The repository is only a fallback.
+                    if (macroId == QuickTestMacroStore.QUICK_TEST_MACRO_ID) {
+                        QuickTestMacroStore.staged() ?: macroRepository.getMacroById(macroId)
+                    } else {
+                        macroRepository.getMacroById(macroId)
+                    }
                 } catch (e: Exception) {
                     // Used to propagate out of the launch (crashing the
                     // service) with nothing in any log a field check can
@@ -425,8 +536,26 @@ class ExecutionOverlayService : ComposeOverlayService() {
                             "variables=${macro.variables.size} " +
                             "presetVars=${runtimeVariablesBundle != null}"
                     )
-                    // Check if we have pre-configured variables (from group run)
-                    if (runtimeVariablesBundle != null) {
+                    if (currentQuickTestSession) {
+                        // Quick Test: run the staged editor buffer
+                        // IMMEDIATELY, exactly as the Builder's own
+                        // direct test did — the macro as edited, its
+                        // variables at their editor values, NO variable
+                        // panel. The floating control stays up in
+                        // Running state for pause/stop/kill; the
+                        // session watchdog (see onServiceCreated) ends
+                        // the session when this run terminates.
+                        currentMacro = macro
+                        _overlayState.value = OverlayState.Running
+                        overlayWindowManager.setWindowMode(OverlayWindowManager.WindowMode.COLLAPSED)
+                        OverlayDiagnostics.report(
+                            "AutoMateVD quick test control shown: region=${currentHostRegionId ?: -1} " +
+                                "macro=${macro.id} actions=${macro.actions.size}"
+                        )
+                        reportExecutionStart(macro)
+                        executionEngine.executeMacro(macro, emptyMap(), currentGroupThreshold, sourceScreenWidth, sourceScreenHeight, currentExtraPostDelay)
+                    } else if (runtimeVariablesBundle != null) {
+                        // Check if we have pre-configured variables (from group run)
                         // Extract variables from bundle and run immediately
                         val variables = mutableMapOf<String, String>()
                         runtimeVariablesBundle.keySet().forEach { key ->

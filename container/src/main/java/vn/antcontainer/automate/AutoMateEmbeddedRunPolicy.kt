@@ -224,6 +224,38 @@ object AutoMateEmbeddedRunPolicy {
     fun regionPickerRoute(embedded: Boolean): RegionPickerRoute =
         if (embedded) RegionPickerRoute.IN_WINDOW else RegionPickerRoute.HOST_EXISTING
 
+    /** Which execution path a Builder "Quick Test" (⚡ / Play All) takes. */
+    enum class QuickTestRoute {
+        /**
+         * Through ExecutionOverlayService as a quick-test session
+         * hosted inside the pinned machine's VD window: the Studio
+         * hides, the macro's native floating control appears, the
+         * staged editor buffer executes immediately, and when the run
+         * ends the control dismisses itself and the Studio reappears
+         * on the Builder. Required when embedded: the historical
+         * Quick Test executed the buffer directly on the shared
+         * engine from inside the Builder's ViewModel — no Studio
+         * hide, no target lease, no floating control — so inside a
+         * machine the test ran invisibly behind the still-open
+         * Studio and the screen never switched to the floating
+         * button (field report 2026-12-04, build 2c315c4: a lone
+         * detect line, no execution start, Studio still shown).
+         */
+        IN_WINDOW_SERVICE,
+
+        /**
+         * The Builder's historical direct engine call
+         * (MacroTestingDelegate.playAllActions): the standalone
+         * Activity Studio and the floating overlay builder, whose
+         * hosts either own the real screen or collapse themselves
+         * while the test runs. Unchanged.
+         */
+        DIRECT_ENGINE
+    }
+
+    fun quickTestRoute(embedded: Boolean): QuickTestRoute =
+        if (embedded) QuickTestRoute.IN_WINDOW_SERVICE else QuickTestRoute.DIRECT_ENGINE
+
     /** A rectangle in VD frame coordinates, Android-free for JVM tests. */
     data class FrameRect(val left: Int, val top: Int, val right: Int, val bottom: Int) {
         val width: Int get() = right - left

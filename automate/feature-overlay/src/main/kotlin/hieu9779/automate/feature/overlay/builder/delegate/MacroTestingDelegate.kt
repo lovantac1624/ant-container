@@ -2,6 +2,7 @@ package hieu9779.automate.feature.overlay.builder.delegate
 
 import hieu9779.automate.core.domain.executor.ActionExecutor
 import hieu9779.automate.core.domain.executor.MacroEngine
+import hieu9779.automate.core.domain.executor.QuickTestMacroStore
 import hieu9779.automate.core.domain.model.Macro
 import hieu9779.automate.feature.overlay.builder.BuilderActionItem
 import hieu9779.automate.feature.overlay.builder.BuilderUiState
@@ -51,20 +52,22 @@ class MacroTestingDelegate(
     }
     
     /**
-     * Play all actions as a test macro.
+     * Builds the temporary macro a Quick Test run executes: the
+     * CURRENT editor buffer (actions as edited, the editor's variables
+     * and loop config), under the well-known quick-test id. Returns
+     * null when there is nothing to run. This is the exact macro
+     * [playAllActions] has always executed directly; hosts that run
+     * Quick Test through the execution overlay service instead (the
+     * VD-embedded Studio) take it from here unchanged, so both paths
+     * execute the identical buffer.
      */
-    fun playAllActions() {
-        if (_isPlayingTest.value) return
-        
+    fun buildTestMacro(): Macro? {
         val state = uiState.value
         val actions = state.actions.map { it.action }
-        if (actions.isEmpty()) return
-        
-        _isPlayingTest.value = true
-        
-        // Create a temporary macro
-        val tempMacro = Macro(
-            id = "temp_test_macro",
+        if (actions.isEmpty()) return null
+
+        return Macro(
+            id = QuickTestMacroStore.QUICK_TEST_MACRO_ID,
             name = "Test Macro",
             actions = actions,
             variables = state.variables,
@@ -73,6 +76,17 @@ class MacroTestingDelegate(
             createdAt = System.currentTimeMillis(),
             updatedAt = System.currentTimeMillis()
         )
+    }
+
+    /**
+     * Play all actions as a test macro.
+     */
+    fun playAllActions() {
+        if (_isPlayingTest.value) return
+
+        val tempMacro = buildTestMacro() ?: return
+
+        _isPlayingTest.value = true
         
         testJob = scope.launch {
             try {

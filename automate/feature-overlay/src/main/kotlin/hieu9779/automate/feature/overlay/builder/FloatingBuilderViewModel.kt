@@ -232,6 +232,22 @@ class FloatingBuilderViewModel(
         ))
         macroTesting.playAllActions()
     }
+
+    /**
+     * The Quick Test macro for the current editor buffer (see
+     * [MacroTestingDelegate.buildTestMacro]), or null when the buffer
+     * is empty. Hosts with their own Quick Test presentation (the
+     * VD-embedded Studio's in-window execution control) run THIS
+     * macro through their route instead of [playAllActions]' direct
+     * engine call.
+     */
+    fun buildQuickTestMacro(): Macro? {
+        val macro = macroTesting.buildTestMacro() ?: return null
+        analyticsTracker?.logEvent(AnalyticsEvents.BUILDER_PLAY_ALL, mapOf(
+            AnalyticsParams.ACTION_COUNT to _uiState.value.actions.size
+        ))
+        return macro
+    }
     
     fun stopTest() = macroTesting.stopTest()
     

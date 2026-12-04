@@ -157,6 +157,45 @@ class VirtualDisplayAutoMateController @JvmOverloads constructor(
      */
     private val controlPresentListener: (Boolean) -> Unit = { present ->
         studioWindow.setHostedControlPresent(present)
+        // Quick Test restore: only a true→false TRANSITION counts —
+        // the registry replays the current value on subscription, and
+        // a replayed "absent" (window created while no control is
+        // hosted) must not consume a restore mark before the
+        // quick-test control has even attached.
+        val wasPresent = lastControlPresent
+        lastControlPresent = present
+        if (wasPresent == true && !present) {
+            restoreStudioAfterQuickTest()
+        }
+    }
+
+    /** Last hosted-control presence this controller observed (null until the first replay). */
+    @Volatile
+    private var lastControlPresent: Boolean? = null
+
+    /**
+     * Hands the screen back to the Studio after a Builder Quick Test
+     * session ends: the session's execution control has detached (its
+     * service stops itself when the test run terminates), and if this
+     * region's Studio started that session it is owed a restore (see
+     * [AutoMateQuickTestHub]). The Studio window kept its views
+     * attached while hidden, so re-showing lands exactly where the
+     * user left it — the Builder, mid-edit. List runs leave no mark
+     * and are never auto-restored.
+     */
+    private fun restoreStudioAfterQuickTest() {
+        if (!AutoMateQuickTestHub.consumeRestore(regionId)) return
+        if (studioWindow.isShowing()) {
+            LaunchDiagnostics.record(
+                "AutoMateVD quick test Studio restore skipped: region=$regionId " +
+                    "reason=already-showing"
+            )
+            return
+        }
+        LaunchDiagnostics.record(
+            "AutoMateVD quick test Studio restored: region=$regionId"
+        )
+        showStudioWindow()
     }
 
     init {
@@ -266,6 +305,12 @@ class VirtualDisplayAutoMateController @JvmOverloads constructor(
     fun isStudioShowing(): Boolean = studioWindow.isShowing()
 
     fun showStudioWindow() {
+        // Taking the screen back — by hand (🤖 / recorder return) or
+        // via the Quick Test restore, which consumes its mark BEFORE
+        // calling this — retires any pending Quick Test restore for
+        // this region: the Studio is open, so a later control detach
+        // must not "restore" it again (see AutoMateQuickTestHub).
+        AutoMateQuickTestHub.clear(regionId)
         // Install this region as the Studio pin FIRST so every Studio
         // layer (capture, templates, builder, run) resolves this
         // machine's VD frame only, even if the global selection moves.

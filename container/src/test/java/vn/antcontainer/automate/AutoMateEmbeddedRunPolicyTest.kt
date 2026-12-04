@@ -285,6 +285,22 @@ class AutoMateEmbeddedRunPolicyTest {
     }
 
     @Test
+    fun `embedded studio routes quick test through the in-window service`() {
+        assertEquals(
+            AutoMateEmbeddedRunPolicy.QuickTestRoute.IN_WINDOW_SERVICE,
+            AutoMateEmbeddedRunPolicy.quickTestRoute(embedded = true)
+        )
+    }
+
+    @Test
+    fun `activity studio keeps the direct engine quick test`() {
+        assertEquals(
+            AutoMateEmbeddedRunPolicy.QuickTestRoute.DIRECT_ENGINE,
+            AutoMateEmbeddedRunPolicy.quickTestRoute(embedded = false)
+        )
+    }
+
+    @Test
     fun `picked rect with degenerate dimensions is rejected`() {
         assertEquals(
             null,

@@ -66,6 +66,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import hieu9779.automate.core.domain.executor.QuickTestMacroStore
 import hieu9779.automate.core.ui.components.navigation.GlassBottomBar
 import hieu9779.automate.core.ui.components.navigation.GlassBottomBarItem
 import hieu9779.automate.core.ui.theme.AutoMateTheme
@@ -668,6 +669,46 @@ internal fun AutoMateStudioContent(
      * On a successful start the Studio window hides (via onExitStudio)
      * so the machine and the floating control are visible.
      */
+    /**
+     * Evaluates the embedded start gates (see
+     * [AutoMateEmbeddedRunPolicy.startGate], first failure wins),
+     * rendering the established warning for the failing gate. Returns
+     * true when the start may proceed. Shared by the list run and the
+     * Builder Quick Test: both start through the same
+     * ExecutionOverlayService, so both honour the same busy-engine /
+     * live-VD / Web Control interlock rules.
+     */
+    fun embeddedStartGateOrWarn(): Boolean {
+        val gate = AutoMateEmbeddedRunPolicy.startGate(
+            legacyAlreadyExecuting = ExecutionOverlayService.isExecuting,
+            hasLiveVdTarget = VirtualDisplayTargetManager.hasLiveVirtualDisplayTarget(),
+            viewerActive = VirtualDisplayTargetManager.legacyTargetRegionId()
+                ?.let { WebControlLiveGate.isRegionViewerActive(it) } ?: false
+        )
+        return when (gate) {
+            AutoMateEmbeddedRunPolicy.StartGate.LEGACY_ALREADY_EXECUTING -> {
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        message = "Đang có macro chạy bằng nút nổi AutoMate — hãy dừng macro đó trước",
+                        duration = SnackbarDuration.Short
+                    )
+                }
+                false
+            }
+            AutoMateEmbeddedRunPolicy.StartGate.VD_NOT_LIVE -> {
+                // Renders the established "VD closed" warning.
+                checkLiveVirtualDisplayOrWarn()
+                false
+            }
+            AutoMateEmbeddedRunPolicy.StartGate.VIEWER_ACTIVE -> {
+                // Renders the established Web Control interlock warning.
+                checkWebControlInterlockOrWarn()
+                false
+            }
+            AutoMateEmbeddedRunPolicy.StartGate.START -> true
+        }
+    }
+
     fun launchEmbeddedLegacyRun(
         macroId: String,
         groupThreshold: Float? = null,
@@ -678,34 +719,13 @@ internal fun AutoMateStudioContent(
         // Embedded sessions are always pinned; without a pin there is no
         // machine to run on.
         val regionId = pinnedRegionId ?: return
-        val gate = AutoMateEmbeddedRunPolicy.startGate(
-            legacyAlreadyExecuting = ExecutionOverlayService.isExecuting,
-            hasLiveVdTarget = VirtualDisplayTargetManager.hasLiveVirtualDisplayTarget(),
-            viewerActive = VirtualDisplayTargetManager.legacyTargetRegionId()
-                ?.let { WebControlLiveGate.isRegionViewerActive(it) } ?: false
-        )
-        when (gate) {
-            AutoMateEmbeddedRunPolicy.StartGate.LEGACY_ALREADY_EXECUTING -> {
-                scope.launch {
-                    snackbarHostState.showSnackbar(
-                        message = "Đang có macro chạy bằng nút nổi AutoMate — hãy dừng macro đó trước",
-                        duration = SnackbarDuration.Short
-                    )
-                }
-                return
-            }
-            AutoMateEmbeddedRunPolicy.StartGate.VD_NOT_LIVE -> {
-                // Renders the established "VD closed" warning.
-                checkLiveVirtualDisplayOrWarn()
-                return
-            }
-            AutoMateEmbeddedRunPolicy.StartGate.VIEWER_ACTIVE -> {
-                // Renders the established Web Control interlock warning.
-                checkWebControlInterlockOrWarn()
-                return
-            }
-            AutoMateEmbeddedRunPolicy.StartGate.START -> Unit
-        }
+        if (!embeddedStartGateOrWarn()) return
+        // A list run takes the screen on its own terms — the user
+        // reopens the Studio by hand afterwards, there is no automatic
+        // restore — so it supersedes any pending Quick Test restore
+        // for this region (see AutoMateQuickTestHub): the mark must
+        // not resurrect the Studio when THIS run's control detaches.
+        AutoMateQuickTestHub.clear(regionId)
         when (AutoMateEmbeddedRunPolicy.serviceEntry(groupThreshold, sourceWidth, extraPostDelay)) {
             AutoMateEmbeddedRunPolicy.ServiceEntry.GROUP ->
                 ExecutionOverlayService.startForGroupInWindow(
@@ -714,6 +734,47 @@ internal fun AutoMateStudioContent(
             AutoMateEmbeddedRunPolicy.ServiceEntry.PLAIN ->
                 ExecutionOverlayService.startInWindow(context, macroId, regionId)
         }
+        onExitStudio()
+    }
+
+    /**
+     * Embedded Builder Quick Test: runs the macro the Builder built
+     * from its CURRENT editor buffer (unsaved changes included)
+     * through the same in-window ExecutionOverlayService as a list
+     * run — but as a quick-test session (see
+     * [ExecutionOverlayService.EXTRA_QUICK_TEST]): the buffer is
+     * staged in [QuickTestMacroStore] (never persisted — the saved
+     * list must not gain a phantom "Test Macro"), the service executes
+     * it immediately with the editor's variable values and no
+     * variable panel, and when the run ends the service dismisses its
+     * control, whose detach makes this window's controller restore
+     * the Studio on the Builder (see [AutoMateQuickTestHub]).
+     *
+     * The historical Quick Test executed the buffer directly on the
+     * shared engine from the Builder's ViewModel: no Studio hide, no
+     * target lease, no floating control — inside a machine the test
+     * ran invisibly behind the still-open Studio (field report
+     * 2026-12-04). The standalone Studio keeps that direct path (see
+     * [AutoMateEmbeddedRunPolicy.quickTestRoute]).
+     */
+    fun launchEmbeddedQuickTest(macro: hieu9779.automate.core.domain.model.Macro) {
+        // Embedded sessions are always pinned; without a pin there is no
+        // machine to run on.
+        val regionId = pinnedRegionId ?: return
+        LaunchDiagnostics.record(
+            "AutoMateVD quick test tapped: region=$regionId " +
+                "route=${AutoMateEmbeddedRunPolicy.quickTestRoute(embedded)} " +
+                "actions=${macro.actions.size}"
+        )
+        if (!embeddedStartGateOrWarn()) {
+            LaunchDiagnostics.record(
+                "AutoMateVD quick test REFUSED: region=$regionId reason=start-gate-blocked"
+            )
+            return
+        }
+        QuickTestMacroStore.stage(macro)
+        AutoMateQuickTestHub.markStarted(regionId)
+        ExecutionOverlayService.startQuickTestInWindow(context, macro.id, regionId)
         onExitStudio()
     }
 
@@ -1265,6 +1326,19 @@ internal fun AutoMateStudioContent(
                         AutoMateEmbeddedRunPolicy.RegionPickerRoute.IN_WINDOW ->
                             startInWindowRegionPick
                         AutoMateEmbeddedRunPolicy.RegionPickerRoute.HOST_EXISTING -> null
+                    },
+                    // Embedded: Quick Test runs the editor buffer
+                    // through the in-window execution control (see
+                    // launchEmbeddedQuickTest). Activity: no hook —
+                    // the Builder keeps its direct engine test.
+                    onQuickTest = when (
+                        AutoMateEmbeddedRunPolicy.quickTestRoute(embedded)
+                    ) {
+                        AutoMateEmbeddedRunPolicy.QuickTestRoute.IN_WINDOW_SERVICE ->
+                            { testMacro: hieu9779.automate.core.domain.model.Macro ->
+                                launchEmbeddedQuickTest(testMacro)
+                            }
+                        AutoMateEmbeddedRunPolicy.QuickTestRoute.DIRECT_ENGINE -> null
                     },
                     onTestAction = {
                         // Single-action test is implemented by the
