@@ -30,6 +30,10 @@ class VirtualDisplayGestureDispatcher(
 
     companion object {
         private const val STEP_MS = 16L
+        private const val DIAG_INTERVAL_MS = 5_000L
+
+        @Volatile
+        private var lastFailureDiagMs: Long = 0L
 
         @JvmStatic
         fun interpolateWaypoints(
@@ -105,8 +109,22 @@ class VirtualDisplayGestureDispatcher(
         return false
     }
 
+    /** Throttled field diagnostics for dispatch failures (see RoutableGestureDispatcher). */
+    private fun diagFailure(message: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastFailureDiagMs < DIAG_INTERVAL_MS) return
+        lastFailureDiagMs = now
+        vn.antcontainer.LaunchDiagnostics.record(message)
+    }
+
     override suspend fun tap(x: Int, y: Int, durationMs: Long): Boolean {
-        val session = VirtualDisplayTargetManager.effectiveSession() ?: return false
+        val session = VirtualDisplayTargetManager.effectiveSession()
+        if (session == null) {
+            diagFailure(
+                "AutoMateVD tap FAILED: region resolved but its VD session is gone"
+            )
+            return false
+        }
         val (vx, vy) = clampPoint(x, y, session)
         val (rx, ry) = normalizePoint(vx.toFloat(), vy.toFloat(), session)
         val hold = durationMs.coerceIn(15L, 5_000L)
@@ -141,6 +159,10 @@ class VirtualDisplayGestureDispatcher(
             return true
         }
 
+        diagFailure(
+            "AutoMateVD tap FAILED: region=${session.regionId} display=${session.displayId} " +
+                "bridge=${if (bridge == null) "null" else "disconnected"} adb=false minimized=$minimized"
+        )
         bridge?.connectAsync()
         return false
     }
