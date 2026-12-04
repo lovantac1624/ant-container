@@ -87,11 +87,33 @@ object RecordedGestureConverter {
         val isTap: Boolean get() = !isSwipe && !isLongPress
     }
 
-    fun convert(events: List<RecordedTouchEvent>): List<MacroAction> {
+    /**
+     * One single-tap step inside a converted action list: [actionIndex]
+     * is the position of its [MacroAction.TapCoordinate] in
+     * [ConversionResult.actions], [gestureIndex] is the position of the
+     * source gesture in the extracted gesture stream (the recorder's
+     * image mode keys its per-gesture frame captures by this index),
+     * and ([x], [y]) is the tap point in VD frame pixels. Taps merged
+     * into a DoubleTap produce NO TapStep — a double tap stays a
+     * coordinate action in both recording modes.
+     */
+    data class TapStep(val actionIndex: Int, val gestureIndex: Int, val x: Int, val y: Int)
+
+    /** Converted actions plus the tap-step index the image mode needs. */
+    data class ConversionResult(
+        val actions: List<MacroAction>,
+        val tapSteps: List<TapStep>
+    )
+
+    fun convert(events: List<RecordedTouchEvent>): List<MacroAction> =
+        convertWithSteps(events).actions
+
+    fun convertWithSteps(events: List<RecordedTouchEvent>): ConversionResult {
         val gestures = extractGestures(events)
-        if (gestures.isEmpty()) return emptyList()
+        if (gestures.isEmpty()) return ConversionResult(emptyList(), emptyList())
 
         val actions = mutableListOf<MacroAction>()
+        val tapSteps = mutableListOf<TapStep>()
         var lastEndMs: Long? = null
         var i = 0
         while (i < gestures.size) {
@@ -118,6 +140,14 @@ object RecordedGestureConverter {
                 continue
             }
             addWaitBefore(actions, lastEndMs, gesture.downTimeMs)
+            if (gesture.isTap) {
+                tapSteps += TapStep(
+                    actionIndex = actions.size,
+                    gestureIndex = i,
+                    x = gesture.downX,
+                    y = gesture.downY
+                )
+            }
             actions += when {
                 gesture.isSwipe -> MacroAction.Swipe(
                     fromX = gesture.downX,
@@ -146,7 +176,7 @@ object RecordedGestureConverter {
             lastEndMs = gesture.upTimeMs
             i++
         }
-        return actions
+        return ConversionResult(actions, tapSteps)
     }
 
     private fun addWaitBefore(

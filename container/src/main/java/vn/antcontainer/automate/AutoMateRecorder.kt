@@ -56,7 +56,14 @@ class RecorderSession {
      * empty list when nothing usable was recorded (the caller must not
      * save an empty macro in that case).
      */
-    fun stopAndConvert(): List<MacroAction> {
+    fun stopAndConvert(): List<MacroAction> = stopAndConvertWithSteps().actions
+
+    /**
+     * Same as [stopAndConvert] but also returns the converter's
+     * tap-step index (image mode: which action came from which
+     * gesture, and where it tapped).
+     */
+    fun stopAndConvertWithSteps(): RecordedGestureConverter.ConversionResult {
         val snapshot = synchronized(lock) {
             phase = Phase.IDLE
             val copy = events.toList()
@@ -64,7 +71,7 @@ class RecorderSession {
             completedGestures = 0
             copy
         }
-        return RecordedGestureConverter.convert(snapshot)
+        return RecordedGestureConverter.convertWithSteps(snapshot)
     }
 
     /** Ends the recording, discarding everything captured. */

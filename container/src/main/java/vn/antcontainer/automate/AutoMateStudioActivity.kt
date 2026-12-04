@@ -500,6 +500,7 @@ internal fun AutoMateStudioContent(
     val activeRegions by VirtualDisplayTargetManager.activeRegions.collectAsState()
     val multiStatuses by AutoMateMultiRunner.statuses.collectAsState()
     var showAssignPicker by remember { mutableStateOf(false) }
+    var showRecordModeChooser by remember { mutableStateOf(false) }
     var allMacros by remember {
         mutableStateOf<List<hieu9779.automate.core.domain.model.Macro>>(emptyList())
     }
@@ -822,6 +823,48 @@ internal fun AutoMateStudioContent(
         }
     }
 
+    // Recorder mode chooser: coordinate mode replays the recorded
+    // points; image mode captures a template crop at each tap and the
+    // step becomes TapOnTemplate (see AutoMateRecorderController).
+    if (showRecordModeChooser && pinnedRegionId != null) {
+        val recordRegion = pinnedRegionId
+        val startWithMode: (RecorderMode) -> Unit = { recordMode ->
+            showRecordModeChooser = false
+            if (checkWebControlInterlockOrWarn()) {
+                val started = AutoMateRecorderHub
+                    .controllerFor(recordRegion)
+                    ?.startRecording(recordMode) == true
+                if (started) {
+                    onExitStudio()
+                } else {
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            message = "Không bắt đầu ghi được — máy $recordRegion đang ghi hoặc cửa sổ của máy chưa sẵn sàng",
+                            duration = SnackbarDuration.Short
+                        )
+                    }
+                }
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showRecordModeChooser = false },
+            title = { Text("Ghi thao tác — chọn kiểu") },
+            text = {
+                Column {
+                    TextButton(onClick = { startWithMode(RecorderMode.COORDINATE) }) {
+                        Text("Theo tọa độ — chạy lại đúng điểm đã chạm")
+                    }
+                    TextButton(onClick = { startWithMode(RecorderMode.IMAGE) }) {
+                        Text("Theo hình ảnh — chụp hình tại chỗ chạm, chạy theo hình (nút di chuyển vẫn bấm được)")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showRecordModeChooser = false }) { Text("Đóng") }
+            }
+        )
+    }
+
     val assignRegionCandidate = selectedRegionId
     if (showAssignPicker && assignRegionCandidate != null) {
         val assignRegion = assignRegionCandidate
@@ -893,22 +936,7 @@ internal fun AutoMateStudioContent(
                             .padding(horizontal = 12.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(onClick = {
-                            if (!checkWebControlInterlockOrWarn()) return@TextButton
-                            val started = AutoMateRecorderHub
-                                .controllerFor(pinnedRegionId)
-                                ?.startRecording() == true
-                            if (started) {
-                                onExitStudio()
-                            } else {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar(
-                                        message = "Không bắt đầu ghi được — máy $pinnedRegionId đang ghi hoặc cửa sổ của máy chưa sẵn sàng",
-                                        duration = SnackbarDuration.Short
-                                    )
-                                }
-                            }
-                        }) {
+                        TextButton(onClick = { showRecordModeChooser = true }) {
                             Text("⏺ Ghi thao tác")
                         }
                         Text(

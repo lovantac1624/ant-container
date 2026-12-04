@@ -59,7 +59,30 @@ class VirtualDisplayScreenCaptureProvider : ScreenCaptureProvider {
             postCallback(callback, null)
             return
         }
+        captureSession(session, callback)
+    }
 
+    /**
+     * Captures the frame of one EXPLICIT region (used by the touch
+     * recorder's image mode, which is bound to its window's region and
+     * must not depend on the global effective/bound target). The
+     * callback arrives off the main thread's caller context via
+     * [postCallback] (posted to main), on the region's own capture
+     * executor — safe to call from any thread.
+     */
+    fun captureForRegion(regionId: Int, callback: (Bitmap?) -> Unit) {
+        val session = VirtualDisplayTargetManager.sessionForRegion(regionId)
+        if (session == null) {
+            postCallback(callback, null)
+            return
+        }
+        captureSession(session, callback)
+    }
+
+    private fun captureSession(
+        session: VirtualDisplayManager.Session,
+        callback: (Bitmap?) -> Unit
+    ) {
         executorFor(session.regionId).execute {
             val bitmap = try {
                 captureSessionBitmap(session)
