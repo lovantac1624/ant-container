@@ -36,7 +36,6 @@ fun GroupHeader(
     onEdit: (() -> Unit)? = null,
     onMoveUp: (() -> Unit)? = null,
     onMoveDown: (() -> Unit)? = null,
-    onPublish: (() -> Unit)? = null,  // Publish to Gallery (local groups only)
     onViewTemplates: (() -> Unit)? = null,  // View templates for this group
     onRunGroup: (() -> Unit)? = null,  // Run group's main macro (imported groups only)
     onConfigureThreshold: (() -> Unit)? = null,  // Configure threshold override (imported groups only)
@@ -341,20 +340,6 @@ fun GroupHeader(
                                 }
                             )
                         }
-                        // Publish to Gallery - only for local groups (not imported, not already published)
-                        if (group.isLocal && !group.isPublished && onPublish != null) {
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text("Publish to Gallery") },
-                                onClick = {
-                                    showMenu = false
-                                    onPublish()
-                                },
-                                leadingIcon = {
-                                    Icon(Icons.Default.Share, contentDescription = null)
-                                }
-                            )
-                        }
                         // Run Group - only for imported groups with main_macro_id
                         if (group.isImported && group.mainMacroId != null && onRunGroup != null) {
                             HorizontalDivider()
@@ -412,7 +397,6 @@ fun GroupSection(
     onEditGroup: (() -> Unit)? = null,
     onMoveUp: (() -> Unit)? = null,
     onMoveDown: (() -> Unit)? = null,
-    onPublishGroup: (() -> Unit)? = null,  // Publish to Gallery (local groups only)
     onViewTemplates: (() -> Unit)? = null,  // View templates for this group
     onRunGroup: (() -> Unit)? = null,  // Run group's main macro (imported groups only)
     onConfigureThreshold: (() -> Unit)? = null,  // Configure threshold override (imported groups only)
@@ -439,7 +423,6 @@ fun GroupSection(
             onEdit = onEditGroup,
             onMoveUp = onMoveUp,
             onMoveDown = onMoveDown,
-            onPublish = onPublishGroup,
             onViewTemplates = onViewTemplates,
             onRunGroup = onRunGroup,
             onConfigureThreshold = onConfigureThreshold,

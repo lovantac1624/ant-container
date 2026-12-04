@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Publish
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -82,7 +81,6 @@ fun GlassGroupSection(
     onEdit: (() -> Unit)? = null,
     onMoveUp: (() -> Unit)? = null,
     onMoveDown: (() -> Unit)? = null,
-    onPublish: (() -> Unit)? = null,
     onViewTemplates: (() -> Unit)? = null,
     onRunGroup: (() -> Unit)? = null,
     onConfigureThreshold: (() -> Unit)? = null,
@@ -102,7 +100,6 @@ fun GlassGroupSection(
             onEdit = onEdit,
             onMoveUp = onMoveUp,
             onMoveDown = onMoveDown,
-            onPublish = onPublish,
             onViewTemplates = onViewTemplates,
             onRunGroup = onRunGroup,
             onConfigureThreshold = onConfigureThreshold
@@ -146,7 +143,6 @@ fun GlassGroupHeader(
     onEdit: (() -> Unit)? = null,
     onMoveUp: (() -> Unit)? = null,
     onMoveDown: (() -> Unit)? = null,
-    onPublish: (() -> Unit)? = null,
     onViewTemplates: (() -> Unit)? = null,
     onRunGroup: (() -> Unit)? = null,
     onConfigureThreshold: (() -> Unit)? = null,
@@ -269,7 +265,6 @@ fun GlassGroupHeader(
                         onEdit = onEdit,
                         onMoveUp = onMoveUp,
                         onMoveDown = onMoveDown,
-                        onPublish = onPublish,
                         onViewTemplates = onViewTemplates,
                         onConfigureThreshold = onConfigureThreshold
                     )
@@ -346,7 +341,6 @@ private fun GroupOptionsMenu(
     onEdit: (() -> Unit)?,
     onMoveUp: (() -> Unit)?,
     onMoveDown: (() -> Unit)?,
-    onPublish: (() -> Unit)?,
     onViewTemplates: (() -> Unit)?,
     onConfigureThreshold: (() -> Unit)? = null
 ) {
@@ -424,18 +418,5 @@ private fun GroupOptionsMenu(
             )
         }
         
-        // Publish option (local unpublished groups only)
-        if (!group.isImported && group.publishedId == null && onPublish != null) {
-            DropdownMenuItem(
-                text = { Text("Publish to Gallery") },
-                onClick = {
-                    onDismiss()
-                    onPublish()
-                },
-                leadingIcon = {
-                    Icon(Icons.Default.Publish, contentDescription = null)
-                }
-            )
-        }
     }
 }

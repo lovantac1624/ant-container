@@ -25,7 +25,6 @@ data class MacroListCallbacks(
     val onShowEditGroupDialog: (MacroGroup) -> Unit,
     val onMoveGroupUp: (String) -> Unit,
     val onMoveGroupDown: (String) -> Unit,
-    val onPublishGroup: (MacroGroup) -> Unit,
     val onViewTemplates: (MacroGroup?) -> Unit,
     val onRunGroup: (MacroGroup) -> Unit,
     val onConfigureThreshold: (MacroGroup) -> Unit,
