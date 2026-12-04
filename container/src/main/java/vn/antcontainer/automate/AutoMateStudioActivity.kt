@@ -1215,7 +1215,6 @@ internal fun AutoMateStudioContent(
                     onNavigateToHistory = { navController.navigate(StudioRoute.ExecutionDashboard) },
                     onRunMacro = { macroId -> launchWithAccessibilityAndProjection(macroId) },
                     onNavigateToPublishGroup = offlineToast,
-                    onNavigateToPublishUpdate = offlineToast,
                     onNavigateToTemplates = { groupId ->
                         navController.navigate(StudioRoute.TemplateLibrary(groupId))
                     },

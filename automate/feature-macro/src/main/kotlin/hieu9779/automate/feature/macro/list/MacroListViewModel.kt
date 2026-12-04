@@ -463,27 +463,6 @@ class MacroListViewModel(
         }
     }
 
-    /**
-     * DEBUG: Reset publish state for a group (keeps all macros/templates intact)
-     * Use this when server data is cleaned but local still thinks it's published
-     */
-    fun resetGroupPublishState(groupId: String) {
-        viewModelScope.launch {
-            try {
-                val group = macroGroupRepository.getGroupById(groupId) ?: return@launch
-                val resetGroup = group.copy(
-                    isPublished = false,
-                    publishedId = null,
-                    lastSyncedVersion = 0
-                )
-                macroGroupRepository.updateGroup(resetGroup)
-                Timber.d("Reset publish state for group: ${group.name}")
-            } catch (e: Exception) {
-                Timber.e(e, "Failed to reset group publish state")
-            }
-        }
-    }
-    
     // ===== Threshold Configuration (Imported Groups) =====
     
     /**

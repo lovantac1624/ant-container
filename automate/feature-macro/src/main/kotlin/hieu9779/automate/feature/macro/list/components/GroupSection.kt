@@ -37,10 +37,8 @@ fun GroupHeader(
     onMoveUp: (() -> Unit)? = null,
     onMoveDown: (() -> Unit)? = null,
     onPublish: (() -> Unit)? = null,  // Publish to Gallery (local groups only)
-    onPublishUpdate: (() -> Unit)? = null,  // Publish update (published groups only)
     onViewTemplates: (() -> Unit)? = null,  // View templates for this group
     onRunGroup: (() -> Unit)? = null,  // Run group's main macro (imported groups only)
-    onResetPublishState: (() -> Unit)? = null,  // Debug: Reset publish state
     onConfigureThreshold: (() -> Unit)? = null,  // Configure threshold override (imported groups only)
     onConfigureExtraDelay: (() -> Unit)? = null,  // Configure extra post delay (imported groups only)
     onDeleteImportedGroup: (() -> Unit)? = null,  // Delete imported group
@@ -357,20 +355,6 @@ fun GroupHeader(
                                 }
                             )
                         }
-                        // Publish Update - only for published groups
-                        if (group.isPublished && onPublishUpdate != null) {
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text("Publish Update") },
-                                onClick = {
-                                    showMenu = false
-                                    onPublishUpdate()
-                                },
-                                leadingIcon = {
-                                    Icon(Icons.Default.CloudUpload, contentDescription = null)
-                                }
-                            )
-                        }
                         // Run Group - only for imported groups with main_macro_id
                         if (group.isImported && group.mainMacroId != null && onRunGroup != null) {
                             HorizontalDivider()
@@ -408,29 +392,6 @@ fun GroupHeader(
                                 }
                             )
                         }
-                        // Debug: Reset publish state - only for published local groups
-                        if (group.isPublished && !group.isImported && onResetPublishState != null) {
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { 
-                                    Text(
-                                        "🔧 Reset Publish State",
-                                        color = MaterialTheme.colorScheme.error
-                                    ) 
-                                },
-                                onClick = {
-                                    showMenu = false
-                                    onResetPublishState()
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Default.Refresh,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
-                                }
-                            )
-                        }
                     }
                 }
             }
@@ -452,10 +413,8 @@ fun GroupSection(
     onMoveUp: (() -> Unit)? = null,
     onMoveDown: (() -> Unit)? = null,
     onPublishGroup: (() -> Unit)? = null,  // Publish to Gallery (local groups only)
-    onPublishUpdate: (() -> Unit)? = null,  // Publish update (published groups)
     onViewTemplates: (() -> Unit)? = null,  // View templates for this group
     onRunGroup: (() -> Unit)? = null,  // Run group's main macro (imported groups only)
-    onResetPublishState: (() -> Unit)? = null,  // Debug: Reset publish state
     onConfigureThreshold: (() -> Unit)? = null,  // Configure threshold override (imported groups only)
     onConfigureExtraDelay: (() -> Unit)? = null,  // Configure extra post delay (imported groups only)
     onDeleteImportedGroup: (() -> Unit)? = null,  // Delete imported group
@@ -481,10 +440,8 @@ fun GroupSection(
             onMoveUp = onMoveUp,
             onMoveDown = onMoveDown,
             onPublish = onPublishGroup,
-            onPublishUpdate = onPublishUpdate,
             onViewTemplates = onViewTemplates,
             onRunGroup = onRunGroup,
-            onResetPublishState = onResetPublishState,
             onConfigureThreshold = onConfigureThreshold,
             onConfigureExtraDelay = onConfigureExtraDelay,
             onDeleteImportedGroup = onDeleteImportedGroup

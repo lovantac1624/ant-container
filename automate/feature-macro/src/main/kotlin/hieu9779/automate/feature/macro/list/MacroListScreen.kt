@@ -43,7 +43,6 @@ fun MacroListScreen(
     onNavigateToHistory: () -> Unit,
     onRunMacro: (String) -> Unit,
     onNavigateToPublishGroup: (groupId: String) -> Unit = {},  // Navigate to Publish Group screen
-    onNavigateToPublishUpdate: (groupId: String) -> Unit = {},  // Navigate to Publish Update screen
     onNavigateToTemplates: (groupId: String?) -> Unit = {},  // Navigate to Templates filtered by group
     onNavigateToGroupDetail: (sourceGroupId: String) -> Unit = {},  // Navigate to Gallery GroupDetail for updates
     onRunGroup: (macroId: String, groupThreshold: Float?, sourceScreenWidth: Int?, sourceScreenHeight: Int?, extraPostDelay: Long) -> Unit = { _, _, _, _, _ -> },  // Run imported group's main macro with threshold and extra delay
@@ -76,14 +75,12 @@ fun MacroListScreen(
         onMoveGroupUp = viewModel::moveGroupUp,
         onMoveGroupDown = viewModel::moveGroupDown,
         onPublishGroup = { group -> onNavigateToPublishGroup(group.id) },
-        onPublishUpdate = { group -> onNavigateToPublishUpdate(group.id) },
         onViewTemplates = { group -> onNavigateToTemplates(group?.id) },
         onRunGroup = { group ->
             val effectiveExtraDelay = if (group.extraPostDelayEnabled) group.extraPostDelay else 0L
             timber.log.Timber.d("MacroListScreen: onRunGroup called for group '${group.name}', macroId=${group.mainMacroId}, customThreshold=${group.customThreshold}, sourceScreen=${group.sourceScreenWidth}x${group.sourceScreenHeight}, extraPostDelay=${effectiveExtraDelay}ms")
             group.mainMacroId?.let { onRunGroup(it, group.customThreshold, group.sourceScreenWidth, group.sourceScreenHeight, effectiveExtraDelay) }
         },
-        onResetPublishState = { group -> viewModel.resetGroupPublishState(group.id) },
         onConfigureThreshold = viewModel::showThresholdConfigDialog,
         onConfigureExtraDelay = viewModel::showExtraDelayConfigDialog,
         onNavigateToGroupDetail = onNavigateToGroupDetail,
@@ -306,10 +303,8 @@ private fun MacroListPhoneLayout(
                                 onMoveGroupUp = callbacks.onMoveGroupUp,
                                 onMoveGroupDown = callbacks.onMoveGroupDown,
                                 onPublishGroup = callbacks.onPublishGroup,
-                                onPublishUpdate = callbacks.onPublishUpdate,
                                 onViewTemplates = callbacks.onViewTemplates,
                                 onRunGroup = callbacks.onRunGroup,
-                                onResetPublishState = callbacks.onResetPublishState,
                                 onConfigureThreshold = callbacks.onConfigureThreshold,
                                 onConfigureExtraDelay = callbacks.onConfigureExtraDelay,
                                 onNavigateToGroupDetail = callbacks.onNavigateToGroupDetail,
@@ -342,10 +337,8 @@ private fun MacroListPhoneLayout(
                             onMoveGroupUp = callbacks.onMoveGroupUp,
                             onMoveGroupDown = callbacks.onMoveGroupDown,
                             onPublishGroup = callbacks.onPublishGroup,
-                            onPublishUpdate = callbacks.onPublishUpdate,
                             onViewTemplates = callbacks.onViewTemplates,
                             onRunGroup = callbacks.onRunGroup,
-                            onResetPublishState = callbacks.onResetPublishState,
                             onConfigureThreshold = callbacks.onConfigureThreshold,
                             onConfigureExtraDelay = callbacks.onConfigureExtraDelay,
                             onNavigateToGroupDetail = callbacks.onNavigateToGroupDetail,
@@ -371,10 +364,8 @@ private fun GroupedMacroList(
     onMoveGroupUp: (String) -> Unit,
     onMoveGroupDown: (String) -> Unit,
     onPublishGroup: (hieu9779.automate.core.domain.model.MacroGroup) -> Unit,
-    onPublishUpdate: (hieu9779.automate.core.domain.model.MacroGroup) -> Unit = {},
     onViewTemplates: (hieu9779.automate.core.domain.model.MacroGroup?) -> Unit = {},
     onRunGroup: (hieu9779.automate.core.domain.model.MacroGroup) -> Unit = {},
-    onResetPublishState: (hieu9779.automate.core.domain.model.MacroGroup) -> Unit = {},
     onConfigureThreshold: (hieu9779.automate.core.domain.model.MacroGroup) -> Unit = {},
     onConfigureExtraDelay: (hieu9779.automate.core.domain.model.MacroGroup) -> Unit = {},
     onNavigateToGroupDetail: (sourceGroupId: String) -> Unit = {},
@@ -414,10 +405,8 @@ private fun GroupedMacroList(
                     onMoveUp = { onMoveGroupUp(group.id) },
                     onMoveDown = { onMoveGroupDown(group.id) },
                     onPublishGroup = if (group.canEdit) {{ onPublishGroup(group) }} else null,
-                    onPublishUpdate = if (group.isPublished == true) {{ onPublishUpdate(group) }} else null,
                     onViewTemplates = { onViewTemplates(group) },
                     onRunGroup = if (group.isImported && group.mainMacroId != null) {{ onRunGroup(group) }} else null,
-                    onResetPublishState = if (group.isPublished == true && !group.isImported) {{ onResetPublishState(group) }} else null,
                     onConfigureThreshold = if (group.isImported) {{ onConfigureThreshold(group) }} else null,
                     onConfigureExtraDelay = if (group.isImported) {{ onConfigureExtraDelay(group) }} else null,
                     onDeleteImportedGroup = if (group.isImported) {{ onDeleteImportedGroup(group) }} else null,
@@ -446,7 +435,6 @@ private fun GroupedMacroList(
                     onMoveUp = null,
                     onMoveDown = null,
                     onPublishGroup = null,  // Can't publish Uncategorized group
-                    onPublishUpdate = null,  // Can't publish update on Uncategorized
                     onViewTemplates = { onViewTemplates(null) },  // View uncategorized templates
                     onRunGroup = null,  // Can't run Uncategorized group
                     onMacroClick = { onNavigateToBuilder(it.id) },
@@ -572,7 +560,6 @@ private fun MacroListTabletLayout(
                             onMoveGroupUp = callbacks.onMoveGroupUp,
                             onMoveGroupDown = callbacks.onMoveGroupDown,
                             onPublishGroup = callbacks.onPublishGroup,
-                            onPublishUpdate = callbacks.onPublishUpdate,
                             onViewTemplates = callbacks.onViewTemplates,
                             onRunGroup = callbacks.onRunGroup,
                             onConfigureThreshold = callbacks.onConfigureThreshold,

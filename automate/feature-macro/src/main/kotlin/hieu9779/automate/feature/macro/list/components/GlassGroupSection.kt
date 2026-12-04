@@ -31,9 +31,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Publish
-import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Update
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -85,10 +83,8 @@ fun GlassGroupSection(
     onMoveUp: (() -> Unit)? = null,
     onMoveDown: (() -> Unit)? = null,
     onPublish: (() -> Unit)? = null,
-    onPublishUpdate: (() -> Unit)? = null,
     onViewTemplates: (() -> Unit)? = null,
     onRunGroup: (() -> Unit)? = null,
-    onResetPublishState: (() -> Unit)? = null,
     onConfigureThreshold: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -107,10 +103,8 @@ fun GlassGroupSection(
             onMoveUp = onMoveUp,
             onMoveDown = onMoveDown,
             onPublish = onPublish,
-            onPublishUpdate = onPublishUpdate,
             onViewTemplates = onViewTemplates,
             onRunGroup = onRunGroup,
-            onResetPublishState = onResetPublishState,
             onConfigureThreshold = onConfigureThreshold
         )
         
@@ -153,10 +147,8 @@ fun GlassGroupHeader(
     onMoveUp: (() -> Unit)? = null,
     onMoveDown: (() -> Unit)? = null,
     onPublish: (() -> Unit)? = null,
-    onPublishUpdate: (() -> Unit)? = null,
     onViewTemplates: (() -> Unit)? = null,
     onRunGroup: (() -> Unit)? = null,
-    onResetPublishState: (() -> Unit)? = null,
     onConfigureThreshold: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -278,9 +270,7 @@ fun GlassGroupHeader(
                         onMoveUp = onMoveUp,
                         onMoveDown = onMoveDown,
                         onPublish = onPublish,
-                        onPublishUpdate = onPublishUpdate,
                         onViewTemplates = onViewTemplates,
-                        onResetPublishState = onResetPublishState,
                         onConfigureThreshold = onConfigureThreshold
                     )
                 }
@@ -357,9 +347,7 @@ private fun GroupOptionsMenu(
     onMoveUp: (() -> Unit)?,
     onMoveDown: (() -> Unit)?,
     onPublish: (() -> Unit)?,
-    onPublishUpdate: (() -> Unit)?,
     onViewTemplates: (() -> Unit)?,
-    onResetPublishState: (() -> Unit)? = null,
     onConfigureThreshold: (() -> Unit)? = null
 ) {
     DropdownMenu(
@@ -446,34 +434,6 @@ private fun GroupOptionsMenu(
                 },
                 leadingIcon = {
                     Icon(Icons.Default.Publish, contentDescription = null)
-                }
-            )
-        }
-        
-        // Publish Update (published groups only)
-        if (!group.isImported && group.publishedId != null && onPublishUpdate != null) {
-            DropdownMenuItem(
-                text = { Text("Publish Update") },
-                onClick = {
-                    onDismiss()
-                    onPublishUpdate()
-                },
-                leadingIcon = {
-                    Icon(Icons.Default.Update, contentDescription = null)
-                }
-            )
-        }
-        
-        // DEBUG: Reset Publish State (published groups only)
-        if (!group.isImported && group.publishedId != null && onResetPublishState != null) {
-            DropdownMenuItem(
-                text = { Text("🔧 Reset Publish State") },
-                onClick = {
-                    onDismiss()
-                    onResetPublishState()
-                },
-                leadingIcon = {
-                    Icon(Icons.Default.RestartAlt, contentDescription = null)
                 }
             )
         }
