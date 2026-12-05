@@ -384,7 +384,8 @@ async function refresh() {
   ]);
   if (stats) {
     document.getElementById("admin-stats").hidden = false;
-    document.getElementById("as-revenue-today").textContent = fmtVND(stats.revenueTodayVND ?? 0);
+    document.getElementById("as-revenue-today").textContent = fmtVND(stats.revenueTodayVND ?? 0)
+      + (stats.revenueTodayUSD ? ` + $${((stats.revenueTodayUSD ?? 0) / 100).toFixed(2)}` : "");
     document.getElementById("as-revenue-week").textContent = fmtVND(stats.revenueWeekVND ?? 0);
     document.getElementById("as-revenue-month").textContent = fmtVND(stats.revenueMonthVND ?? 0)
       + (stats.revenueMonthUSD ? ` + $${((stats.revenueMonthUSD ?? 0) / 100).toFixed(2)}` : "");

@@ -30,7 +30,7 @@ func (r *relay) adminStats(w http.ResponseWriter, q *http.Request) {
 	if r.orders != nil {
 		r.orders.mu.Lock()
 		packageSales := map[string]int{}
-		var today, week, month, monthUSD int64
+		var today, week, month, monthUSD, todayUSD int64
 		paidTotal, paidToday := 0, 0
 		for _, order := range r.orders.byID {
 			if order.Status != orderPaid || order.Refunded || order.PaidAt.IsZero() {
@@ -42,6 +42,9 @@ func (r *relay) adminStats(w http.ResponseWriter, q *http.Request) {
 				paidToday++
 			}
 			if order.Gateway == "paypal" {
+				if !order.PaidAt.Before(dayStart) {
+					todayUSD += order.Amount
+				}
 				if !order.PaidAt.Before(monthStart) {
 					monthUSD += order.Amount
 				}
@@ -68,6 +71,7 @@ func (r *relay) adminStats(w http.ResponseWriter, q *http.Request) {
 		stats["revenueWeekVND"] = week
 		stats["revenueMonthVND"] = month
 		stats["revenueMonthUSD"] = monthUSD
+		stats["revenueTodayUSD"] = todayUSD
 		stats["ordersPaidTotal"] = paidTotal
 		stats["ordersPaidToday"] = paidToday
 		stats["topPackage"] = topPackage
