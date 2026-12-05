@@ -7,13 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Rect
-import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -69,8 +65,6 @@ import androidx.navigation.toRoute
 import hieu9779.automate.core.domain.executor.QuickTestMacroStore
 import hieu9779.automate.core.ui.components.navigation.GlassBottomBar
 import hieu9779.automate.core.ui.components.navigation.GlassBottomBarItem
-import hieu9779.automate.core.ui.theme.AutoMateTheme
-import hieu9779.automate.core.ui.theme.ThemeMode
 import hieu9779.automate.feature.execution.history.ExecutionDashboardScreen
 import hieu9779.automate.feature.execution.history.ExecutionHistoryScreen
 import hieu9779.automate.feature.execution.service.AccessibilityHostBridge
@@ -86,106 +80,6 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import vn.antcontainer.LaunchDiagnostics
 import vn.antcontainer.WebControlLiveGate
-
-/**
- * Embedded Compose Studio for creating, managing, and running AutoMate macros and
- * image/OCR templates inside Ant Container (supporting both Virtual Display and Main Display).
- */
-class AutoMateStudioActivity : ComponentActivity() {
-
-    companion object {
-        const val EXTRA_TARGET_REGION_ID = "extra_target_region_id"
-
-        /**
-         * When present (> 0) the Studio session is PINNED to this region:
-         * every Studio operation resolves this region only, the target bar
-         * shows a fixed "Máy N" indicator instead of switchable chips, and
-         * later changes to the global selection do not move this session.
-         */
-        const val EXTRA_PINNED_REGION_ID = "extra_pinned_region_id"
-
-        /**
-         * Opens the Studio pinned to [regionId] — the entry used by a
-         * machine's Virtual Display window (long-press on its 🤖 button) and
-         * by the fullscreen/floating-menu equivalents.
-         */
-        @JvmStatic
-        fun startForRegion(context: Context, regionId: Int) {
-            val intent = Intent(context, AutoMateStudioActivity::class.java).apply {
-                putExtra(EXTRA_TARGET_REGION_ID, regionId)
-                putExtra(EXTRA_PINNED_REGION_ID, regionId)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        }
-    }
-
-    /** Region this activity instance is pinned to, or null for the legacy global Studio. */
-    private val pinnedRegionState = mutableStateOf<Int?>(null)
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        AutoMateHostBridge.initIfMainProcess(application)
-        syncTargetFromIntent(intent)
-        enableEdgeToEdge()
-        setContent {
-            // Same always-dark Studio as the in-window host (see
-            // AutoMateStudioWindow): background #10101C, surfaces #1A1A2E.
-            AutoMateTheme(themeMode = ThemeMode.Dark) {
-                val pinnedRegionId by pinnedRegionState
-                AutoMateStudioContent(
-                    onExitStudio = { finish() },
-                    pinnedRegionId = pinnedRegionId
-                )
-            }
-        }
-    }
-
-    override fun onDestroy() {
-        // The pin belongs to this Studio session: drop it when the session
-        // truly ends so a later unpinned launch (or another app component)
-        // never inherits a stale pin. Config-change recreations keep it.
-        if (isFinishing) {
-            VirtualDisplayTargetManager.setStudioPin(null)
-        }
-        super.onDestroy()
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        syncTargetFromIntent(intent)
-    }
-
-    override fun onResume() {
-        super.onResume()
-        VirtualDisplayTargetManager.refreshActiveRegions(this)
-    }
-
-    private fun syncTargetFromIntent(intent: Intent?) {
-        VirtualDisplayTargetManager.refreshActiveRegions(this)
-        val pinned = intent?.getIntExtra(EXTRA_PINNED_REGION_ID, -1) ?: -1
-        if (pinned > 0) {
-            // Pinned session: install the pin FIRST so every layer resolves
-            // this region even if the global selection moves later; also
-            // select it globally for coherence with legacy observers.
-            pinnedRegionState.value = pinned
-            VirtualDisplayTargetManager.setStudioPin(pinned)
-            VirtualDisplayTargetManager.selectRegion(pinned)
-            return
-        }
-        // Unpinned launch: this session follows the global selection, so any
-        // pin left over from a previous session must go.
-        pinnedRegionState.value = null
-        VirtualDisplayTargetManager.setStudioPin(null)
-        val requested = intent?.getIntExtra(EXTRA_TARGET_REGION_ID, -1) ?: -1
-        if (requested > 0) {
-            VirtualDisplayTargetManager.selectRegion(requested)
-        } else if (VirtualDisplayTargetManager.selectedRegionId.value == null) {
-            VirtualDisplayTargetManager.autoSelectPreferredRegion(this)
-        }
-    }
-}
 
 private sealed interface StudioRoute {
     @Serializable
@@ -457,11 +351,14 @@ private fun MultiInstanceBar(
 }
 
 /**
- * The full Studio UI. Rendered full-screen by [AutoMateStudioActivity],
- * and — with [embedded] = true — inside a machine's Virtual Display
- * window by [AutoMateStudioWindow]. Embedded sessions are always pinned
- * to their window's region and differ from the activity session in these
- * ways: (1) there is no ActivityResultRegistryOwner in the window hosts,
+ * The full Studio UI. Rendered — with [embedded] = true — inside a
+ * machine's Virtual Display window by [AutoMateStudioWindow]; that is
+ * the ONLY host since the full-screen Studio activity on the host
+ * display was removed at the owner's request (2026-12-05). The
+ * [embedded] = false branches remain in this shared composable but no
+ * host composes them anymore. Embedded sessions are always pinned
+ * to their window's region and differ from the legacy activity session
+ * in these ways: (1) there is no ActivityResultRegistryOwner in the window hosts,
  * so the media-projection launcher is not registered (embedded flows
  * always resolve the VD target directly and never need it); (2) Run goes
  * through the legacy [ExecutionOverlayService] — the macro's own native
@@ -473,7 +370,7 @@ private fun MultiInstanceBar(
  * on a successful start so the machine and the floating control are
  * visible; (3) neither the pinned-target bar nor the multi-instance bar
  * is shown — the machine is implicit (this window IS that machine's
- * Studio), assignments and per-region runner controls belong to the
+ * Studio), assignments and per-region runner controls belonged to the
  * activity session, and run controls live on the floating control;
  * (4) the host surface is never moved to back.
  */

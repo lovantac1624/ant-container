@@ -4,7 +4,8 @@ import kotlin.math.roundToInt
 
 /**
  * Pure routing/gating decisions for the Studio's Run flow, split by host:
- * the full-screen [AutoMateStudioActivity] versus the EMBEDDED (in-window)
+ * the legacy full-screen Studio activity (removed 2026-12-05 — the Studio
+ * now exists only in-window) versus the EMBEDDED (in-window)
  * Studio hosted inside one machine's Virtual Display window. Deliberately
  * free of Android dependencies so the rules are JVM-unit-testable;
  * [AutoMateStudioContent] drives its Run behaviour from these functions.

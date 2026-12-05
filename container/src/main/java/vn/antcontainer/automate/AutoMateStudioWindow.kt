@@ -31,8 +31,8 @@ import vn.antcontainer.LaunchDiagnostics
 /**
  * The FULL AutoMate Studio as a floating window INSIDE one machine's
  * Virtual Display area (Joshua's model: "Studio AutoMate toàn bộ nằm
- * trong máy ảo như một nút nổi"). The same Compose content the
- * [AutoMateStudioActivity] renders (macro list/groups, template library,
+ * trong máy ảo như một nút nổi"). The shared Compose content
+ * (macro list/groups, template library,
  * builder, history — see AutoMateStudioContent) is hosted in a
  * [ComposeView] attached into the window's overlay container
  * (vdAutoMateOverlay / rfAutoMateOverlay), sized to fill most of the VD
@@ -89,8 +89,7 @@ import vn.antcontainer.LaunchDiagnostics
  * [studioVdDensity]): the Studio always lays out on the VD's own
  * 360dp-wide logical canvas and scales uniformly as the window is
  * resized / maximized / moved between the windowed and fullscreen
- * hosts. The standalone [AutoMateStudioActivity] is unaffected — it
- * keeps the host density.
+ * hosts.
  *
  * Frame-clock coupling (why [hide] must not always pause the owners):
  * the window's Compose recomposer resolves its lifecycle at the

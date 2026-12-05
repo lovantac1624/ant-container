@@ -306,35 +306,16 @@ final class FloatingMenuView {
             if (activeRegion > 0) {
                 // Tap toggles the on-screen machine's in-window Studio
                 // (the full AutoMate Studio as a floating window inside
-                // that machine, same as the 🤖 header tap); long-press
-                // below remains the route to the pinned Studio activity.
+                // that machine, same as the 🤖 header tap). The Studio
+                // exists ONLY inside a machine's window — the former
+                // routes that launched a full-screen Studio activity on
+                // the host display (no-region tap fallback and the
+                // long-press below) were removed at the owner's request
+                // (2026-12-05), so with no machine on screen this button
+                // simply dismisses the menu.
                 LaunchDiagnostics.record("FloatingMenu AutoMate header -> studio window VD region=" + activeRegion);
                 VirtualDisplayOverlayWindow.toggleAutoMate(activeRegion);
-                return;
             }
-            int preferredRegion = vn.antcontainer.virtualdisplay.VirtualDisplayAutoMateAccess
-                    .getPreferredActiveRegionId();
-            if (preferredRegion > 0) {
-                vn.antcontainer.automate.AutoMateStudioActivity.startForRegion(context, preferredRegion);
-            } else {
-                Intent studioIntent = new Intent(context, vn.antcontainer.automate.AutoMateStudioActivity.class);
-                studioIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                context.startActivity(studioIntent);
-            }
-        });
-
-        // Long-press (the fullscreen surface's route to a per-machine
-        // Studio): pin the Studio to the region currently on screen instead
-        // of the preferred region. With no active region, fall through to
-        // the plain tap behaviour above.
-        b.btnAutoMate.setOnLongClickListener(v -> {
-            int activeRegion = host.getActiveRegion();
-            if (activeRegion <= 0) {
-                return false;
-            }
-            host.dismissMenu(context);
-            VirtualDisplayOverlayWindow.openAutoMateStudio(activeRegion);
-            return true;
         });
 
         styleKeepAliveButton(b.btnKeepAlive, AntKeepAliveService.isKeepAliveEnabled(context));

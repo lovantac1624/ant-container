@@ -671,15 +671,12 @@ public class VirtualDisplayOverlayWindow {
         btnAutoClick.setOnClickListener(v -> toggleAutoClick());
         btnAutoMate = binding.vdBtnAutoMate;
         btnAutoMate.setOnClickListener(v -> toggleAutoMate());
-        // A plain tap toggles the FULL AutoMate Studio as a floating
-        // window INSIDE this machine's VD area (pinned to this region);
-        // long-press opens the Studio ACTIVITY pinned to this region
-        // (full-screen fallback path).
-        btnAutoMate.setOnLongClickListener(v -> {
-            openAutoMateStudio();
-            return true;
-        });
-        btnAutoMate.setTooltipText("Chạm: mở Studio AutoMate trong máy này · Nhấn giữ: mở Studio toàn màn hình");
+        // A tap toggles the FULL AutoMate Studio as a floating window
+        // INSIDE this machine's VD area (pinned to this region). The
+        // Studio exists only inside a machine's window — the former
+        // long-press route to a full-screen Studio activity on the
+        // host display was removed at the owner's request (2026-12-05).
+        btnAutoMate.setTooltipText("Chạm: mở Studio AutoMate trong máy này");
         btnXepGach = binding.vdBtnXepGach;
         btnXepGach.setOnClickListener(v -> toggleXepGach());
         binding.vdBtnMinimize.setOnClickListener(v -> doMinimize());
@@ -1264,36 +1261,6 @@ public class VirtualDisplayOverlayWindow {
         if (autoMateController != null) {
             autoMateController.toggleStudioWindow();
         }
-    }
-
-    private void openAutoMateStudio() {
-        if (autoMateController != null) {
-            autoMateController.openStudio();
-        }
-    }
-
-    /**
-     * Opens the AutoMate Studio pinned to {@code regionId} — the fullscreen
-     * activity answers when it is the active surface for the region,
-     * otherwise the region's windowed overlay does (mirrors toggleAutoMate).
-     */
-    public static void openAutoMateStudio(int regionId) {
-        LaunchDiagnostics.record("VirtualDisplayOverlayWindow.openAutoMateStudio: region=" + regionId);
-        new Handler(Looper.getMainLooper()).post(() -> {
-            if (RegionFullscreenActivity.isRunning(regionId)) {
-                RegionFullscreenActivity.openAutoMateStudio(regionId);
-                return;
-            }
-            VirtualDisplayOverlayWindow win = sActiveWindows.get(regionId);
-            if (win != null) {
-                if (win.windowState.isMinimized) {
-                    win.doRestore();
-                }
-                win.openAutoMateStudio();
-            } else {
-                LaunchDiagnostics.record("openAutoMateStudio ignored: no active window for region=" + regionId);
-            }
-        });
     }
 
     private void toggleXepGach() {

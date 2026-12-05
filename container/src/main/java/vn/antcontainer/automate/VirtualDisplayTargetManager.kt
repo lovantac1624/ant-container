@@ -36,13 +36,13 @@ object VirtualDisplayTargetManager {
     val selectedRegionId: StateFlow<Int?> = _selectedRegionId.asStateFlow()
 
     /**
-     * Region a pinned AutoMate Studio session is hard-bound to (see
-     * AutoMateStudioActivity's pinned launch). While a pin is installed it
+     * Region a pinned AutoMate Studio session is hard-bound to (the
+     * in-window Studio installs it for its machine). While a pin is installed it
      * outranks the global [selectedRegionId] for every Studio/legacy
      * resolution: changing the global selection afterwards (another window,
      * another Studio launch) must NOT move the pinned Studio. Per-execution
      * [RegionBinding]s (multi-instance runs) still outrank the pin.
-     * Volatile: written by the Studio activity, read from engine/overlay
+     * Volatile: written by the Studio window, read from engine/overlay
      * threads.
      */
     @Volatile

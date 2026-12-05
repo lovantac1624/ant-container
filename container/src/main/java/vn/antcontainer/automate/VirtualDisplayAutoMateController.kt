@@ -242,16 +242,6 @@ class VirtualDisplayAutoMateController @JvmOverloads constructor(
         }
     }
 
-    /**
-     * Opens the AutoMate Studio ACTIVITY pinned to this window's region
-     * (long-press on the header button): the fallback full-screen path,
-     * kept alongside the in-window Studio.
-     */
-    fun openStudio() {
-        LaunchDiagnostics.record("AutoMateVD openStudio pinned: region=$regionId")
-        AutoMateStudioActivity.startForRegion(context, regionId)
-    }
-
     /** The hosting window hands over the overlay container the Studio lives in. */
     fun setPanelContainer(container: FrameLayout?) {
         if (panelContainer !== container) {
