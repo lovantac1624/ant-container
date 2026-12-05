@@ -191,7 +191,24 @@ header {
   background: rgba(18, 22, 32, .85);
   -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
   width: fit-content; max-width: 100%;
+  flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
 }
+.tabs::-webkit-scrollbar { display: none; }
+.tab { white-space: nowrap; flex-shrink: 0; }
+/* On narrow screens the header title wraps to two lines, so a
+   fixed sticky offset for the tabs can no longer match its real
+   height and the two bars overlap the content (seen on the
+   owner's phone). The header scrolls away instead and the tab bar
+   sticks to the top on its own. */
+@media (max-width: 720px) {
+  header { position: static; }
+  .tabs { top: .6rem; width: 100%; }
+}
+/* Region tiles as EzyCloudX-style list rows: label, badge and
+   actions on one line, wrapping only when space runs out. */
+.region-tile { flex-direction: row; align-items: center; flex-wrap: wrap; column-gap: 10px; }
+.region-tile-name { flex: 1 1 auto; min-width: 0; }
+.region-tile-actions { margin-left: auto; }
 tbody tr:nth-child(even) { background: rgba(255, 255, 255, .02); }
 .region-tile-state {
   align-self: flex-start; padding: .22rem .6rem; border-radius: 999px;

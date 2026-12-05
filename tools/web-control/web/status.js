@@ -36,7 +36,7 @@ document.getElementById("buy-close").addEventListener("click", () => { buyModal.
 buyModal.addEventListener("click", (event) => { if (event.target === buyModal) buyModal.hidden = true; });
 document.addEventListener("keydown", (event) => { if (event.key === "Escape") buyModal.hidden = true; });
 
-const STATE_LABEL = { free: t("Đang trống — thuê là chơi ngay"), busy: t("Đang có người chơi"), rented: t("Đã có người thuê"), off: t("Đang tắt — mua key vẫn mở từ xa được") };
+const STATE_LABEL = { free: t("Đang trống"), busy: t("Đang có người chơi"), rented: t("Đã có người thuê"), off: t("Đang tắt") };
 
 // Buy-modal choices: with online payment configured, the packages
 // are the tappable chips; otherwise each free-text price line is.
@@ -347,12 +347,37 @@ if (resumeOrder) {
   showOrder(resumeOrder);
 }
 
-// machineName labels one machine for shoppers: its reported name and
-// region number, plus the host device when it is not the main one —
-// region numbers repeat across devices in a multi-host shop.
-function machineName(region) {
-  const base = region.name ? t("{0} · Máy {1}", region.name, region.region) : t("Máy {0}", region.region);
+// Machine cards follow the EzyCloudX history-list shape: an icon
+// tile, the machine's own name over a meta line (region number and
+// host device — region numbers repeat across devices in a
+// multi-host shop), and the state badge on the right.
+function machineMeta(region) {
+  const base = t("Máy {0}", region.region);
   return region.host && region.host !== "main" ? `${base} · ${region.host}` : base;
+}
+
+const MACHINE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
+
+function machineItem(stateKey, region, stateLabel) {
+  const item = document.createElement("li");
+  item.dataset.state = stateKey;
+  const icon = document.createElement("span");
+  icon.className = "machine-icon";
+  icon.innerHTML = MACHINE_ICON;
+  const main = document.createElement("span");
+  main.className = "machine-main";
+  const name = document.createElement("span");
+  name.className = "machine-name";
+  name.textContent = region.name || t("Máy {0}", region.region);
+  const meta = document.createElement("span");
+  meta.className = "machine-meta";
+  meta.textContent = machineMeta(region);
+  main.append(name, meta);
+  const state = document.createElement("span");
+  state.className = "machine-state";
+  state.textContent = stateLabel;
+  item.append(icon, main, state);
+  return item;
 }
 
 // updateStats fills the hero stat cards from the same /api/status
@@ -398,21 +423,7 @@ async function refresh() {
     machinesList.replaceChildren();
     machinesEmpty.hidden = (data.regions ?? []).length > 0;
     for (const region of data.regions ?? []) {
-      const item = document.createElement("li");
-      item.dataset.state = region.state;
-      const dot = document.createElement("span");
-      dot.className = "dot";
-      dot.dataset.state = region.state;
-      const text = document.createElement("span");
-      const name = document.createElement("span");
-      name.className = "machine-name";
-      name.textContent = machineName(region);
-      const state = document.createElement("span");
-      state.className = "machine-state";
-      state.textContent = STATE_LABEL[region.state] ?? region.state;
-      text.append(name, state);
-      item.append(dot, text);
-      machinesList.append(item);
+      machinesList.append(machineItem(region.state, region, STATE_LABEL[region.state] ?? region.state));
     }
     updateStats(data, shop);
     renderBuyChoices(shop);
@@ -506,23 +517,11 @@ keyForm.addEventListener("submit", async (event) => {
     }
     const list = document.createElement("ul");
     for (const region of data.regions ?? []) {
-      const item = document.createElement("li");
-      item.dataset.state = !region.live ? "off" : (region.busy ? "busy" : "free");
-      const dot = document.createElement("span");
-      dot.className = "dot";
-      dot.dataset.state = item.dataset.state;
-      const text = document.createElement("span");
-      const name = document.createElement("span");
-      name.className = "machine-name";
-      name.textContent = machineName(region);
-      const state = document.createElement("span");
-      state.className = "machine-state";
-      state.textContent = !region.live
-        ? ((region.hostOnline ?? data.hostOnline) ? t("Đang tắt — mở từ xa được khi vào chơi") : t("Đang tắt"))
+      const stateKey = !region.live ? "off" : (region.busy ? "busy" : "free");
+      const label = !region.live
+        ? ((region.hostOnline ?? data.hostOnline) ? t("Đang tắt — mở từ xa được") : t("Đang tắt"))
         : (region.busy ? t("Đang có người chơi") : t("Đang trống — vào chơi ngay"));
-      text.append(name, state);
-      item.append(dot, text);
-      list.append(item);
+      list.append(machineItem(stateKey, region, label));
     }
     keyResult.append(list);
     const play = document.createElement("p");

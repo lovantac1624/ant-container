@@ -247,16 +247,30 @@ header .muted { font-size: clamp(1rem, 1.6vw, 1.12rem); max-width: 56ch; }
 .card h2 { display: flex; align-items: center; gap: .55rem; }
 .card h2::before { content: ""; width: .5rem; height: 1.05rem; border-radius: 3px; background: linear-gradient(180deg, var(--accent), var(--accent-2)); flex-shrink: 0; }
 
-.machines li, .key-result li { flex-direction: column; gap: .45rem; padding: .9rem 1rem; }
-.machines .dot, .key-result .dot { position: absolute; opacity: 0; }
-.machines li, .key-result li { position: relative; }
-.machine-name { font-size: 1rem; }
+/* Machine cards in the EzyCloudX history-list shape: icon tile on
+   the left, name over a meta line, state badge on the right. */
+.machines { grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); }
+.machines li, .key-result li { flex-direction: row; align-items: center; gap: .8rem; padding: .85rem 1rem; position: relative; }
+.machine-icon {
+  width: 2.6rem; height: 2.6rem; border-radius: 12px; flex-shrink: 0;
+  display: grid; place-items: center;
+  background: rgba(125, 216, 240, .09); border: 1px solid rgba(125, 216, 240, .2); color: #7dd8f0;
+}
+.machine-icon svg { width: 1.35rem; height: 1.35rem; }
+.machine-main { flex: 1; min-width: 0; }
+.machine-name { font-size: 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.machine-meta { display: block; color: var(--muted); font-size: .82rem; margin-top: .1rem; }
+li[data-state="free"] .machine-icon { background: rgba(169, 233, 120, .1); border-color: rgba(169, 233, 120, .3); color: var(--accent); }
+li[data-state="rented"] .machine-icon { background: rgba(238, 201, 95, .09); border-color: rgba(238, 201, 95, .28); color: var(--warn); }
+li[data-state="busy"] .machine-icon { background: rgba(255, 157, 138, .08); border-color: rgba(255, 157, 138, .26); color: var(--danger); }
+.key-result ul { grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); }
 .machine-state {
-  display: inline-flex; align-items: center; gap: .4rem; margin-top: .4rem;
+  display: inline-flex; align-items: center; gap: .4rem; flex-shrink: 1; min-width: 0;
   font-size: .78rem; font-weight: 700; letter-spacing: .02em;
   padding: .28rem .65rem; border-radius: 999px;
   background: rgba(120, 128, 149, .14); color: var(--muted);
   border: 1px solid rgba(148, 163, 190, .22);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .machine-state::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: #788095; flex-shrink: 0; }
 li[data-state="free"] { border-color: rgba(169, 233, 120, .35); }
@@ -290,3 +304,8 @@ li[data-state="rented"] .machine-state::before { background: var(--warn); }
   display: grid; place-items: center;
 }
 #shop-machines .chip { border-radius: 999px; }
+@media (max-width: 480px) {
+  .machine-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .machine-state { font-size: .72rem; padding: .22rem .55rem; }
+  .machine-icon { width: 2.3rem; height: 2.3rem; border-radius: 10px; }
+}
