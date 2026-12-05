@@ -20,6 +20,7 @@ import android.os.IInterface;
 import android.os.Looper;
 import android.os.Message;
 import android.os.RemoteException;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.util.HashSet;
@@ -56,6 +57,29 @@ public class ActivityStack {
     private final Map<Integer, TaskRecord> mTasks = new LinkedHashMap<>();
     private final Set<ActivityRecord> mLaunchingActivities = new HashSet<>();
     private volatile int mActiveVirtualDisplayId = -1;
+
+    /**
+     * Route stamps placed on a guest target intent when the VirtualDisplay new-task
+     * route dispatches it. If the trampoline-delivered proxy stub is instantiated raw
+     * instead of being converted in place, ProxyActivity's fallback re-dispatches the
+     * target intent — the stamp lets the engine recognise that re-dispatch as an
+     * already-routed launch and keep it out of the broadcast/trampoline route.
+     */
+    static final String EXTRA_VD_ROUTE_STATE = "vn.antcontainer.vd_route_state";
+    static final String EXTRA_VD_ROUTE_DISPLAY = "vn.antcontainer.vd_route_display";
+    static final int VD_ROUTE_STATE_BROADCAST = 1;
+    static final int VD_ROUTE_STATE_REDELIVERED = 2;
+
+    private final VirtualDisplayLaunchGuard mVdLaunchGuard = new VirtualDisplayLaunchGuard(
+            VirtualDisplayLaunchGuard.DEFAULT_WINDOW_MS, SystemClock::elapsedRealtime);
+
+    private static String vdComponentKey(ActivityInfo activityInfo) {
+        return activityInfo.packageName + "/" + activityInfo.name;
+    }
+
+    private static String vdComponentKey(ComponentName component) {
+        return component.getPackageName() + "/" + component.getClassName();
+    }
 
     public static final int LAUNCH_TIME_OUT = 0;
     private final Handler mHandler = new Handler(Looper.getMainLooper()) {
@@ -174,6 +198,31 @@ public class ActivityStack {
                 FreeformLaunchCompat.restoreRegionWindows(mAms,
                         taskRecord == null ? -1 : taskRecord.id);
             }
+        }
+        // A trampoline-consumed shadow whose proxy stub was instantiated raw makes
+        // ProxyActivity re-dispatch its target intent from the guest process. That
+        // re-dispatch is sourceless (the stub was never registered, so there is no
+        // source record and no task) and its NEW_TASK flag would route it straight
+        // back into the VirtualDisplay broadcast/trampoline route, looping forever
+        // without ever creating the real activity. Recognise the route stamp and
+        // deliver a fresh shadow directly to the calling guest process instead —
+        // the stock in-guest delivery — so the launch gets its normal conversion
+        // path. Established task flows (sourceRecord != null) are untouched.
+        if (intent.getIntExtra(EXTRA_VD_ROUTE_STATE, 0) == VD_ROUTE_STATE_BROADCAST
+                && sourceRecord == null && !hostDirectLaunch) {
+            int vdRouteDisplay = intent.getIntExtra(EXTRA_VD_ROUTE_DISPLAY, -1);
+            ProcessRecord vdCallerProcess =
+                    BProcessManagerService.get().findProcessByPid(Binder.getCallingPid());
+            if (vdCallerProcess != null && vdCallerProcess.appThread != null
+                    && activityInfo.packageName.equals(vdCallerProcess.getPackageName())
+                    && vdRouteDisplay > 0 && isDisplayAlive(vdRouteDisplay)) {
+                return redeliverVirtualDisplayFallbackLocked(userId, intent, resolvedType,
+                        rawResultTo, resultWho, requestCode, flags, vdCallerProcess,
+                        activityInfo, launchModeFlags, callingPackage, vdRouteDisplay);
+            }
+            // Caller gone, foreign process, or the display died: fall through to the
+            // normal routing; the in-flight guard in the new-task VD branch still
+            // prevents a second broadcast while the first dispatch is in flight.
         }
         if (taskRecord == null || taskRecord.needNewTask()) {
             ProcessRecord callerProcess = (sourceRecord == null)
@@ -382,6 +431,44 @@ public class ActivityStack {
         return realStartActivityLocked(callerProcess.appThread, shadow, resolvedType, rawResultTo, resultWho, requestCode, flags, options);
     }
 
+    /**
+     * Second (and final) delivery attempt for a VirtualDisplay-routed launch whose
+     * trampoline-delivered stub fell back to re-dispatching its target intent.
+     * Instead of broadcasting again, a fresh shadow is delivered straight to the
+     * calling guest process with the launch display pinned, mirroring the caller-task
+     * delivery (raw resultTo is preserved). The target is stamped REDELIVERED before
+     * the shadow is built — the shadow's stub record references this same intent
+     * object — so if this delivery also falls back, the next re-dispatch no longer
+     * qualifies for redelivery and the in-flight guard arbitrates it instead.
+     */
+    private int redeliverVirtualDisplayFallbackLocked(int userId, Intent intent, String resolvedType,
+                                                      IBinder rawResultTo, String resultWho, int requestCode, int flags,
+                                                      ProcessRecord callerProcess, ActivityInfo activityInfo,
+                                                      int launchMode, String callingPackage, int displayId) {
+        intent.putExtra(EXTRA_VD_ROUTE_STATE, VD_ROUTE_STATE_REDELIVERED);
+        intent.putExtra(EXTRA_VD_ROUTE_DISPLAY, displayId);
+        ActivityRecord record = newActivityRecord(intent, activityInfo, rawResultTo, userId, requestCode, resultWho, callingPackage);
+        Intent shadow = startActivityProcess(userId, intent, activityInfo, record);
+        shadow.setAction(UUID.randomUUID().toString());
+        shadow.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        shadow.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+        shadow.addFlags(launchMode);
+        shadow.putExtra("extra_virtual_display", true);
+        Bundle options;
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            options = android.app.ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle();
+        } else {
+            options = new Bundle();
+            options.putInt("android.activity.launchDisplayId", displayId);
+        }
+        options.putBoolean("vn.antcontainer.virtualDisplay", true);
+        options.putInt("vn.antcontainer.launchDisplayId", displayId);
+        mVdLaunchGuard.markInFlight(userId, vdComponentKey(activityInfo), displayId);
+        Slog.i(TAG, "VirtualDisplay trampoline fallback redelivered directly: region=" + userId
+                + "; display=" + displayId + "; target=" + activityInfo.name);
+        return realStartActivityLocked(callerProcess.appThread, shadow, resolvedType, rawResultTo, resultWho, requestCode, flags, options);
+    }
+
     private int startActivityInNewTaskLocked(int userId, Intent intent, ActivityInfo
             activityInfo, IBinder resultTo, int launchMode, int requestCode, String resultWho, String callingPackage, Bundle windowOptions, boolean hostDirectLaunch) {
         ActivityRecord record = newActivityRecord(intent, activityInfo, resultTo, userId, requestCode, resultWho, callingPackage);
@@ -432,6 +519,24 @@ public class ActivityStack {
         }
 
         if (isVirtualDisplay) {
+            // One dispatch per (region, target, display) at a time: while a VD
+            // launch is in flight, an identical re-dispatch (classically the raw
+            // proxy stub's fallback re-starting its target) is absorbed instead of
+            // producing another broadcast/trampoline cycle. The guard clears when
+            // the target activity is created or destroyed, or when its window
+            // expires, so a genuine relaunch after completion or failure still
+            // goes through.
+            if (!mVdLaunchGuard.tryMarkInFlight(userId, vdComponentKey(activityInfo), resolvedVdId)) {
+                Slog.i(TAG, "VirtualDisplay launch re-entry suppressed: region=" + userId
+                        + "; display=" + resolvedVdId + "; target=" + activityInfo.name);
+                return 0;
+            }
+            // Stamp the target intent (the shadow's stub record references this
+            // same intent object, and the broadcast parcels it after this point)
+            // so the guest-side fallback re-dispatch, if any, is recognised as
+            // already routed and kept out of this broadcast route.
+            intent.putExtra(EXTRA_VD_ROUTE_STATE, VD_ROUTE_STATE_BROADCAST);
+            intent.putExtra(EXTRA_VD_ROUTE_DISPLAY, resolvedVdId);
             shadow.putExtra("extra_virtual_display", true);
             int displayId = resolvedVdId;
             int vpid = -1;
@@ -644,6 +749,11 @@ public class ActivityStack {
             record.processRecord = processRecord;
             record.task = taskRecord;
             taskRecord.addTopActivity(record);
+            if (record.component != null) {
+                // The VD launch chain completed: release the in-flight guard so a
+                // later launch of the same activity is treated as a fresh launch.
+                mVdLaunchGuard.onActivitySettled(record.userId, vdComponentKey(record.component));
+            }
             Log.d(TAG, "onActivityCreated : " + record.component.toString());
         }
     }
@@ -669,6 +779,9 @@ public class ActivityStack {
                 return;
             }
             activityRecord.finished = true;
+            if (activityRecord.component != null) {
+                mVdLaunchGuard.onActivitySettled(activityRecord.userId, vdComponentKey(activityRecord.component));
+            }
             Log.d(TAG, "onActivityDestroyed : " + activityRecord.component.toString());
             activityRecord.task.removeActivity(activityRecord);
         }
@@ -682,6 +795,9 @@ public class ActivityStack {
                 return;
             }
             activityRecord.finished = true;
+            if (activityRecord.component != null) {
+                mVdLaunchGuard.onActivitySettled(activityRecord.userId, vdComponentKey(activityRecord.component));
+            }
             Log.d(TAG, "onFinishActivity : " + activityRecord.component.toString());
         }
     }
