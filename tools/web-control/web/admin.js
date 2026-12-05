@@ -312,9 +312,23 @@ async function refreshRegions() {
       currentHost = host;
       const header = document.createElement("div");
       header.className = "region-host-header";
-      header.textContent = host === "main"
+      const headerLabel = document.createElement("span");
+      headerLabel.textContent = host === "main"
         ? `Máy chủ chính ${hostOnline.get(host) ? "· đang kết nối" : "· mất kết nối"}`
         : `Máy chủ ${host} ${hostOnline.get(host) ? "· đang kết nối" : "· mất kết nối"}`;
+      header.append(headerLabel);
+      // A host that is not polling is a candidate for cleanup: it is
+      // usually a renamed device's old identity. The server refuses
+      // while anything of value still points at its machines, and
+      // says why — that refusal is surfaced verbatim.
+      if (!hostOnline.get(host)) {
+        const deleteButton = document.createElement("button");
+        deleteButton.type = "button";
+        deleteButton.className = "danger";
+        deleteButton.textContent = "Xóa máy chủ";
+        deleteButton.addEventListener("click", () => deleteHost(host, deleteButton));
+        header.append(deleteButton);
+      }
       regionsList.append(header);
     }
     const online = hostOnline.get(host) ?? regionsData.hostOnline;
@@ -487,6 +501,25 @@ async function refresh() {
     const focusedRow = keysBody.querySelector(`tr[data-key-id="${extendFocusId}"]`);
     const focusedInput = focusedRow ? focusedRow.querySelector("input[type=number]") : null;
     if (focusedInput) focusedInput.focus();
+  }
+}
+
+// deleteHost removes one offline host device from the shop entirely
+// (the cleanup for a renamed device's old identity). The server
+// refuses while the host is online, a live key still holds its
+// machines, a wipe is pending or a buyer session is live — and the
+// refusal text is shown verbatim so the operator knows what to fix.
+async function deleteHost(host, button) {
+  const label = host === "main" ? "máy chủ chính" : `máy chủ ${host}`;
+  if (!confirm(`Xóa hẳn ${label}? Mọi máy và mã phòng của thiết bị này biến mất khỏi shop, không khôi phục được. Chỉ xóa được khi thiết bị đang mất kết nối và không máy nào còn gắn key còn hiệu lực.`)) return;
+  button.disabled = true;
+  try {
+    await api(`/api/admin/hosts/${encodeURIComponent(host)}/delete`, { method: "POST", body: "{}" });
+    await refreshRegions();
+  } catch (error) {
+    alert(error.message || "Không xóa được máy chủ.");
+    button.disabled = false;
+    refreshRegions().catch(() => {});
   }
 }
 

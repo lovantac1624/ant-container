@@ -181,9 +181,13 @@ func (r *relay) hostStale() bool {
 
 // hostIDs returns every host the relay has state for: hosts that have
 // polled plus hosts named by the region registry, sorted with the
-// default host first. Used by the boards to group machines.
+// default host first. Used by the boards to group machines. A host
+// with neither link state nor registry entries is not listed — not
+// even the default host — which is what lets the operator delete a
+// stale host (a renamed device's old identity) and have it stay gone
+// across restarts: deletion removes both kinds of state.
 func (r *relay) hostIDs() []string {
-	seen := map[string]bool{defaultHostID: true}
+	seen := map[string]bool{}
 	r.hostMu.Lock()
 	for id := range r.hosts {
 		seen[id] = true

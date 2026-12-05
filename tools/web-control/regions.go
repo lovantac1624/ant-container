@@ -88,6 +88,45 @@ func (g *regionRegistry) saveLocked() {
 	}
 }
 
+// hostMachines lists the machines of one host that have registry
+// entries, in presentation order.
+func (g *regionRegistry) hostMachines(host string) []machineID {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	machines := []machineID{}
+	for machine := range g.byMachine {
+		if machine.Host == host {
+			machines = append(machines, machine)
+		}
+	}
+	sortMachines(machines)
+	return machines
+}
+
+// removeHost deletes every registry entry belonging to host and
+// persists, returning the removed entries. Other hosts' entries are
+// untouched — and stay in their stored shape (a default-host entry
+// keeps its elided host field), so the file only loses the removed
+// host's lines.
+func (g *regionRegistry) removeHost(host string) []regionCode {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	removed := []regionCode{}
+	for machine, entry := range g.byMachine {
+		if machine.Host == host {
+			removed = append(removed, *entry)
+			delete(g.byMachine, machine)
+		}
+	}
+	if len(removed) > 0 {
+		sort.Slice(removed, func(i, j int) bool {
+			return machineLess(removed[i].machine(), removed[j].machine())
+		})
+		g.saveLocked()
+	}
+	return removed
+}
+
 // codeFor returns the machine's stable code, generating and persisting
 // one on first use. A non-empty name refreshes the stored display name.
 func (g *regionRegistry) codeFor(machine machineID, name string) (string, error) {

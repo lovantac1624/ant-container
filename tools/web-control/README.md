@@ -71,6 +71,8 @@ Thiết bị chưa đặt mã (app cũ, hoặc để trống) thuộc về máy 
 
 Lưu ý vận hành: **mỗi thiết bị phải có một mã khác nhau**. Hai thiết bị trùng mã sẽ tranh nhau đúng như một thiết bị xuất hiện hai lần (danh sách máy nhảy qua lại, lệnh mở máy đi nhầm thiết bị). Đổi mã trên một thiết bị đang có khách chơi sẽ làm các phiên của thiết bị đó mất hiệu lực sau ít phút — hãy đổi khi máy trống.
 
+Đổi mã để lại "bóng" của mã cũ trên máy chủ (danh sách máy và mã phòng của lần báo cáo cuối). Dọn bóng bằng nút **Xóa máy chủ** trên tiêu đề nhóm của thiết bị đó ở trang /admin (chỉ hiện khi thiết bị đang mất kết nối), hoặc `POST /api/admin/hosts/{mã}/delete`. Máy chủ chỉ cho xóa khi thiết bị đang mất kết nối, không key còn hiệu lực nào gắn vào máy của nó, không có wipe bàn giao đang chờ và không có phiên khách đang chạy — bị chặn ở đâu, máy chủ trả rõ lý do đó. Xóa là vĩnh viễn: thiết bị dùng lại mã cũ về sau sẽ nhận mã phòng mới.
+
 ## Kiểm thử máy chủ
 
 ```sh
