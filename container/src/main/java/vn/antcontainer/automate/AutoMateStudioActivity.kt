@@ -65,6 +65,7 @@ import androidx.navigation.toRoute
 import hieu9779.automate.core.domain.executor.QuickTestMacroStore
 import hieu9779.automate.core.ui.components.navigation.GlassBottomBar
 import hieu9779.automate.core.ui.components.navigation.GlassBottomBarItem
+import hieu9779.automate.core.ui.components.navigation.LocalTopBarEndInset
 import hieu9779.automate.feature.execution.history.ExecutionDashboardScreen
 import hieu9779.automate.feature.execution.history.ExecutionHistoryScreen
 import hieu9779.automate.feature.execution.service.AccessibilityHostBridge
@@ -1018,7 +1019,14 @@ internal fun AutoMateStudioContent(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 2.dp),
+                                .padding(horizontal = 12.dp, vertical = 2.dp)
+                                // This row is the window's topmost row
+                                // on main tabs: keep its label clear of
+                                // the host window's ✕ close chip, which
+                                // shares the top-right corner (the chip
+                                // reservation every Studio top bar
+                                // honours — see LocalTopBarEndInset).
+                                .padding(end = LocalTopBarEndInset.current),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             TextButton(onClick = {

@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import hieu9779.automate.core.domain.model.Macro
+import hieu9779.automate.core.ui.components.navigation.LocalTopBarEndInset
 import hieu9779.automate.feature.overlay.builder.components.BuilderTab
 import hieu9779.automate.feature.overlay.builder.screens.BuilderScreenRouter
 import org.koin.androidx.compose.koinViewModel
@@ -142,6 +143,15 @@ fun FullScreenBuilderScreen(
                             )
                         }
                     }
+
+                    // Host-window close-chip reservation: a host that
+                    // floats its own affordance over this row's
+                    // top-right corner (the in-VD Studio window's ✕
+                    // chip, which shares this row) reserves its
+                    // footprint via LocalTopBarEndInset so Play/Stop
+                    // above never sits under it. Zero in hosts
+                    // without such an affordance.
+                    Spacer(Modifier.width(LocalTopBarEndInset.current))
                 }
             )
         }

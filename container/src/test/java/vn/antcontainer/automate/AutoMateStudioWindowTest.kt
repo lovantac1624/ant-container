@@ -1,5 +1,7 @@
 package vn.antcontainer.automate
 
+import androidx.compose.ui.unit.dp
+import hieu9779.automate.core.ui.theme.Dimens
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -40,16 +42,50 @@ class AutoMateStudioWindowTest {
     }
 
     @Test
-    fun closeChipBand_coversChipFootprintWithGapBelow() {
-        // The band must clear the chip's full footprint (top margin +
-        // size) so no Studio content — in particular the Builder top
-        // bar's rightmost Play All / Stop Test action — can ever sit
-        // under the chip, and still leave a gap below the chip.
-        val chipBottom = AutoMateStudioWindow.CLOSE_CHIP_MARGIN_DP +
+    fun closeChipTopMargin_centresChipOnTheTopBarRow() {
+        // The chip sits ON the top-bar row (owner request 2026-12-05:
+        // the ✕ on the same row as the Play button, not in a band
+        // above it): its top margin must centre it on the row, i.e.
+        // the chip's centre lands exactly on the row's centre.
+        val topMargin = AutoMateStudioWindow.closeChipTopMarginDp()
+        assertEquals(
+            (AutoMateStudioWindow.STUDIO_TOP_BAR_HEIGHT_DP -
+                AutoMateStudioWindow.CLOSE_CHIP_SIZE_DP) / 2,
+            topMargin
+        )
+        assertEquals(
+            AutoMateStudioWindow.STUDIO_TOP_BAR_HEIGHT_DP / 2,
+            topMargin + AutoMateStudioWindow.CLOSE_CHIP_SIZE_DP / 2
+        )
+    }
+
+    @Test
+    fun closeChipEndInset_clearsChipFootprintPlusOneMarginGap() {
+        // The top bars reserve this inset at the end of their actions
+        // (LocalTopBarEndInset): it must cover the chip's whole
+        // footprint measured from the window's right edge (end
+        // margin + size) and still leave one margin of gap before
+        // the chip's left edge, so the last action — e.g. the
+        // Builder's Play All — ends clear of the chip.
+        val chipLeftEdgeFromRight = AutoMateStudioWindow.CLOSE_CHIP_MARGIN_DP +
             AutoMateStudioWindow.CLOSE_CHIP_SIZE_DP
         assertEquals(
-            chipBottom + AutoMateStudioWindow.CLOSE_CHIP_MARGIN_DP,
-            AutoMateStudioWindow.closeChipBandHeightDp()
+            chipLeftEdgeFromRight + AutoMateStudioWindow.CLOSE_CHIP_MARGIN_DP,
+            AutoMateStudioWindow.closeChipEndInsetDp()
+        )
+    }
+
+    @Test
+    fun studioTopBarHeight_matchesSharedGlassTopBarHeight() {
+        // STUDIO_TOP_BAR_HEIGHT_DP must stay in lockstep with the
+        // GlassTopBar row height the macro list / template library /
+        // history screens use (Dimens.Component.topBarHeight); the
+        // Builder's material3 TopAppBar defaults to the same 64dp,
+        // which is what lets one constant align the chip with both
+        // bars.
+        assertEquals(
+            Dimens.Component.topBarHeight,
+            AutoMateStudioWindow.STUDIO_TOP_BAR_HEIGHT_DP.dp
         )
     }
 

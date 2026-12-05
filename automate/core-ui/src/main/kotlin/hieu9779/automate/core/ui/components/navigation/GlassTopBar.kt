@@ -177,8 +177,13 @@ fun GlassTopBar(
                 }
             }
             
-            // Actions
+            // Actions — padded at the end by the host's top-bar end
+            // inset (LocalTopBarEndInset): a host that floats its own
+            // affordance over the top-right corner of this row (the
+            // in-VD Studio window's ✕ close chip) reserves that
+            // footprint here so the last action never sits under it.
             Row(
+                modifier = Modifier.padding(end = LocalTopBarEndInset.current),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
                 content = actions

@@ -18,10 +18,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import hieu9779.automate.core.ui.components.dialogs.LocalInCompositionDialogs
+import hieu9779.automate.core.ui.components.navigation.LocalTopBarEndInset
 import hieu9779.automate.core.ui.theme.AutoMateTheme
 import hieu9779.automate.core.ui.theme.ThemeMode
 import java.util.Locale
@@ -36,10 +38,12 @@ import vn.antcontainer.LaunchDiagnostics
  * builder, history — see AutoMateStudioContent) is hosted in a
  * [ComposeView] attached into the window's overlay container
  * (vdAutoMateOverlay / rfAutoMateOverlay), sized to fill most of the VD
- * area, with a ✕ chip to close it. The chip sits in a band reserved
- * above the ComposeView (see [closeChipBandHeightDp]) — never over
- * content: overlaid directly, it covered the Builder top bar's Play
- * All button at the window's top-right corner.
+ * area, with a ✕ chip to close it. The chip shares the top-bar row at
+ * the window's top-right corner (see [closeChipTopMarginDp]): the
+ * content reserves the chip's footprint at the end of its top bars
+ * (see [closeChipEndInsetDp], plumbed via LocalTopBarEndInset), so the
+ * chip never covers a live action — overlaid without the reservation,
+ * it sat exactly on the Builder top bar's Play All button.
  *
  * The session is PINNED to this window's region: the controller installs
  * the Studio pin (VirtualDisplayTargetManager.setStudioPin) while the
@@ -398,23 +402,45 @@ class AutoMateStudioWindow(
         /** Diameter (dp) of the ✕ close chip in the window's top-right corner. */
         const val CLOSE_CHIP_SIZE_DP: Int = 30
 
+        /** Size (dp) of the ✕ glyph inside the close chip. */
+        const val CLOSE_CHIP_GLYPH_SIZE_DP: Int = 14
+
         /** Gap (dp) between the close chip and the window's top/right edges. */
         const val CLOSE_CHIP_MARGIN_DP: Int = 8
 
         /**
-         * Height (dp) of the band reserved at the top of the window
-         * root for the close chip: the ComposeView is laid out BELOW
-         * this band, so the chip — a native view floating over the
-         * window's top-right corner — can never cover Studio content.
-         * It used to overlay the ComposeView directly and sat exactly
-         * on the Builder top bar's rightmost action (its Play All /
-         * Stop Test button, the action right after the camera icon),
-         * hiding the button and stealing its taps (field report
-         * 2026-12-04: "nút x trên góc phải bên trên đang che nút
-         * play"). The band is the chip's full footprint (top margin +
-         * size) plus one margin of breathing room below it.
+         * Height (dp) of the Studio screens' top-bar row, which the
+         * close chip shares: GlassTopBar's row is
+         * Dimens.Component.topBarHeight (64dp) and the Builder's
+         * material3 TopAppBar defaults to the same 64dp, so one
+         * constant aligns the chip with both.
          */
-        fun closeChipBandHeightDp(): Int =
+        const val STUDIO_TOP_BAR_HEIGHT_DP: Int = 64
+
+        /**
+         * Top margin (dp) of the close chip: it centres the chip on
+         * the top-bar row — (topBarHeight − chipSize) / 2 — so the ✕
+         * sits ON the same row as the top bars' actions (the Builder's
+         * Play All / Stop Test among them), at the window's top-right
+         * corner. An earlier fix reserved a whole band above the
+         * content for the chip (field report 2026-12-04: the chip
+         * covered the Play button); the owner then asked for the chip
+         * on the Play row itself instead of alone in that band
+         * (2026-12-05: "cho nút X cùng hàng với nút play đi"), which
+         * the end inset below makes safe.
+         */
+        fun closeChipTopMarginDp(): Int =
+            (STUDIO_TOP_BAR_HEIGHT_DP - CLOSE_CHIP_SIZE_DP) / 2
+
+        /**
+         * End inset (dp) the Studio content reserves at the end of
+         * its top bars for the close chip (provided to the composition
+         * as LocalTopBarEndInset): the chip's full footprint measured
+         * from the window's right edge (end margin + size) plus one
+         * margin of gap, so the last top-bar action always ends
+         * before the chip begins.
+         */
+        fun closeChipEndInsetDp(): Int =
             CLOSE_CHIP_SIZE_DP + 2 * CLOSE_CHIP_MARGIN_DP
     }
 
@@ -484,7 +510,13 @@ class AutoMateStudioWindow(
                 // LocalInCompositionDialogs.
                 LocalInCompositionDialogs provides
                     (AutoMateEmbeddedRunPolicy.dialogMode(embedded = true) ==
-                        AutoMateEmbeddedRunPolicy.DialogMode.IN_COMPOSITION)
+                        AutoMateEmbeddedRunPolicy.DialogMode.IN_COMPOSITION),
+                // The ✕ close chip (a native view added below) floats
+                // over this composition's top-right corner, on the
+                // top-bar row: every Studio top bar reserves this
+                // inset at the end of its actions so none of them can
+                // sit under the chip (see closeChipEndInsetDp).
+                LocalTopBarEndInset provides closeChipEndInsetDp().dp
             ) {
                 // The Studio is always dark (user request 2026-12-04),
                 // matching the standalone AutoMate app's dark builder:
@@ -513,27 +545,25 @@ class AutoMateStudioWindow(
             }
             visibility = View.GONE
         }
-        // The ComposeView starts BELOW the close chip's band (see
-        // closeChipBandHeightDp): the band shows the window root's
-        // own dark background, so the chip floats in reserved space
-        // at the top-right instead of over the Studio's top bar —
-        // whose rightmost action (the Builder's Play All / Stop Test)
-        // it used to cover completely.
+        // The ComposeView fills the whole window root: the close chip
+        // no longer needs a band above it, because it shares the
+        // top-bar row and the content reserves the chip's footprint
+        // at the end of its top bars (see the LocalTopBarEndInset
+        // provider in the composition above).
         rootLayout.addView(
             composeView,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
-            ).apply { topMargin = dp(closeChipBandHeightDp()) }
+            )
         )
 
-        // Close chip in the reserved band at the Studio's top-right
-        // corner (never over content — see the ComposeView's top
-        // margin above).
+        // Close chip on the top-bar row at the Studio's top-right
+        // corner (never over a live action — the content reserves its
+        // footprint, see above).
         val closeChip = TextView(context).apply {
             text = "✕"
             setTextColor(Color.parseColor("#F8FAFC"))
-            textSize = 14f
             gravity = Gravity.CENTER
             contentDescription = "Đóng Studio AutoMate"
             background = GradientDrawable().apply {
@@ -542,16 +572,43 @@ class AutoMateStudioWindow(
                 setStroke(dp(1), Color.parseColor("#2E2E4A"))
             }
             elevation = dp(6).toFloat()
-            layoutParams = FrameLayout.LayoutParams(
-                dp(CLOSE_CHIP_SIZE_DP), dp(CLOSE_CHIP_SIZE_DP),
+            setOnClickListener { onCloseRequested() }
+        }
+        // The chip's geometry constants are CONTENT dp (see the
+        // companion): it must be laid out with the same
+        // VD-proportional scale the composition uses (see
+        // studioVdDensity), not the host display's density, or its
+        // size/position would drift from the top-bar row it shares
+        // and from the end inset the content reserves for it. The
+        // scale derives from the ComposeView's measured width and
+        // falls back to the host density before the first
+        // measurement — exactly like the composition itself — and is
+        // recomputed whenever the ComposeView's bounds change
+        // (window resize / maximize / window↔fullscreen host switch).
+        fun layoutCloseChip(widthPx: Int) {
+            val scale = if (widthPx > 0) {
+                widthPx / VD_LOGICAL_WIDTH_DP
+            } else {
+                density
+            }
+            fun sd(value: Int): Int = (value * scale).toInt().coerceAtLeast(1)
+            closeChip.layoutParams = FrameLayout.LayoutParams(
+                sd(CLOSE_CHIP_SIZE_DP), sd(CLOSE_CHIP_SIZE_DP),
                 Gravity.TOP or Gravity.END
             ).apply {
                 setMargins(
-                    dp(CLOSE_CHIP_MARGIN_DP), dp(CLOSE_CHIP_MARGIN_DP),
-                    dp(CLOSE_CHIP_MARGIN_DP), dp(CLOSE_CHIP_MARGIN_DP)
+                    sd(CLOSE_CHIP_MARGIN_DP), sd(closeChipTopMarginDp()),
+                    sd(CLOSE_CHIP_MARGIN_DP), sd(CLOSE_CHIP_MARGIN_DP)
                 )
             }
-            setOnClickListener { onCloseRequested() }
+            closeChip.setTextSize(
+                android.util.TypedValue.COMPLEX_UNIT_PX,
+                CLOSE_CHIP_GLYPH_SIZE_DP * scale
+            )
+        }
+        layoutCloseChip(composeView.width)
+        composeView.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
+            layoutCloseChip(right - left)
         }
         rootLayout.addView(closeChip)
         return rootLayout
