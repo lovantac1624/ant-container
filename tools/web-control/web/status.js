@@ -145,8 +145,14 @@ function renderBuyChoices(shop) {
     for (const pkg of shop.packages) {
       const chip = document.createElement("button");
       chip.type = "button";
-      chip.className = "chip";
-      chip.textContent = `${pkg.label} — ${pkg.amountText}`;
+      chip.className = "chip pkg-chip";
+      const chipLabel = document.createElement("span");
+      chipLabel.className = "chip-label";
+      chipLabel.textContent = pkg.label;
+      const chipPrice = document.createElement("span");
+      chipPrice.className = "chip-price";
+      chipPrice.textContent = pkg.amountText;
+      chip.append(chipLabel, chipPrice);
       chip.dataset.active = buyPkg?.id === pkg.id ? "true" : "false";
       chip.addEventListener("click", () => {
         buyPkg = buyPkg?.id === pkg.id ? null : pkg;
@@ -347,6 +353,22 @@ function machineName(region) {
   return region.host && region.host !== "main" ? `${base} · ${region.host}` : base;
 }
 
+// updateStats fills the hero stat cards from the same /api/status
+// payload the machine list uses — no extra request, and the numbers
+// always agree with the list below them.
+function updateStats(data, shop) {
+  const regions = data.regions ?? [];
+  const set = (id, value) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = value;
+  };
+  set("stat-total", String(regions.length));
+  set("stat-free", String(regions.filter((r) => r.state === "free").length));
+  const amounts = (shop.packages ?? []).map((p) => p.amount).filter((a) => Number.isFinite(a) && a > 0);
+  set("stat-price", amounts.length ? fmtVND(Math.min(...amounts)) : "—");
+  set("stat-host", data.hostOnline ? t("Đang mở") : t("Mất kết nối"));
+}
+
 async function refresh() {
   try {
     const response = await fetch("/api/status");
@@ -374,6 +396,7 @@ async function refresh() {
     machinesEmpty.hidden = (data.regions ?? []).length > 0;
     for (const region of data.regions ?? []) {
       const item = document.createElement("li");
+      item.dataset.state = region.state;
       const dot = document.createElement("span");
       dot.className = "dot";
       dot.dataset.state = region.state;
@@ -388,6 +411,7 @@ async function refresh() {
       item.append(dot, text);
       machinesList.append(item);
     }
+    updateStats(data, shop);
     renderBuyChoices(shop);
   } catch { /* keep the last rendered state */ }
 }
@@ -480,9 +504,10 @@ keyForm.addEventListener("submit", async (event) => {
     const list = document.createElement("ul");
     for (const region of data.regions ?? []) {
       const item = document.createElement("li");
+      item.dataset.state = !region.live ? "off" : (region.busy ? "busy" : "free");
       const dot = document.createElement("span");
       dot.className = "dot";
-      dot.dataset.state = !region.live ? "off" : (region.busy ? "busy" : "free");
+      dot.dataset.state = item.dataset.state;
       const text = document.createElement("span");
       const name = document.createElement("span");
       name.className = "machine-name";

@@ -172,3 +172,32 @@ ul { margin: 0; padding-left: 18px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* --- v2: EzyCloudX-style console framing on the dark theme -------
+   Floating glass topbar + sticky pill tabs (their console keeps the
+   balance/nav always visible), striped tables and state badges on
+   the region tiles. */
+header {
+  position: sticky; top: .7rem; z-index: 30;
+  border: 1px solid var(--border); border-radius: 16px;
+  background: rgba(18, 22, 32, .85);
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, .38);
+  padding: .55rem 1rem;
+}
+.tabs {
+  position: sticky; top: 5.2rem; z-index: 29;
+  padding: .5rem; border: 1px solid var(--border); border-radius: 999px;
+  background: rgba(18, 22, 32, .85);
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  width: fit-content; max-width: 100%;
+}
+tbody tr:nth-child(even) { background: rgba(255, 255, 255, .02); }
+.region-tile-state {
+  align-self: flex-start; padding: .22rem .6rem; border-radius: 999px;
+  background: rgba(148, 163, 190, .13); border: 1px solid rgba(148, 163, 190, .2);
+}
+.region-tile[data-state="live"] .region-tile-state { background: rgba(74, 222, 128, .12); border-color: rgba(74, 222, 128, .35); }
+.region-tile[data-state="open"] .region-tile-state { background: rgba(251, 191, 36, .1); border-color: rgba(251, 191, 36, .32); }
+#overview { font-size: 1.02rem; line-height: 1.65; }
+#overview strong { color: #fff; }

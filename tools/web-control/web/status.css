@@ -201,3 +201,92 @@ a { transition: color .18s ease, opacity .18s ease; }
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
   html { scroll-behavior: auto; }
 }
+
+/* --- v2: EzyCloudX-style layout on the dark theme ----------------
+   Console-like information layers: a panel hero, a row of stat
+   cards fed by /api/status, machine cards with state badges, and
+   package choices as pricing radio-cards in the buy modal. */
+header {
+  border: 1px solid var(--border); border-radius: 26px;
+  background:
+    radial-gradient(34rem 16rem at 85% -30%, rgba(125, 216, 240, .13), transparent 60%),
+    radial-gradient(30rem 15rem at 8% -20%, rgba(169, 233, 120, .14), transparent 60%),
+    var(--surface);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  box-shadow: var(--shadow);
+  padding: clamp(1.4rem, 3.5vw, 2.4rem);
+  margin-bottom: 1.2rem;
+}
+header .muted { font-size: clamp(1rem, 1.6vw, 1.12rem); max-width: 56ch; }
+.buy-row { margin-top: -.4rem; }
+
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: .8rem; margin: 0 0 1.1rem; animation: rise .5s .08s ease both; }
+.stat {
+  display: grid; grid-template-columns: auto 1fr; column-gap: .8rem; align-items: center;
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--surface); box-shadow: var(--shadow);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  padding: 1rem 1.1rem;
+  transition: transform .18s ease, border-color .18s ease;
+}
+.stat:hover { transform: translateY(-2px); border-color: rgba(169, 233, 120, .35); }
+.stat-icon {
+  grid-row: span 3; display: grid; place-items: center;
+  width: 2.9rem; height: 2.9rem; border-radius: 13px;
+  background: rgba(169, 233, 120, .12); color: var(--accent);
+  border: 1px solid rgba(169, 233, 120, .22);
+}
+.stat-icon svg { width: 1.55rem; height: 1.55rem; }
+.stat:nth-child(2) .stat-icon { background: rgba(125, 216, 240, .1); color: #7dd8f0; border-color: rgba(125, 216, 240, .22); }
+.stat:nth-child(3) .stat-icon { background: rgba(238, 201, 95, .1); color: var(--warn); border-color: rgba(238, 201, 95, .25); }
+.stat:nth-child(4) .stat-icon { background: rgba(167, 139, 250, .1); color: #b7a6fb; border-color: rgba(167, 139, 250, .25); }
+.stat-value { font-size: 1.65rem; font-weight: 800; letter-spacing: -.02em; line-height: 1.15; }
+.stat-label { font-size: .82rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: #dbe3f0; }
+.stat-sub { font-size: .8rem; color: var(--muted); }
+
+.card h2 { display: flex; align-items: center; gap: .55rem; }
+.card h2::before { content: ""; width: .5rem; height: 1.05rem; border-radius: 3px; background: linear-gradient(180deg, var(--accent), var(--accent-2)); flex-shrink: 0; }
+
+.machines li, .key-result li { flex-direction: column; gap: .45rem; padding: .9rem 1rem; }
+.machines .dot, .key-result .dot { position: absolute; opacity: 0; }
+.machines li, .key-result li { position: relative; }
+.machine-name { font-size: 1rem; }
+.machine-state {
+  display: inline-flex; align-items: center; gap: .4rem; margin-top: .4rem;
+  font-size: .78rem; font-weight: 700; letter-spacing: .02em;
+  padding: .28rem .65rem; border-radius: 999px;
+  background: rgba(120, 128, 149, .14); color: var(--muted);
+  border: 1px solid rgba(148, 163, 190, .22);
+}
+.machine-state::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: #788095; flex-shrink: 0; }
+li[data-state="free"] { border-color: rgba(169, 233, 120, .35); }
+li[data-state="free"] .machine-state { background: rgba(169, 233, 120, .12); color: var(--accent); border-color: rgba(169, 233, 120, .35); }
+li[data-state="free"] .machine-state::before { background: var(--accent); box-shadow: 0 0 8px rgba(169, 233, 120, .8); animation: pulse 2.2s ease-in-out infinite; }
+li[data-state="busy"] .machine-state { background: rgba(255, 157, 138, .1); color: var(--danger); border-color: rgba(255, 157, 138, .3); }
+li[data-state="busy"] .machine-state::before { background: var(--danger); }
+li[data-state="rented"] .machine-state { background: rgba(238, 201, 95, .1); color: var(--warn); border-color: rgba(238, 201, 95, .3); }
+li[data-state="rented"] .machine-state::before { background: var(--warn); }
+
+/* Package choices become pricing radio-cards (label over a big
+   price), like a cloud catalog; the machine-count chips stay pills. */
+#shop-packages { display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: .6rem; }
+#shop-packages .chip {
+  display: flex; flex-direction: column; align-items: flex-start; gap: .15rem;
+  border-radius: 14px; padding: .8rem .95rem; text-align: left; position: relative;
+}
+#shop-packages .chip-label { font-size: .88rem; font-weight: 650; color: #dbe3f0; }
+#shop-packages .chip-price { font-size: 1.3rem; font-weight: 800; letter-spacing: -.01em; color: #fff; }
+#shop-packages .chip[data-active="true"] {
+  background: linear-gradient(160deg, rgba(169, 233, 120, .16), rgba(95, 214, 138, .07));
+  border-color: var(--accent); color: inherit;
+  box-shadow: 0 0 0 1px var(--accent), var(--glow);
+}
+#shop-packages .chip[data-active="true"] .chip-price { color: var(--accent); }
+#shop-packages .chip[data-active="true"]::after {
+  content: "✓"; position: absolute; top: .55rem; right: .7rem;
+  width: 1.25rem; height: 1.25rem; border-radius: 50%;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: var(--accent-ink); font-size: .78rem; font-weight: 900;
+  display: grid; place-items: center;
+}
+#shop-machines .chip { border-radius: 999px; }

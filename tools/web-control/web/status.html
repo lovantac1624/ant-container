@@ -19,6 +19,33 @@
 
   <p class="buy-row"><button id="buy-open" type="button" class="buy-button" data-i18n="Mua key">Mua key</button> <button id="renew-open" type="button" class="buy-button secondary" data-i18n="Gia hạn key">Gia hạn key</button></p>
 
+  <section class="stats" aria-label="Tổng quan shop">
+    <div class="stat">
+      <span class="stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></span>
+      <span class="stat-value" id="stat-total">—</span>
+      <span class="stat-label" data-i18n="Tổng số máy">Tổng số máy</span>
+      <span class="stat-sub" data-i18n="Trên mọi thiết bị của shop">Trên mọi thiết bị của shop</span>
+    </div>
+    <div class="stat">
+      <span class="stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.2 2.4 2.4 4.6-5"/></svg></span>
+      <span class="stat-value" id="stat-free">—</span>
+      <span class="stat-label" data-i18n="Máy đang trống">Máy đang trống</span>
+      <span class="stat-sub" data-i18n="Thuê là chơi ngay">Thuê là chơi ngay</span>
+    </div>
+    <div class="stat">
+      <span class="stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M13 2 4.5 13.5H11L9.5 22 19 10h-6.5L13 2z"/></svg></span>
+      <span class="stat-value" id="stat-price">—</span>
+      <span class="stat-label" data-i18n="Giá thuê chỉ từ">Giá thuê chỉ từ</span>
+      <span class="stat-sub" data-i18n="Thanh toán VietQR hoặc PayPal">Thanh toán VietQR hoặc PayPal</span>
+    </div>
+    <div class="stat">
+      <span class="stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 18.5a12 12 0 0 1 16 0"/><path d="M6.8 15.2a8 8 0 0 1 10.4 0"/><path d="M9.6 11.9a4.5 4.5 0 0 1 4.8 0"/><path d="M12 15.4h.01"/></svg></span>
+      <span class="stat-value" id="stat-host">—</span>
+      <span class="stat-label" data-i18n="Trạng thái máy chủ">Trạng thái máy chủ</span>
+      <span class="stat-sub" data-i18n="Mở máy từ xa ngay khi nhập key">Mở máy từ xa ngay khi nhập key</span>
+    </div>
+  </section>
+
   <div id="buy-modal" hidden>
     <div class="buy-box">
       <div class="buy-head">

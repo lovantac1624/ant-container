@@ -256,3 +256,31 @@ body.embed .display { flex: 1; height: auto; min-height: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* --- v2: EzyCloudX-style console framing on the dark theme -------
+   A floating glass topbar (like their pill header), pill machine
+   tabs and a floating control bar give the page the layered,
+   console feel instead of one flat column. */
+header {
+  position: sticky; top: .8rem; z-index: 30;
+  align-items: center;
+  border: 1px solid var(--border); border-radius: 18px;
+  background: rgba(18, 22, 32, .82);
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, .38);
+  padding: .7rem 1rem;
+}
+header h1 { font-size: clamp(1.25rem, 3vw, 1.6rem); }
+.controls { gap: .55rem; }
+.controls button { border-radius: 999px; }
+.machines-bar { background: rgba(255, 255, 255, .02); }
+.stage[data-mode="grid"] { gap: 6px; padding: 6px; background: var(--surface-solid); }
+.stage[data-mode="grid"] iframe, .stage[data-mode="grid"] .open-tile, .stage[data-mode="grid"] .watch-tile { border-radius: 12px; overflow: hidden; }
+.workspace { position: relative; }
+.workspace::before {
+  content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; z-index: 4;
+  background: linear-gradient(90deg, var(--accent), #7dd8f0, transparent 75%);
+  opacity: .85; pointer-events: none;
+}
+body.embed .workspace::before { display: none; }
+.kb-hint { padding: 0 .2rem; }
