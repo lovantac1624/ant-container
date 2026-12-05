@@ -126,6 +126,16 @@ func (r *relay) setPublicURL(url string) {
 			}
 		}()
 	}
+	if r.paypal != nil && url != "" && r.paypal.webhookID == "" {
+		go func() {
+			webhook := url + "/api/paypal/webhook"
+			if err := r.paypal.ensureWebhook(webhook); err != nil {
+				log.Printf("PayPal webhook setup for %s failed: %v (polling still fulfills)", webhook, err)
+			} else {
+				log.Printf("PayPal webhook active: %s", webhook)
+			}
+		}()
+	}
 }
 
 // adminSetPublicURL lets the operator's tooling tell the relay its

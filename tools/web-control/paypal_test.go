@@ -17,9 +17,10 @@ import (
 // The test drives each order's state (CREATED → APPROVED →
 // COMPLETED) by hand, like a buyer approving on PayPal's page.
 type fakePayPal struct {
-	mu     sync.Mutex
-	orders map[string]*fakePayPalOrder
-	seq    int
+	mu       sync.Mutex
+	orders   map[string]*fakePayPalOrder
+	webhooks map[string]string
+	seq      int
 }
 
 type fakePayPalOrder struct {
@@ -100,6 +101,33 @@ func newFakePayPal(t *testing.T) (*fakePayPal, *httptest.Server) {
 	})
 	mux.HandleFunc("POST /v1/notifications/verify-webhook-signature", func(w http.ResponseWriter, q *http.Request) {
 		write(w, map[string]any{"verification_status": "SUCCESS"})
+	})
+	mux.HandleFunc("GET /v1/notifications/webhooks", func(w http.ResponseWriter, q *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		hooks := []any{}
+		for url, id := range f.webhooks {
+			hooks = append(hooks, map[string]any{"id": id, "url": url})
+		}
+		write(w, map[string]any{"webhooks": hooks})
+	})
+	mux.HandleFunc("POST /v1/notifications/webhooks", func(w http.ResponseWriter, q *http.Request) {
+		var body struct {
+			URL string `json:"url"`
+		}
+		if err := json.NewDecoder(q.Body).Decode(&body); err != nil || body.URL == "" {
+			http.Error(w, "bad webhook", http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		f.seq++
+		id := fmt.Sprintf("WH-%d", f.seq)
+		if f.webhooks == nil {
+			f.webhooks = map[string]string{}
+		}
+		f.webhooks[body.URL] = id
+		f.mu.Unlock()
+		write(w, map[string]any{"id": id, "url": body.URL})
 	})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
@@ -239,4 +267,65 @@ func TestPayPalWebhookFulfills(t *testing.T) {
 		t.Fatalf("after webhook: status = %v", got)
 	}
 	_ = r
+}
+
+// ensureWebhook creates the webhook once and adopts it on later
+// runs instead of piling up duplicates.
+func TestPayPalEnsureWebhook(t *testing.T) {
+	fake, server := newFakePayPal(t)
+	client := &paypalClient{base: server.URL, clientID: "id", secret: "secret", http: server.Client()}
+	if err := client.ensureWebhook("https://shop.example/api/paypal/webhook"); err != nil {
+		t.Fatal(err)
+	}
+	if client.webhookID == "" {
+		t.Fatal("webhook id not adopted after create")
+	}
+	first := client.webhookID
+	second := &paypalClient{base: server.URL, clientID: "id", secret: "secret", http: server.Client()}
+	if err := second.ensureWebhook("https://shop.example/api/paypal/webhook"); err != nil {
+		t.Fatal(err)
+	}
+	if second.webhookID != first {
+		t.Fatalf("second run created a new webhook: %s vs %s", second.webhookID, first)
+	}
+	if len(fake.webhooks) != 1 {
+		t.Fatalf("webhooks registered = %d, want 1", len(fake.webhooks))
+	}
+}
+
+// An order that lapsed past the shop's 15 minutes still earns its
+// key when PayPal captured the exact amount inside the grace
+// window — approvals outlive the shop's own expiry.
+func TestPayPalLateCaptureWithinGraceFulfills(t *testing.T) {
+	r, fake, h := paypalRelay(t)
+	id := createPayPalOrder(t, h, "p0")
+	r.orders.mu.Lock()
+	order := r.orders.byID[id]
+	paypalID := order.PayPalID
+	order.CreatedAt = time.Now().Add(-30 * time.Minute)
+	order.Status = orderExpired
+	r.orders.mu.Unlock()
+	fake.set(paypalID, "APPROVED", "")
+	var paid map[string]any
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		paid = orderStatus(t, h, id)
+		if paid["status"] == "paid" {
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	if paid["status"] != "paid" || paid["key"] == "" {
+		t.Fatalf("late capture within grace: %v", paid)
+	}
+}
+
+// Polling unknown order ids accrues guess-lockout failures; the
+// (codeFailLimit+1)-th probe is refused with 429.
+func TestShopOrderStatusGuessLockout(t *testing.T) {
+	_, _, h := paypalRelay(t)
+	for i := 0; i < codeFailLimit; i++ {
+		roomRequest(t, h, "GET", "/api/shop/order/UNKNOWN"+fmt.Sprint(i), "", "", nil, http.StatusNotFound)
+	}
+	roomRequest(t, h, "GET", "/api/shop/order/UNKNOWNX", "", "", nil, http.StatusTooManyRequests)
 }

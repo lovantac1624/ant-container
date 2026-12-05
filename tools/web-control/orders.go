@@ -8,6 +8,7 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -560,6 +561,18 @@ func (s *orderStore) newOrderIDLocked() string {
 
 func (r *relay) shopOrderStatus(w http.ResponseWriter, q *http.Request) {
 	id := q.PathValue("id")
+	// A paid order's status carries the issued key, so unknown
+	// ids count toward the same guess lockout as the key/code
+	// endpoints. Legitimate polling always names a real order
+	// and never accrues failures.
+	ip := clientIP(q)
+	r.mu.Lock()
+	blocked := r.codeFailCount(ip) >= codeFailLimit
+	r.mu.Unlock()
+	if blocked {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "too many failed attempts, try again later"})
+		return
+	}
 	// A pending PayPal order advances here: this poll is what
 	// captures the payment once the buyer comes back from PayPal.
 	r.advancePayPalOrder(id)
@@ -571,6 +584,9 @@ func (r *relay) shopOrderStatus(w http.ResponseWriter, q *http.Request) {
 	}
 	r.orders.mu.Unlock()
 	if !ok {
+		r.mu.Lock()
+		r.noteCodeFailure(ip)
+		r.mu.Unlock()
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "unknown order"})
 		return
 	}
@@ -657,7 +673,7 @@ func (r *relay) payosWebhook(w http.ResponseWriter, q *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid webhook"})
 		return
 	}
-	if payosSignature(r.payos.checksumKey, envelope.Data) != envelope.Signature {
+	if subtle.ConstantTimeCompare([]byte(payosSignature(r.payos.checksumKey, envelope.Data)), []byte(envelope.Signature)) != 1 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid signature"})
 		return
 	}

@@ -266,6 +266,47 @@ func (c *paypalClient) captureOrder(id, requestID string) (paypalOrderState, err
 	return paypalStateFromOrder(out), nil
 }
 
+// ensureWebhook makes this server's PayPal webhook exist and
+// adopts its id for signature verification: an existing webhook
+// for the same URL is reused, otherwise one is created through
+// the API with the two events fulfillment listens to. It runs
+// whenever the public URL is set, so a fresh deployment needs no
+// dashboard visit — without it, fulfillment depends on the
+// buyer's browser coming back to poll.
+func (c *paypalClient) ensureWebhook(webhookURL string) error {
+	out, err := c.call(http.MethodGet, "/v1/notifications/webhooks", nil, "")
+	if err != nil {
+		return err
+	}
+	if hooks, ok := out["webhooks"].([]any); ok {
+		for _, raw := range hooks {
+			hook, _ := raw.(map[string]any)
+			if url, _ := hook["url"].(string); url == webhookURL {
+				if id, _ := hook["id"].(string); id != "" {
+					c.webhookID = id
+					return nil
+				}
+			}
+		}
+	}
+	created, err := c.call(http.MethodPost, "/v1/notifications/webhooks", map[string]any{
+		"url": webhookURL,
+		"event_types": []map[string]any{
+			{"name": "CHECKOUT.ORDER.APPROVED"},
+			{"name": "PAYMENT.CAPTURE.COMPLETED"},
+		},
+	}, "")
+	if err != nil {
+		return err
+	}
+	id, _ := created["id"].(string)
+	if id == "" {
+		return fmt.Errorf("paypal create webhook: no id in response")
+	}
+	c.webhookID = id
+	return nil
+}
+
 // verifyWebhook asks PayPal itself whether a webhook delivery is
 // genuine — the only supported check for PayPal signatures.
 func (c *paypalClient) verifyWebhook(q *http.Request, rawBody []byte) (bool, error) {
@@ -338,7 +379,14 @@ func (r *relay) advancePayPalOrder(orderID string) {
 	order, ok := r.orders.byID[orderID]
 	var paypalID string
 	var wantCents int64
-	if ok && order.Status == orderPending && order.Gateway == "paypal" {
+	// An order that lapsed past its 15 minutes still advances
+	// inside the late-payment grace: PayPal approvals outlive the
+	// shop's own expiry, and a completed capture for the exact
+	// amount has earned its key (the PayOS path treats late
+	// transfers the same way).
+	if ok && order.Gateway == "paypal" &&
+		(order.Status == orderPending ||
+			(order.Status == orderExpired && time.Since(order.CreatedAt) <= orderLifetime+latePaymentGrace)) {
 		paypalID, wantCents = order.PayPalID, order.Amount
 	}
 	r.orders.mu.Unlock()
@@ -378,8 +426,16 @@ func (r *relay) advancePayPalOrder(orderID string) {
 	if !ok {
 		return
 	}
+	late := order.Status == orderExpired
+	if late {
+		order.Status = orderPending
+	}
 	if err := r.fulfillOrderLocked(order, "PayPal "+order.ID); err != nil {
 		log.Printf("paypal order %s: fulfill: %v", orderID, err)
+		return
+	}
+	if late && order.Status == orderPaid {
+		r.recordUsage("order_paid_late", map[string]any{"orderId": order.ID, "gateway": "paypal"})
 	}
 }
 
@@ -429,10 +485,17 @@ func (r *relay) paypalWebhook(w http.ResponseWriter, q *http.Request) {
 		if orderID != "" && currency == "USD" && ok {
 			r.orders.mu.Lock()
 			order, found := r.orders.byID[orderID]
-			if found && order.Status == orderPending && order.Gateway == "paypal" &&
-				order.Amount == cents {
+			if found && order.Gateway == "paypal" && order.Amount == cents &&
+				(order.Status == orderPending ||
+					(order.Status == orderExpired && time.Since(order.CreatedAt) <= orderLifetime+latePaymentGrace)) {
+				late := order.Status == orderExpired
+				if late {
+					order.Status = orderPending
+				}
 				if err := r.fulfillOrderLocked(order, "PayPal "+order.ID); err != nil {
 					log.Printf("paypal webhook fulfill %s: %v", orderID, err)
+				} else if late && order.Status == orderPaid {
+					r.recordUsage("order_paid_late", map[string]any{"orderId": order.ID, "gateway": "paypal"})
 				}
 			}
 			r.orders.mu.Unlock()
