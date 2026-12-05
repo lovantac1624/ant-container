@@ -267,8 +267,23 @@ public final class ContainerApplication extends Application {
                                 int displayId = intent.getIntExtra("extra_display_id", -1);
                                 int vpid = intent.getIntExtra("extra_vpid", 0);
                                 int userId = intent.getIntExtra("extra_user_id", 0);
-                                if (shadow != null && shadow.getComponent() != null
-                                        && getPackageName().equals(shadow.getComponent().getPackageName())) {
+                                if (shadow == null) {
+                                    // Never drop a VD launch silently: without this
+                                    // log the launch looks successful upstream while
+                                    // the guest simply never starts.
+                                    LaunchDiagnostics.record("VD launch broadcast dropped: shadow intent missing"
+                                            + " (display=" + displayId + "; user=" + userId + ")");
+                                } else if (shadow.getComponent() == null) {
+                                    LaunchDiagnostics.record("VD launch broadcast dropped: shadow has no component"
+                                            + " (display=" + displayId + "; user=" + userId + ")");
+                                } else if (!getPackageName().equals(shadow.getComponent().getPackageName())) {
+                                    LaunchDiagnostics.record("VD launch broadcast dropped: shadow package mismatch"
+                                            + " (display=" + displayId + "; user=" + userId + ")");
+                                } else {
+                                    boolean adbConnected = LocalAdbClient.getInstance().isConnected();
+                                    LaunchDiagnostics.record("VD launch broadcast received: display=" + displayId
+                                            + "; vpid=" + vpid + "; user=" + userId
+                                            + "; adbConnected=" + adbConnected);
                                     shadow.setExtrasClassLoader(context.getClassLoader());
                                     shadow.removeFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                                             | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
@@ -277,7 +292,7 @@ public final class ContainerApplication extends Application {
                                     if (windowOptions != null) {
                                         windowOptions.setClassLoader(context.getClassLoader());
                                     }
-                                    if (displayId > 0 && LocalAdbClient.getInstance().isConnected()) {
+                                    if (displayId > 0 && adbConnected) {
                                         launchVirtualDisplayViaAdbTrampoline(
                                                 context, shadow, windowOptions, displayId, vpid, userId);
                                     } else {

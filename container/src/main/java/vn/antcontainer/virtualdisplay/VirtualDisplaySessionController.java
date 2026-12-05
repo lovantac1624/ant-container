@@ -3,6 +3,7 @@ package vn.antcontainer.virtualdisplay;
 import android.content.Context;
 import android.graphics.SurfaceTexture;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Surface;
 import android.view.TextureView;
@@ -49,6 +50,7 @@ final class VirtualDisplaySessionController {
     private final String packageName;
     private final Handler handler;
     private final VirtualDisplayTouchBridge.Client touchBridgeClient;
+    private final VdLaunchRecovery launchRecovery = new VdLaunchRecovery(SystemClock::uptimeMillis);
 
     private VirtualDisplayManager.Session displaySession;
     private SurfaceTexture surfaceTexture;
@@ -278,6 +280,10 @@ final class VirtualDisplaySessionController {
     }
 
     private void launchGameOnVirtualDisplay(int displayId) {
+        launchGameOnVirtualDisplay(displayId, false);
+    }
+
+    private void launchGameOnVirtualDisplay(int displayId, boolean recoveryRelaunch) {
         final long launchGen = nextRegionGeneration(regionId);
         FloatingBubbleManager.beginRegionLaunch(regionId);
         String initialName = context.getSharedPreferences("regions_v1", Context.MODE_PRIVATE)
@@ -324,6 +330,15 @@ final class VirtualDisplaySessionController {
                             FloatingBubbleManager.bringBubbleToFront(context);
                             ensureTouchBridgeConnected();
                             LaunchDiagnostics.record("VirtualDisplay game launched successfully: region=" + regionId);
+                            // launchApk only proves the engine routed the launch;
+                            // the guest is started later by the broadcast /
+                            // trampoline handoff, which can be lost silently.
+                            // Verify the guest actually appeared (its touch
+                            // bridge connects) and relaunch if it did not.
+                            if (!recoveryRelaunch) {
+                                launchRecovery.begin();
+                            }
+                            scheduleLaunchVerification(displayId, launchGen);
                         } else {
                             LaunchDiagnostics.record("launchApk returned false on VirtualDisplay: region=" + regionId);
                         }
@@ -334,6 +349,45 @@ final class VirtualDisplaySessionController {
                 }
             }
         });
+    }
+
+    /**
+     * Hậu kiểm một lần phóng game: sau {@link VdLaunchRecovery#VERIFY_DELAY_MS},
+     * nếu cầu cảm ứng chưa kết nối (tiến trình khách chưa hề xuất hiện dù
+     * launchApk báo thành công) thì phóng lại theo ngân sách của
+     * {@link VdLaunchRecovery}. Chuỗi kiểm tra tự vô hiệu khi cửa sổ bị đóng,
+     * phiên bị thay thế (generation đổi) hoặc cầu đã đóng.
+     */
+    private void scheduleLaunchVerification(int displayId, long launchGen) {
+        long delayMs = Math.max(0L, launchRecovery.verifyDueAtMs() - SystemClock.uptimeMillis());
+        handler.postDelayed(() -> {
+            if (released || currentRegionGeneration(regionId) != launchGen) {
+                return;
+            }
+            if (displaySession == null || !displaySession.isValid() || touchBridgeClient.isClosed()) {
+                return;
+            }
+            VdLaunchRecovery.Decision decision = launchRecovery.check(touchBridgeClient.isConnected());
+            switch (decision) {
+                case RELAUNCH:
+                    LaunchDiagnostics.record("VD launch verification: no guest touch bridge after "
+                            + (VdLaunchRecovery.VERIFY_DELAY_MS / 1000L) + "s; relaunching ("
+                            + launchRecovery.relaunchesUsed() + "/" + VdLaunchRecovery.MAX_RELAUNCHES
+                            + "): region=" + regionId + "; display=" + displayId);
+                    launchGameOnVirtualDisplay(displayId, true);
+                    break;
+                case GIVE_UP:
+                    LaunchDiagnostics.record("VD launch verification: guest never appeared after "
+                            + VdLaunchRecovery.MAX_RELAUNCHES
+                            + " relaunches; giving up: region=" + regionId + "; display=" + displayId);
+                    break;
+                case WAIT:
+                    scheduleLaunchVerification(displayId, launchGen);
+                    break;
+                default:
+                    break; // SETTLED / IDLE: nothing more to verify.
+            }
+        }, delayMs);
     }
 
     void ensureTouchBridgeConnected() {
@@ -356,6 +410,7 @@ final class VirtualDisplaySessionController {
         final long stopGen = nextRegionGeneration(regionId);
         released = true;
         creatingSession = false;
+        launchRecovery.cancel();
         if (displaySession != null && displaySession.isShellBacked()) {
             displaySession.detachPreviewTextureView(attachedTextureView);
         }

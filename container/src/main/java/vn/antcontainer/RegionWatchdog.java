@@ -213,6 +213,16 @@ final class RegionWatchdog {
                 // The operator is using this very window on the phone —
                 // whatever is on its screen (game exited to the VD home,
                 // a handoff to another app) is in active use, not a crash.
+                // Log it (throttled): a launch that silently never started
+                // the game otherwise leaves no trace at all while this
+                // exemption keeps the watchdog out (field case 2026-12-05,
+                // region 29 stayed black for hours under this exemption).
+                LaunchDiagnostics.recordThrottled(
+                        "region_watchdog_phone_exempt_" + regionId,
+                        "Watchdog: region=" + regionId
+                                + " game not running but the operator is using this window"
+                                + " on the phone; not restarting",
+                        600_000L);
                 alive = true;
             }
             if (alive) {
