@@ -307,11 +307,26 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
                 // virtual stack before the next startActivityForResult request.
                 checkActivityClient();
             } else if (BuildCompat.isS()) {
+                // Android 12 creates the ActivityClientRecord from the
+                // LaunchActivityItem when the transaction executes — after this
+                // callback — so mutating the launching record alone (the previous
+                // approach) never reached the instantiated activity: the raw
+                // ProxyActivity stub was created instead and its fallback
+                // re-dispatch looped through the VD broadcast route (field case
+                // 2026-12-06, MuMu region 1, 251 cycles). Mutate the item itself,
+                // exactly as the Pie/Tiramisu branches do, and keep the record
+                // mutation as a secondary write for variants where the record
+                // already exists.
+                LaunchActivityItemContext launchActivityItemContext = BRLaunchActivityItem.get(r);
+                launchActivityItemContext._set_mIntent(stubRecord.mTarget);
+                launchActivityItemContext._set_mInfo(activityInfo);
                 Object record = BRActivityThread.get(BlackBoxCore.mainThread()).getLaunchingActivity(token);
-                ActivityThreadActivityClientRecordContext clientRecordContext = BRActivityThreadActivityClientRecord.get(record);
-                clientRecordContext._set_intent(stubRecord.mTarget);
-                clientRecordContext._set_activityInfo(activityInfo);
-                clientRecordContext._set_packageInfo(BActivityThread.currentActivityThread().getPackageInfo());
+                if (record != null) {
+                    ActivityThreadActivityClientRecordContext clientRecordContext = BRActivityThreadActivityClientRecord.get(record);
+                    clientRecordContext._set_intent(stubRecord.mTarget);
+                    clientRecordContext._set_activityInfo(activityInfo);
+                    clientRecordContext._set_packageInfo(BActivityThread.currentActivityThread().getPackageInfo());
+                }
 
                 checkActivityClient();
             } else if (BuildCompat.isPie()) {

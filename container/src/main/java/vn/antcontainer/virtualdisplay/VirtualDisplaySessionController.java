@@ -362,9 +362,18 @@ final class VirtualDisplaySessionController {
         long delayMs = Math.max(0L, launchRecovery.verifyDueAtMs() - SystemClock.uptimeMillis());
         handler.postDelayed(() -> {
             if (released || currentRegionGeneration(regionId) != launchGen) {
+                // Never leave this silent: in the 2026-12-06 MuMu loop run the
+                // verification produced no log line at all, so it was impossible
+                // to tell a disarmed chain from a superseded one after the fact.
+                LaunchDiagnostics.record("VD launch verification skipped (superseded or released): region="
+                        + regionId + "; display=" + displayId);
                 return;
             }
             if (displaySession == null || !displaySession.isValid() || touchBridgeClient.isClosed()) {
+                LaunchDiagnostics.record("VD launch verification skipped (session or bridge gone): region="
+                        + regionId + "; display=" + displayId
+                        + "; sessionValid=" + (displaySession != null && displaySession.isValid())
+                        + "; bridgeClosed=" + touchBridgeClient.isClosed());
                 return;
             }
             VdLaunchRecovery.Decision decision = launchRecovery.check(touchBridgeClient.isConnected());

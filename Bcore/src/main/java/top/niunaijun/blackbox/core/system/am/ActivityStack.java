@@ -200,25 +200,38 @@ public class ActivityStack {
             }
         }
         // A trampoline-consumed shadow whose proxy stub was instantiated raw makes
-        // ProxyActivity re-dispatch its target intent from the guest process. That
-        // re-dispatch is sourceless (the stub was never registered, so there is no
-        // source record and no task) and its NEW_TASK flag would route it straight
-        // back into the VirtualDisplay broadcast/trampoline route, looping forever
-        // without ever creating the real activity. Recognise the route stamp and
-        // deliver a fresh shadow directly to the calling guest process instead —
-        // the stock in-guest delivery — so the launch gets its normal conversion
-        // path. Established task flows (sourceRecord != null) are untouched.
-        if (intent.getIntExtra(EXTRA_VD_ROUTE_STATE, 0) == VD_ROUTE_STATE_BROADCAST
-                && sourceRecord == null && !hostDirectLaunch) {
+        // ProxyActivity re-dispatch its target intent from the guest process. The
+        // route stamp on that intent is the authoritative re-entry signal (see
+        // VdRouteStampPolicy): the re-dispatch is NOT sourceless in general —
+        // HCallbackProxy registers the target's record under the stub's token
+        // when it processes the stub's launch transaction, before its in-place
+        // intent swap — so this decision deliberately does not depend on
+        // sourceRecord. A BROADCAST-stamped re-dispatch from the target's own
+        // guest process gets one direct in-guest redelivery instead of a second
+        // broadcast; a REDELIVERED-stamped fallback is absorbed so the chain
+        // terminates (the container-level launch recovery may start a fresh
+        // chain if the guest never appeared).
+        int vdRouteState = intent.getIntExtra(EXTRA_VD_ROUTE_STATE, 0);
+        if (vdRouteState != 0 && !hostDirectLaunch) {
             int vdRouteDisplay = intent.getIntExtra(EXTRA_VD_ROUTE_DISPLAY, -1);
             ProcessRecord vdCallerProcess =
                     BProcessManagerService.get().findProcessByPid(Binder.getCallingPid());
-            if (vdCallerProcess != null && vdCallerProcess.appThread != null
-                    && activityInfo.packageName.equals(vdCallerProcess.getPackageName())
-                    && vdRouteDisplay > 0 && isDisplayAlive(vdRouteDisplay)) {
+            boolean callerIsTargetGuestProcess = vdCallerProcess != null
+                    && vdCallerProcess.appThread != null
+                    && activityInfo.packageName.equals(vdCallerProcess.getPackageName());
+            VdRouteStampPolicy.Decision vdDecision = VdRouteStampPolicy.decide(
+                    vdRouteState, VD_ROUTE_STATE_BROADCAST, VD_ROUTE_STATE_REDELIVERED,
+                    false, callerIsTargetGuestProcess,
+                    vdRouteDisplay > 0 && isDisplayAlive(vdRouteDisplay));
+            if (vdDecision == VdRouteStampPolicy.Decision.REDELIVER) {
                 return redeliverVirtualDisplayFallbackLocked(userId, intent, resolvedType,
                         rawResultTo, resultWho, requestCode, flags, vdCallerProcess,
                         activityInfo, launchModeFlags, callingPackage, vdRouteDisplay);
+            }
+            if (vdDecision == VdRouteStampPolicy.Decision.ABSORB) {
+                Slog.i(TAG, "VirtualDisplay launch chain exhausted; absorbing stub re-dispatch: region="
+                        + userId + "; display=" + vdRouteDisplay + "; target=" + activityInfo.name);
+                return 0;
             }
             // Caller gone, foreign process, or the display died: fall through to the
             // normal routing; the in-flight guard in the new-task VD branch still
@@ -438,8 +451,9 @@ public class ActivityStack {
      * calling guest process with the launch display pinned, mirroring the caller-task
      * delivery (raw resultTo is preserved). The target is stamped REDELIVERED before
      * the shadow is built — the shadow's stub record references this same intent
-     * object — so if this delivery also falls back, the next re-dispatch no longer
-     * qualifies for redelivery and the in-flight guard arbitrates it instead.
+     * object — so if this delivery also falls back, the next re-dispatch carries
+     * the REDELIVERED stamp and {@link VdRouteStampPolicy} absorbs it, terminating
+     * the chain instead of alternating broadcast/direct routes forever.
      */
     private int redeliverVirtualDisplayFallbackLocked(int userId, Intent intent, String resolvedType,
                                                       IBinder rawResultTo, String resultWho, int requestCode, int flags,
