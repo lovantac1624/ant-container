@@ -404,13 +404,26 @@ public class ActivityStack {
         }
     }
 
+    /**
+     * Starts (or reuses) the target guest process and builds the shadow intent
+     * for it. Returns null when the process could not be started — most
+     * importantly when the process-slot pool is exhausted. This must NOT be
+     * signalled with an exception: this code runs inside the :black engine
+     * behind the IBActivityManagerService AIDL boundary, and a plain
+     * RuntimeException crossing Binder is not delivered as a result value, so
+     * callers such as BlackBoxCore.launchApk kept reporting success for a
+     * launch whose guest process never existed (VMOS pad, 2026-12-06).
+     * Callers turn the null into a non-zero start result instead.
+     */
     private Intent startActivityProcess(int userId, Intent intent, ActivityInfo
             info, ActivityRecord record) {
         ProxyActivityRecord stubRecord = new ProxyActivityRecord(userId, info, intent, record);
         ProcessRecord targetApp = BProcessManagerService.get().startProcessLocked(
                 info.packageName, info.processName, userId, -1, Binder.getCallingPid(), true);
         if (targetApp == null) {
-            throw new RuntimeException("Unable to create process, name:" + info.name);
+            Slog.w(TAG, "Unable to create process for activity launch: region=" + userId
+                    + "; target=" + info.name + "; package=" + info.packageName);
+            return null;
         }
         Intent shadow = getStartStubActivityIntentInner(intent, targetApp.bpid, userId, stubRecord, info);
         return shadow;
@@ -436,6 +449,9 @@ public class ActivityStack {
                                           int launchMode, String callingPackage) {
         ActivityRecord selfRecord = newActivityRecord(intent, activityInfo, rawResultTo, userId, requestCode, resultWho, callingPackage);
         Intent shadow = startActivityProcess(userId, intent, activityInfo, selfRecord);
+        if (shadow == null) {
+            return -1;
+        }
         shadow.setAction(UUID.randomUUID().toString());
         shadow.addFlags(launchMode);
         Slog.i(TAG, "Preserving caller task for proxy launch: region=" + userId
@@ -463,6 +479,9 @@ public class ActivityStack {
         intent.putExtra(EXTRA_VD_ROUTE_DISPLAY, displayId);
         ActivityRecord record = newActivityRecord(intent, activityInfo, rawResultTo, userId, requestCode, resultWho, callingPackage);
         Intent shadow = startActivityProcess(userId, intent, activityInfo, record);
+        if (shadow == null) {
+            return -1;
+        }
         shadow.setAction(UUID.randomUUID().toString());
         shadow.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         shadow.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
@@ -487,6 +506,13 @@ public class ActivityStack {
             activityInfo, IBinder resultTo, int launchMode, int requestCode, String resultWho, String callingPackage, Bundle windowOptions, boolean hostDirectLaunch) {
         ActivityRecord record = newActivityRecord(intent, activityInfo, resultTo, userId, requestCode, resultWho, callingPackage);
         Intent shadow = startActivityProcess(userId, intent, activityInfo, record);
+        if (shadow == null) {
+            // Process allocation failed (e.g. slot pool exhausted even after
+            // preemption). Report a real failure instead of routing a launch
+            // for a guest process that does not exist: launchApk maps this
+            // non-zero result to false, so the caller sees the failure.
+            return -1;
+        }
 
         boolean explicitVd = windowOptions != null && windowOptions.getBoolean("vn.antcontainer.virtualDisplay", false);
         int explicitDisplayId = explicitVd
@@ -587,6 +613,9 @@ public class ActivityStack {
                                           String callingPackage) {
         ActivityRecord selfRecord = newActivityRecord(intent, activityInfo, resultTo, userId, requestCode, resultWho, callingPackage);
         Intent shadow = startActivityProcess(userId, intent, activityInfo, selfRecord);
+        if (shadow == null) {
+            return -1;
+        }
         shadow.setAction(UUID.randomUUID().toString());
         shadow.addFlags(launchMode);
         if (resultTo == null) {

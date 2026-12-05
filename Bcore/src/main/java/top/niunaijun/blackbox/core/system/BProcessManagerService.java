@@ -165,6 +165,16 @@ public class BProcessManagerService implements ISystemService {
                 if(waitTarget==null) {
                     reclaimOrphanL(packageName,processName,userId);
                     int chosenSlot=bpid<0?getUsingBPidL():bpid;
+                    if((chosenSlot<0 || chosenSlot>=ProxyManifest.FREE_COUNT) && bpid<0 && interactive) {
+                        // The pool is exhausted but the user is actively
+                        // launching something: take a slot back from a
+                        // restartable Google-services process or an empty
+                        // stub shell instead of failing the launch. Games
+                        // and other real apps are never victims (see
+                        // SlotPreemptionPolicy).
+                        int freed=preemptSlotForInteractiveL(packageName,userId);
+                        if(freed>=0) chosenSlot=freed;
+                    }
                     if(chosenSlot<0 || chosenSlot>=ProxyManifest.FREE_COUNT || initializingSlots.contains(chosenSlot)) {
                         recordLifecycle("Process slot unavailable: region="+userId+"; package="+packageName);
                         return null;
@@ -233,6 +243,82 @@ public class BProcessManagerService implements ISystemService {
         }
         for(int slot=0;slot<ProxyManifest.FREE_COUNT;slot++)if(!used.contains(slot))return slot;
         return -1;
+    }
+
+    /**
+     * Frees one slot for an interactive launch when the pool is exhausted.
+     * Caller must hold {@code mProcessLock}. The victim is chosen by
+     * {@link SlotPreemptionPolicy}: empty stub shells and Google-services
+     * processes only — both are safe to kill (a shell never ran guest code;
+     * GMS restarts on demand, exactly as when the memory optimizer parks it).
+     * Returns the newly free slot, or -1 when nothing may be preempted.
+     */
+    private int preemptSlotForInteractiveL(String packageName, int userId) {
+        Map<Integer,Integer> live=liveSlots();
+        if(live==null)return -1;
+        Map<Integer,ProcessRecord> trackedBySlot=new HashMap<>();
+        synchronized(mPidsSelfLocked) {
+            for(ProcessRecord record:mPidsSelfLocked)trackedBySlot.put(record.bpid,record);
+        }
+        List<SlotPreemptionPolicy.SlotState> states=new ArrayList<>();
+        for(Map.Entry<Integer,Integer> entry:live.entrySet()) {
+            int slot=entry.getKey();
+            ProcessRecord record=trackedBySlot.get(slot);
+            String ownerPkg;int ownerRegion;
+            if(record!=null) {
+                ownerPkg=record.getPackageName();ownerRegion=record.userId;
+            } else {
+                ProcessSlotOwner owner=ProcessSlotOwner.read(new File(BEnvironment.getProcDir(slot),OWNER_FILE));
+                ownerPkg=owner==null?null:owner.pkg;
+                ownerRegion=owner==null?-1:owner.region;
+            }
+            states.add(new SlotPreemptionPolicy.SlotState(slot,record!=null,
+                    initializingSlots.contains(slot),ownerPkg,ownerRegion));
+        }
+        SlotPreemptionPolicy.Choice choice=SlotPreemptionPolicy.chooseVictim(states,userId,packageName);
+        if(choice.slot<0)return -1;
+        ProcessRecord victimRecord=trackedBySlot.get(choice.slot);
+        if(victimRecord!=null) {
+            int victimKey=BUserHandle.getUid(victimRecord.userId,BUserHandle.getAppId(victimRecord.buid));
+            victimRecord.expectedExit=true;
+            BActivityManagerService.get().clearPendingStubIntent(victimRecord.bpid);
+            killVerified(victimRecord);
+            victimRecord.kill();
+            dropRecordL(victimKey,victimRecord);
+            notifyProcessDied(victimRecord.bpid);
+        } else {
+            // Untracked OS process: re-verify its identity on a fresh snapshot
+            // immediately before killing so a recycled pid is never hit.
+            Map<Integer,Integer> fresh=liveSlots();
+            Integer pid=fresh==null?null:fresh.get(choice.slot);
+            if(pid==null || !pid.equals(live.get(choice.slot)))return -1;
+            synchronized(mPidsSelfLocked) {
+                for(ProcessRecord record:mPidsSelfLocked)if(record.bpid==choice.slot)return -1;
+            }
+            if(initializingSlots.contains(choice.slot))return -1;
+            if(choice.kind==SlotPreemptionPolicy.VictimKind.ORPHAN_GOOGLE) {
+                // Fingerprint-verify against the owner file, mirroring
+                // reclaimOrphanL, before touching an untracked process.
+                ProcessSlotOwner owner=ProcessSlotOwner.read(new File(BEnvironment.getProcDir(choice.slot),OWNER_FILE));
+                if(owner==null || owner.slot!=choice.slot || owner.fingerprint.pid!=pid
+                        || owner.fingerprint.uid!=Process.myUid()
+                        || !owner.fingerprint.same(ProcessFingerprint.read(pid)))return -1;
+            }
+            Process.killProcess(pid);
+            if(choice.kind==SlotPreemptionPolicy.VictimKind.ORPHAN_GOOGLE) {
+                FileUtils.deleteDir(BEnvironment.getProcDir(choice.slot));
+            }
+        }
+        recordLifecycle("Preempted process slot for interactive launch: region="+userId
+                +"; package="+packageName+"; slot="+choice.slot+"; victim="+choice.kind);
+        // Wait for the OS process to actually release the slot, then re-pick.
+        long until=android.os.SystemClock.elapsedRealtime()+RECLAIM_TIMEOUT_MS;
+        while(true) {
+            int slot=getUsingBPidL();
+            if(slot>=0)return slot;
+            if(android.os.SystemClock.elapsedRealtime()>=until)return -1;
+            android.os.SystemClock.sleep(25);
+        }
     }
 
     public void restartAppProcess(String packageName, String processName, int userId) {
