@@ -63,6 +63,14 @@ Trang quản lý ở địa chỉ `/admin` (đăng nhập bằng khóa quản tr
 
 Trang công khai `/status` cho khách chưa có key: danh sách máy với trạng thái trống/đang bận/đang tắt và mục mua key — tiêu đề, bảng giá và liên hệ lấy từ biến môi trường `ANT_WEB_SHOP_TITLE`, `ANT_WEB_SHOP_PRICES`, `ANT_WEB_SHOP_CONTACT` của máy chủ (để trống thì ẩn mục mua). Trang khách hiện tên máy như trong app, phân biệt máy đang có người điều khiển, có nút toàn màn hình, và đếm ngược hạn key đổi màu khi còn dưới 10 phút. Ở dạng lưới, ô đang điều khiển phát hình đầy đủ còn các ô nền tự xin điện thoại hạ độ phân giải xuống bậc nhỏ nhất để nhiều máy phát cùng lúc vẫn nhẹ.
 
+## Nhiều thiết bị, một shop (đa máy chủ)
+
+Một máy chủ có thể phục vụ **nhiều thiết bị** chạy app cùng lúc. Mỗi thiết bị có một **Mã máy chủ** (trong app: hộp thoại Điều khiển trên web → trường "Mã máy chủ"; chữ thường, số, `-`, `_`, tối đa 32 ký tự). Một "máy" trên web là cặp **(mã máy chủ, số vùng)**: vùng 1 của thiết bị `pad2` và vùng 1 của thiết bị chính là hai máy khác nhau ở mọi nơi — mã phòng, key gắn máy, lệnh mở/đóng/xóa dữ liệu và bảng trạng thái đều tách theo thiết bị, và lệnh chỉ đi tới đúng thiết bị sở hữu máy đó. Trang /admin nhóm máy theo thiết bị kèm trạng thái kết nối từng thiết bị; trang /status gộp tất cả máy của mọi thiết bị thành một bể chung; key "máy bất kỳ" được cấp máy trống trên bất kỳ thiết bị nào.
+
+Thiết bị chưa đặt mã (app cũ, hoặc để trống) thuộc về máy chủ **`main`** — chính là thế giới một thiết bị trước đây: toàn bộ dữ liệu có sẵn (`ant-rooms.json`, `ant-keys.json`) được hiểu là của `main` mà không cần chuyển đổi, nên nâng cấp không mất gì. Tạo key gắn máy ở thiết bị phụ trên /admin bằng cách viết `pad2:3` trong ô Máy (máy ở thiết bị chính viết số vùng như cũ).
+
+Lưu ý vận hành: **mỗi thiết bị phải có một mã khác nhau**. Hai thiết bị trùng mã sẽ tranh nhau đúng như một thiết bị xuất hiện hai lần (danh sách máy nhảy qua lại, lệnh mở máy đi nhầm thiết bị). Đổi mã trên một thiết bị đang có khách chơi sẽ làm các phiên của thiết bị đó mất hiệu lực sau ít phút — hãy đổi khi máy trống.
+
 ## Kiểm thử máy chủ
 
 ```sh

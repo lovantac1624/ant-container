@@ -264,11 +264,13 @@ final class WebControlSession {
     }
 
     /**
-     * Re-targets this session when the saved server address or publisher
-     * key changed since the session started — a restarted tunnel means a
-     * new address, and standing sessions must follow it on their own
-     * instead of retrying the dead one forever. Runs between attempts,
-     * so an in-flight attempt is never disturbed.
+     * Re-targets this session when the saved server address, publisher
+     * key or host ID changed since the session started — a restarted
+     * tunnel means a new address, and standing sessions must follow it
+     * on their own instead of retrying the dead one forever. A host ID
+     * change re-homes the session under the new device identity: its
+     * next room is created (and its code re-fetched) as that host.
+     * Runs between attempts, so an in-flight attempt is never disturbed.
      */
     private void refreshEndpoint() {
         try {
@@ -280,12 +282,21 @@ final class WebControlSession {
             address = address.trim();
             key = key.trim();
             if (address.isEmpty() || key.isEmpty()) return;
-            WebControlSignaling candidate = new WebControlSignaling(address);
-            if (!candidate.origin().equals(signaling.origin()) || !key.equals(publisherKey)) {
+            WebControlSignaling candidate = new WebControlSignaling(address, WebControlDialog.hostId(prefs));
+            boolean hostChanged = !candidate.hostId().equals(signaling.hostId());
+            if (!candidate.origin().equals(signaling.origin()) || !key.equals(publisherKey) || hostChanged) {
                 signaling = candidate;
                 publisherKey = key;
+                if (hostChanged && roomCode != null) {
+                    // Room codes are per (host, region): the stored code
+                    // names the OLD host's machine. Re-resolve so this
+                    // session re-homes under the new host's own code
+                    // (the fetch also overwrites the stored code).
+                    String regionName = RegionSessionCoordinator.getRegionName(context, regionId, null);
+                    roomCode = WebControlSessions.resolveRoomCode(candidate, prefs, key, regionId, regionName);
+                }
                 LaunchDiagnostics.record("WebControl: server config changed, region=" + regionId
-                        + " now targets " + candidate.origin());
+                        + " now targets " + candidate.origin() + " as host " + candidate.hostId());
             }
         } catch (Exception ignored) {
             // Keep the current endpoint; the next attempt re-checks.

@@ -21,16 +21,16 @@ func TestOrderCapacityBlocksOversell(t *testing.T) {
 	t.Setenv("ANT_WEB_SHOP_PACKAGES", "Goi ngay|15000|1|ngay|1|2")
 	r.packages = parseShopPackages()
 	// The phone has exactly three machines.
-	r.hostReport = map[int]hostRegionState{1: {}, 2: {}, 3: {}}
+	r.hostLinkFor(defaultHostID).report = map[int]hostRegionState{1: {}, 2: {}, 3: {}}
 	// A bound key rents machine 1; a floating key holds machine 2.
-	if _, err := r.keys.create([]int{1}, "bound", time.Hour); err != nil {
+	if _, err := r.keys.create([]machineID{mainMachine(1)}, "bound", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	floating, err := r.keys.createFloating(1, "floating", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := r.keys.addAssigned(floating.ID, 2, time.Now()); !ok {
+	if _, ok := r.keys.addAssigned(floating.ID, mainMachine(2), time.Now()); !ok {
 		t.Fatal("assign floating hold")
 	}
 	if left := r.machinesLeft(); left != 1 {

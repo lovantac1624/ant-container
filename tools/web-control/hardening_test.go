@@ -79,7 +79,7 @@ func TestHostStaleGate(t *testing.T) {
 	// region: the two connections fail independently.
 	roomRequest(t, h, "POST", "/api/host/poll", r.publisherKey, "", nil, http.StatusNoContent)
 	r.hostMu.Lock()
-	r.hostSeen = time.Now().Add(-hostStaleWindow - time.Minute)
+	r.hostLinkFor(defaultHostID).seen = time.Now().Add(-hostStaleWindow - time.Minute)
 	r.hostMu.Unlock()
 	w = roomRequest(t, h, "POST", "/api/keys/"+formatted+"/info", "", "", nil, http.StatusOK)
 	regions := decodeBody(t, w)["regions"].([]any)
@@ -100,7 +100,7 @@ func TestHostStaleGate(t *testing.T) {
 
 	// The host returns: the region is claimable again.
 	r.hostMu.Lock()
-	r.hostSeen = time.Now()
+	r.hostLinkFor(defaultHostID).seen = time.Now()
 	r.hostMu.Unlock()
 	roomRequest(t, h, "POST", "/api/keys/"+formatted+"/claim", "", "",
 		map[string]any{"controller": controller}, http.StatusOK)

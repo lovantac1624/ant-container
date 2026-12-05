@@ -12,29 +12,41 @@ import (
 	"sync"
 )
 
-// regionRegistry assigns each app region a stable standing-room code. The
-// Windows server owns the codes (persisted next to the executable), so the
-// launcher can print every region's code and direct link at startup, and the
-// app simply asks for its region's code instead of inventing one.
+// regionRegistry assigns each machine (host + region) a stable
+// standing-room code. The server owns the codes (persisted next to the
+// executable), so the launcher can print every machine's code and direct
+// link at startup, and the app simply asks for its machine's code
+// instead of inventing one. Codes are random tokens from one registry,
+// so they stay globally unique across hosts: a code always resolves to
+// exactly one machine.
 type regionRegistry struct {
-	mu       sync.Mutex
-	path     string
-	byRegion map[int]*regionCode
+	mu        sync.Mutex
+	path      string
+	byMachine map[machineID]*regionCode
 }
 
 type regionCode struct {
+	// Host is the machine's host device ID. Files written before
+	// multi-host have no host field; those entries belong to the
+	// default host ("main") — see loadRegionRegistry.
+	Host   string `json:"host,omitempty"`
 	Region int    `json:"region"`
 	Name   string `json:"name,omitempty"`
 	Code   string `json:"code"`
 	// Owner is the customer key ID whose buyer last claimed this
-	// region ("" when nobody has, "operator" after a room-code
+	// machine ("" when nobody has, "operator" after a room-code
 	// claim). It drives the handover wipe: a different key claiming
-	// the region must find the previous buyer's game data gone.
+	// the machine must find the previous buyer's game data gone.
 	Owner string `json:"owner,omitempty"`
 }
 
+// machine is the entry's composite identity, with the host defaulted.
+func (e regionCode) machine() machineID {
+	return machineID{Host: normalizeHostID(e.Host), Region: e.Region}
+}
+
 func loadRegionRegistry(path string) *regionRegistry {
-	registry := &regionRegistry{path: path, byRegion: make(map[int]*regionCode)}
+	registry := &regionRegistry{path: path, byMachine: make(map[machineID]*regionCode)}
 	raw := readStoreBytes(path)
 	if raw == nil {
 		return registry
@@ -49,18 +61,24 @@ func loadRegionRegistry(path string) *regionRegistry {
 	for i := range stored.Regions {
 		entry := stored.Regions[i]
 		if entry.Region >= 1 && entry.Region <= 64 && validRoomCode(entry.Code) {
-			registry.byRegion[entry.Region] = &entry
+			// Pre-multi-host files carry no host: the machine is on
+			// the default host (machine() defaults it). The stored
+			// field stays empty for main so a re-save keeps those
+			// entries byte-identical to the legacy format.
+			registry.byMachine[entry.machine()] = &entry
 		}
 	}
 	return registry
 }
 
 func (g *regionRegistry) saveLocked() {
-	regions := make([]regionCode, 0, len(g.byRegion))
-	for _, entry := range g.byRegion {
+	regions := make([]regionCode, 0, len(g.byMachine))
+	for _, entry := range g.byMachine {
 		regions = append(regions, *entry)
 	}
-	sort.Slice(regions, func(i, j int) bool { return regions[i].Region < regions[j].Region })
+	sort.Slice(regions, func(i, j int) bool {
+		return machineLess(regions[i].machine(), regions[j].machine())
+	})
 	raw, err := json.MarshalIndent(map[string]any{"regions": regions}, "", "  ")
 	if err != nil {
 		return
@@ -70,12 +88,12 @@ func (g *regionRegistry) saveLocked() {
 	}
 }
 
-// codeFor returns the region's stable code, generating and persisting one on
-// first use. A non-empty name refreshes the stored display name.
-func (g *regionRegistry) codeFor(region int, name string) (string, error) {
+// codeFor returns the machine's stable code, generating and persisting
+// one on first use. A non-empty name refreshes the stored display name.
+func (g *regionRegistry) codeFor(machine machineID, name string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if entry, ok := g.byRegion[region]; ok {
+	if entry, ok := g.byMachine[machine]; ok {
 		if name != "" && entry.Name != name {
 			entry.Name = name
 			g.saveLocked()
@@ -86,29 +104,33 @@ func (g *regionRegistry) codeFor(region int, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	g.byRegion[region] = &regionCode{Region: region, Name: name, Code: code}
+	storedHost := machine.Host
+	if storedHost == defaultHostID {
+		storedHost = "" // main is the file format's implicit host
+	}
+	g.byMachine[machine] = &regionCode{Host: storedHost, Region: machine.Region, Name: name, Code: code}
 	g.saveLocked()
 	return code, nil
 }
 
-// ownerOf returns the key ID recorded as the region's data owner
-// ("" when the region has no entry or no recorded owner).
-func (g *regionRegistry) ownerOf(region int) string {
+// ownerOf returns the key ID recorded as the machine's data owner
+// ("" when the machine has no entry or no recorded owner).
+func (g *regionRegistry) ownerOf(machine machineID) string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if entry, ok := g.byRegion[region]; ok {
+	if entry, ok := g.byMachine[machine]; ok {
 		return entry.Owner
 	}
 	return ""
 }
 
-// setOwner records the region's data owner, persisting on change.
-// Regions without a registry entry are skipped: ownership only
-// matters once a region has a code, and codes precede any claim.
-func (g *regionRegistry) setOwner(region int, owner string) {
+// setOwner records the machine's data owner, persisting on change.
+// Machines without a registry entry are skipped: ownership only
+// matters once a machine has a code, and codes precede any claim.
+func (g *regionRegistry) setOwner(machine machineID, owner string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	entry, ok := g.byRegion[region]
+	entry, ok := g.byMachine[machine]
 	if !ok || entry.Owner == owner {
 		return
 	}
@@ -116,46 +138,46 @@ func (g *regionRegistry) setOwner(region int, owner string) {
 	g.saveLocked()
 }
 
-// regionOfCode resolves a standing-room code back to its region.
-func (g *regionRegistry) regionOfCode(code string) (int, bool) {
+// regionOfCode resolves a standing-room code back to its machine.
+func (g *regionRegistry) regionOfCode(code string) (machineID, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for _, entry := range g.byRegion {
+	for _, entry := range g.byMachine {
 		if subtle.ConstantTimeCompare([]byte(entry.Code), []byte(code)) == 1 {
-			return entry.Region, true
+			return entry.machine(), true
 		}
 	}
-	return 0, false
+	return machineID{}, false
 }
 
-// codeOf returns the region's code without creating one.
-func (g *regionRegistry) codeOf(region int) (string, bool) {
+// codeOf returns the machine's code without creating one.
+func (g *regionRegistry) codeOf(machine machineID) (string, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	entry, ok := g.byRegion[region]
+	entry, ok := g.byMachine[machine]
 	if !ok {
 		return "", false
 	}
 	return entry.Code, true
 }
 
-// nameOf returns the region's display name as last reported by the app
-// ("" when the region never reported one).
-func (g *regionRegistry) nameOf(region int) string {
+// nameOf returns the machine's display name as last reported by the app
+// ("" when the machine never reported one).
+func (g *regionRegistry) nameOf(machine machineID) string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if entry, ok := g.byRegion[region]; ok {
+	if entry, ok := g.byMachine[machine]; ok {
 		return entry.Name
 	}
 	return ""
 }
 
-// knownCode reports whether code belongs to some region in the registry,
-// regardless of whether that region is currently live.
+// knownCode reports whether code belongs to some machine in the registry,
+// regardless of whether that machine is currently live.
 func (g *regionRegistry) knownCode(code string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for _, entry := range g.byRegion {
+	for _, entry := range g.byMachine {
 		if subtle.ConstantTimeCompare([]byte(entry.Code), []byte(code)) == 1 {
 			return true
 		}
@@ -166,11 +188,13 @@ func (g *regionRegistry) knownCode(code string) bool {
 func (g *regionRegistry) list() []regionCode {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	regions := make([]regionCode, 0, len(g.byRegion))
-	for _, entry := range g.byRegion {
+	regions := make([]regionCode, 0, len(g.byMachine))
+	for _, entry := range g.byMachine {
 		regions = append(regions, *entry)
 	}
-	sort.Slice(regions, func(i, j int) bool { return regions[i].Region < regions[j].Region })
+	sort.Slice(regions, func(i, j int) bool {
+		return machineLess(regions[i].machine(), regions[j].machine())
+	})
 	return regions
 }
 
@@ -184,8 +208,10 @@ func defaultRegionRegistryPath() string {
 	return "ant-rooms.json"
 }
 
-// assignRegionCode lets the app (publisher key) fetch its region's stable
-// standing-room code from the server.
+// assignRegionCode lets the app (publisher key) fetch its machine's
+// stable standing-room code from the server. The host field names the
+// device asking; apps that predate multi-host omit it and get the
+// default host's machine, exactly as before.
 func (r *relay) assignRegionCode(w http.ResponseWriter, q *http.Request) {
 	if !tokenMatches(r.publisherKey, q) {
 		http.Error(w, "publisher key rejected", http.StatusUnauthorized)
@@ -194,6 +220,7 @@ func (r *relay) assignRegionCode(w http.ResponseWriter, q *http.Request) {
 	var body struct {
 		Region int    `json:"region"`
 		Name   string `json:"name"`
+		Host   string `json:"host"`
 	}
 	if !decodeJSON(w, q, &body) {
 		return
@@ -206,12 +233,13 @@ func (r *relay) assignRegionCode(w http.ResponseWriter, q *http.Request) {
 	if len(name) > 64 {
 		name = name[:64]
 	}
-	code, err := r.regions.codeFor(body.Region, name)
+	machine := machineID{Host: normalizeHostID(body.Host), Region: body.Region}
+	code, err := r.regions.codeFor(machine, name)
 	if err != nil {
 		http.Error(w, "cannot generate a code", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"region": body.Region, "code": code})
+	writeJSON(w, http.StatusOK, map[string]any{"region": body.Region, "host": machine.Host, "code": code})
 }
 
 // listRegions serves the launcher/status tooling: every region's code and
@@ -241,6 +269,7 @@ func (r *relay) listRegions(w http.ResponseWriter, q *http.Request) {
 	}
 	r.mu.Unlock()
 	type regionInfo struct {
+		Host      string `json:"host"`
 		Region    int    `json:"region"`
 		Name      string `json:"name,omitempty"`
 		Code      string `json:"code"`
@@ -249,7 +278,7 @@ func (r *relay) listRegions(w http.ResponseWriter, q *http.Request) {
 	}
 	regions := []regionInfo{}
 	for _, entry := range r.regions.list() {
-		info := regionInfo{Region: entry.Region, Name: entry.Name, Code: entry.Code}
+		info := regionInfo{Host: entry.machine().Host, Region: entry.Region, Name: entry.Name, Code: entry.Code}
 		if id, ok := live[entry.Code]; ok {
 			info.Live = true
 			info.SessionID = id

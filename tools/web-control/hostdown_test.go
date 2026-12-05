@@ -41,7 +41,7 @@ func TestBoardsShowAllOffWhenHostGoesSilent(t *testing.T) {
 
 	// The phone dies: no poll for five minutes.
 	r.hostMu.Lock()
-	r.hostSeen = time.Now().Add(-5 * time.Minute)
+	r.hostLinkFor(defaultHostID).seen = time.Now().Add(-5 * time.Minute)
 	r.hostMu.Unlock()
 
 	w = roomRequest(t, h, "GET", "/api/admin/regions", r.publisherKey, "", nil, http.StatusOK)

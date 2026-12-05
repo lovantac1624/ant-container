@@ -15,7 +15,7 @@ func TestFloatingKeyAssignsFreeMachines(t *testing.T) {
 	h := r.handler()
 	// Machine 3 is sharing live; machine 4 exists but is off.
 	liveRoom(t, r, h, 3)
-	if _, err := r.regions.codeFor(4, ""); err != nil {
+	if _, err := r.regions.codeFor(mainMachine(4), ""); err != nil {
 		t.Fatalf("register region 4: %v", err)
 	}
 	controllerA, err := newToken(32)

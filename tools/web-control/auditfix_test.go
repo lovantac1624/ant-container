@@ -23,7 +23,7 @@ func TestWatchFloatingKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := r.keys.addAssigned(entry.ID, 1, time.Now()); !ok {
+	if _, ok := r.keys.addAssigned(entry.ID, mainMachine(1), time.Now()); !ok {
 		t.Fatal("assign")
 	}
 	roomRequest(t, h, "POST", "/api/keys/"+formatKey(entry.Key)+"/watch", "", "",
@@ -173,7 +173,7 @@ func TestMonitorBackup(t *testing.T) {
 	r.orders = loadOrderStore(t.TempDir() + "/ant-orders.json")
 	r.monitorToken = "monitor-token-0123456789abcdef"
 	h := r.handler()
-	if _, err := r.keys.create([]int{1}, "khach", time.Hour); err != nil {
+	if _, err := r.keys.create([]machineID{mainMachine(1)}, "khach", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/monitor/backup", nil)

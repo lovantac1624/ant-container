@@ -19,10 +19,11 @@ import (
 
 const maxPreviewBytes = 512 * 1024
 
-// claimWatch registers a view-only watcher on a region's live session.
+// claimWatch registers a view-only watcher on a machine's live session.
 func (r *relay) claimWatch(w http.ResponseWriter, q *http.Request) {
 	var body struct {
-		Region int `json:"region"`
+		Region int    `json:"region"`
+		Host   string `json:"host"`
 	}
 	if !decodeJSON(w, q, &body) {
 		return
@@ -37,22 +38,18 @@ func (r *relay) claimWatch(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	// A floating key covers the machines it currently holds (its
-	// Assigned set), a bound key its region list — keyRegions is
+	// Assigned set), a bound key its machine list — keyMachines is
 	// the union, so shop-bought floating keys can peek at their
 	// own busy machines like bound keys always could.
-	covered := keyRegions(entry)
-	target := body.Region
-	if target == 0 && len(covered) == 1 {
-		target = covered[0]
+	covered := keyMachines(entry)
+	var target machineID
+	ok := false
+	if body.Region == 0 && body.Host == "" && len(covered) == 1 {
+		target, ok = covered[0], true
+	} else {
+		target, ok = resolveCoveredMachine(covered, body.Host, body.Region)
 	}
-	found := false
-	for _, region := range covered {
-		if region == target {
-			found = true
-			break
-		}
-	}
-	if target == 0 || !found {
+	if !ok {
 		r.mu.Unlock()
 		http.Error(w, "region not covered by this key", http.StatusBadRequest)
 		return
@@ -85,9 +82,9 @@ func (r *relay) claimWatch(w http.ResponseWriter, q *http.Request) {
 	}
 	s.watchers[token] = true
 	r.mu.Unlock()
-	r.pokeHost()
+	r.pokeHost(target.Host)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"id": id, "region": target, "watchToken": token,
+		"id": id, "region": target.Region, "host": target.Host, "watchToken": token,
 	})
 }
 
@@ -142,23 +139,28 @@ func (r *relay) leaveWatch(w http.ResponseWriter, q *http.Request) {
 	id := q.PathValue("id")
 	token, _ := strings.CutPrefix(q.Header.Get("Authorization"), "Bearer ")
 	r.mu.Lock()
+	host := defaultHostID
 	if s := r.find(id); s != nil && token != "" {
 		delete(s.watchers, token)
+		host = normalizeHostID(s.hostID)
 	}
 	r.mu.Unlock()
-	r.pokeHost()
+	r.pokeHost(host)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// watchRegionsLocked lists the regions whose live sessions currently
-// have watchers, so the host poll can tell the app where to publish
-// snapshots. Caller holds r.mu.
-func (r *relay) watchRegionsLocked() []int {
+// watchRegionsLocked lists one host's regions whose live sessions
+// currently have watchers, so that host's poll can tell its app where
+// to publish snapshots. Caller holds r.mu.
+func (r *relay) watchRegionsLocked(host string) []int {
 	if r.regions == nil {
 		return nil
 	}
 	out := []int{}
 	for _, rc := range r.regions.list() {
+		if rc.machine().Host != host {
+			continue
+		}
 		id, ok := r.byCode[rc.Code]
 		if !ok {
 			continue
@@ -171,10 +173,10 @@ func (r *relay) watchRegionsLocked() []int {
 	return out
 }
 
-// pokeHost wakes a pending host poll so watch changes reach the app
+// pokeHost wakes a host's pending poll so watch changes reach its app
 // promptly instead of at the next poll cycle.
-func (r *relay) pokeHost() {
+func (r *relay) pokeHost(host string) {
 	r.hostMu.Lock()
-	r.pokeHostLocked()
+	r.pokeHostLocked(r.hostLinkFor(host))
 	r.hostMu.Unlock()
 }

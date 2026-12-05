@@ -43,7 +43,7 @@ const openPrompt = document.getElementById("open-prompt");
 const openText = document.getElementById("open-text");
 const openButton = document.getElementById("open-button");
 const openError = document.getElementById("open-error");
-let { id, key, code, k, region, embed, assign } = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+let { id, key, code, k, region, host, embed, assign } = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
 // Embedded pages are the tiles of the multi-machine hub: the same control
 // page claimed for one specific region of a multi-region key, without the
 // page chrome and without ever entering hub mode itself.
@@ -52,7 +52,7 @@ if (embedded) document.body.classList.add("embed");
 // Standing-room state: set when this page claimed a room by access code.
 let roomCode, activeController;
 // Customer-key state: set when this page claimed a region with a bought key.
-let customerKey, keyExpiresAt = 0, keyTimer, keyEndTimer, keyRegion = 0;
+let customerKey, keyExpiresAt = 0, keyTimer, keyEndTimer, keyRegion = 0, keyHost = "";
 // Multi-machine hub state (top-level page only): one key, several regions,
 // shown one at a time (list) or all at once (grid) via embedded tiles.
 let hub = null;
@@ -183,7 +183,7 @@ function end(message) {
       if (userEnded || !ended) return;
       ended = false;
       aborter = new AbortController();
-      const reclaim = customerKey ? claimByKey(customerKey, keyRegion) : claimByCode(roomCode);
+      const reclaim = customerKey ? claimByKey(customerKey, keyRegion, { host: keyHost }) : claimByCode(roomCode);
       reclaim.catch(error => {
         if (error.keyDead) {
           // A lapsed key never comes back by retrying: stop for good.
@@ -630,7 +630,7 @@ async function connect() {
       // the hub which one it got so the tile is adopted as that
       // machine's tile instead of being replaced by a second claim.
       if (assign === "1" && keyRegion) {
-        window.parent?.postMessage({ antAssigned: keyRegion }, location.origin);
+        window.parent?.postMessage({ antAssigned: `${keyHost || "main"}:${keyRegion}` }, location.origin);
       }
       return;
     }
@@ -744,6 +744,7 @@ async function claimByKey(keyValue, regionId = 0, opts = {}) {
   const controller = controllerToken();
   const payload = { controller };
   if (regionId) payload.region = regionId;
+  if (opts.host) payload.host = opts.host;
   if (opts.assignNew) payload.assignNew = true;
   const response = await fetch(`/api/keys/${encodeURIComponent(keyValue)}/claim`, {
     method: "POST", headers: { "Content-Type": "application/json" },
@@ -757,6 +758,7 @@ async function claimByKey(keyValue, regionId = 0, opts = {}) {
     try {
       const data = await response.clone().json();
       if (data.assignedRegion) offline.assignedRegion = data.assignedRegion;
+      if (data.assignedHost) offline.assignedHost = data.assignedHost;
     } catch { /* plain-text 404 from a bound key */ }
     throw offline;
   }
@@ -785,6 +787,7 @@ async function claimByKey(keyValue, regionId = 0, opts = {}) {
   id = session.id;
   customerKey = keyValue;
   keyRegion = session.region ?? regionId;
+  keyHost = session.host ?? "";
   keyExpiresAt = session.keyExpiresAt ?? 0;
   activeController = controller;
   try { localStorage.setItem("ant-customer-key", keyValue); } catch { /* storage unavailable */ }
@@ -798,10 +801,12 @@ async function claimByKey(keyValue, regionId = 0, opts = {}) {
 // claimWatch registers a view-only watcher on a region's live session:
 // the page receives snapshots of the machine's screen without taking its
 // controller slot, so it can peek while someone else plays.
-async function claimWatch(keyValue, regionId = 0) {
+async function claimWatch(keyValue, regionId = 0, hostId = "") {
+  const body = { region: regionId };
+  if (hostId) body.host = hostId;
   const response = await fetch(`/api/keys/${encodeURIComponent(keyValue)}/watch`, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ region: regionId }), signal: aborter.signal,
+    body: JSON.stringify(body), signal: aborter.signal,
   });
   if (response.status === 404) {
     const offline = new Error(t("Máy đang ngoại tuyến nên chưa xem được."));
@@ -820,13 +825,13 @@ async function claimWatch(keyValue, regionId = 0) {
 // img element. When the session rotates (the phone restarts sharing) it
 // re-claims the watch against the region's current session a few times
 // before giving up. stop() releases the watch on the server.
-function createWatchView(keyValue, regionId, img, onMessage) {
+function createWatchView(keyValue, regionId, img, onMessage, hostId = "") {
   let stopped = false, timer = 0, sessionId = "", token = "", url = "", failures = 0;
   async function tick() {
     if (stopped) return;
     try {
       if (!token) {
-        const data = await claimWatch(keyValue, regionId);
+        const data = await claimWatch(keyValue, regionId, hostId);
         sessionId = data.id;
         token = data.watchToken;
       }
@@ -904,7 +909,7 @@ async function enterWithKey(keyValue) {
     return;
   }
   const only = info.regions[0];
-  if (only && !only.live && info.hostOnline) {
+  if (only && !only.live && (only.hostOnline ?? info.hostOnline)) {
     showOpenPrompt(keyValue, only);
     return;
   }
@@ -915,7 +920,7 @@ async function enterWithKey(keyValue) {
   const waitDeadline = Date.now() + 90_000;
   for (;;) {
     try {
-      await claimByKey(keyValue, only?.region ?? 0);
+      await claimByKey(keyValue, only?.region ?? 0, { host: only?.host ?? "" });
       return;
     } catch (error) {
       // Someone else is playing this machine: offer the view-only peek
@@ -944,7 +949,7 @@ async function enterFloatingKey(keyValue, info) {
   }
   if (held.length === 1) {
     const only = held[0];
-    if (!only.live && info.hostOnline) {
+    if (!only.live && (only.hostOnline ?? info.hostOnline)) {
       showOpenPrompt(keyValue, only);
       return;
     }
@@ -965,12 +970,14 @@ async function claimFloatingLoop(keyValue, regionId, entry) {
   const waitDeadline = Date.now() + 90_000;
   for (;;) {
     try {
-      await claimByKey(keyValue, regionId);
+      await claimByKey(keyValue, regionId, { host: entry?.host ?? "" });
       return;
     } catch (error) {
       if (error.assignedRegion) {
         const fresh = await fetchKeyInfo(keyValue);
-        const assigned = (fresh.regions ?? []).find(item => item.region === error.assignedRegion);
+        const assigned = (fresh.regions ?? []).find(item =>
+          item.region === error.assignedRegion
+          && (item.host || "main") === (error.assignedHost || "main"));
         if (assigned) {
           showOpenPrompt(keyValue, assigned);
           return;
@@ -993,7 +1000,7 @@ let pendingWatch = null;
 let singleWatch = null;
 
 function showWatchPrompt(keyValue, entry) {
-  pendingWatch = { key: keyValue, region: entry.region, label: regionLabel(entry) };
+  pendingWatch = { key: keyValue, region: entry.region, host: entry.host ?? "", label: regionLabel(entry) };
   pendingOpen = null;
   try { localStorage.setItem("ant-customer-key", keyValue); } catch { /* storage unavailable */ }
   join.hidden = true;
@@ -1007,7 +1014,7 @@ function showWatchPrompt(keyValue, entry) {
 }
 
 function startSingleWatch() {
-  const { key: keyValue, region: regionId, label } = pendingWatch;
+  const { key: keyValue, region: regionId, host: hostId, label } = pendingWatch;
   pendingWatch = null;
   openPrompt.hidden = true;
   workspaceEl.hidden = false;
@@ -1021,7 +1028,7 @@ function startSingleWatch() {
   setStatus("connected", t("Đang xem {0} (chỉ xem)", label));
   singleWatch = createWatchView(keyValue, regionId, frameImage, message => {
     stopSingleWatch(message);
-  });
+  }, hostId);
   frameImage.addEventListener("load", function onLoad() {
     notice.hidden = true;
     frameImage.removeEventListener("load", onLoad);
@@ -1040,18 +1047,30 @@ function stopSingleWatch(message) {
   if (message) joinError.textContent = message;
 }
 
-// regionLabel is how a machine is named for buyers: its in-app name when
-// the phone reported one, with the region number kept for reference.
-function regionLabel(entry) {
-  return entry.name ? t("{0} · Máy {1}", entry.name, entry.region) : t("Máy {0}", entry.region);
+// machineKeyOf is a machine's page-side identity: region numbers repeat
+// across host devices, so hub tiles, tabs and focus track the composite.
+function machineKeyOf(entry) {
+  return `${entry.host || "main"}:${entry.region}`;
 }
 
-// requestOpen asks the phone (through the relay) to open a region of this
-// key. Resolves with the HTTP status; throws only on network failure.
-async function requestOpen(keyValue, regionId) {
+// regionLabel is how a machine is named for buyers: its in-app name when
+// the phone reported one, with the region number kept for reference —
+// plus the host device when it is not the main one, so two "Máy 1"s on
+// different phones stay tellable apart.
+function regionLabel(entry) {
+  const base = entry.name ? t("{0} · Máy {1}", entry.name, entry.region) : t("Máy {0}", entry.region);
+  return entry.host && entry.host !== "main" ? `${base} · ${entry.host}` : base;
+}
+
+// requestOpen asks the machine's own phone (through the relay) to open
+// a region of this key. Resolves with the HTTP status; throws only on
+// network failure.
+async function requestOpen(keyValue, regionId, hostId = "") {
+  const body = { region: regionId };
+  if (hostId) body.host = hostId;
   const response = await fetch(`/api/keys/${encodeURIComponent(keyValue)}/open`, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ region: regionId }), signal: aborter.signal,
+    body: JSON.stringify(body), signal: aborter.signal,
   });
   if (response.status === 403) {
     throw deadKeyError(await response.text());
@@ -1062,11 +1081,11 @@ async function requestOpen(keyValue, regionId) {
 // claimKeyWithWait claims a region that is on its way up (remote-opened):
 // the phone needs time to launch the region and start sharing, so offline
 // answers are retried for up to two minutes.
-async function claimKeyWithWait(keyValue, regionId) {
+async function claimKeyWithWait(keyValue, regionId, hostId = "") {
   const deadline = Date.now() + 120_000;
   for (;;) {
     try {
-      await claimByKey(keyValue, regionId);
+      await claimByKey(keyValue, regionId, { host: hostId });
       return;
     } catch (error) {
       if (!error.offline || Date.now() >= deadline) throw error;
@@ -1100,11 +1119,12 @@ openButton.addEventListener("click", async () => {
   if (!pendingOpen) return;
   const pending = pendingOpen;
   const { key: keyValue, region: regionId } = pending;
+  const hostId = pending.entry?.host ?? "";
   openButton.disabled = true;
   openButton.textContent = t("Đang mở máy…");
   openError.textContent = "";
   try {
-    const openStatus = await requestOpen(keyValue, regionId);
+    const openStatus = await requestOpen(keyValue, regionId, hostId);
     if (openStatus === 503) {
       openError.textContent = t("Điện thoại vừa mất kết nối tới máy chủ. Thử lại sau ít phút.");
       openButton.disabled = false;
@@ -1114,7 +1134,7 @@ openButton.addEventListener("click", async () => {
     if (openStatus !== 200 && openStatus !== 202) throw new Error(t("Không gửi được lệnh mở máy."));
     openPrompt.hidden = true;
     pendingOpen = null;
-    await claimKeyWithWait(keyValue, regionId);
+    await claimKeyWithWait(keyValue, regionId, hostId);
   } catch (error) {
     if (error.keyDead) {
       openPrompt.hidden = true;
@@ -1140,7 +1160,7 @@ async function claimEmbeddedKey(keyValue) {
   const conflictDeadline = Date.now() + 20_000;
   for (;;) {
     try {
-      await claimByKey(keyValue, target, { assignNew: assign === "1" });
+      await claimByKey(keyValue, target, { assignNew: assign === "1", host: host ?? "" });
       return;
     } catch (error) {
       if (error.keyDead) throw error;
@@ -1655,8 +1675,8 @@ function enterHub(keyValue, info) {
   try { localStorage.setItem("ant-customer-key", keyValue); } catch { /* storage unavailable */ }
   hub = {
     key: keyValue, mode: "list",
-    active: info.regions[0]?.region ?? 0, regions: info.regions,
-    focus: info.regions[0]?.region ?? 0,
+    active: info.regions[0] ? machineKeyOf(info.regions[0]) : "", regions: info.regions,
+    focus: info.regions[0] ? machineKeyOf(info.regions[0]) : "",
     hostOnline: Boolean(info.hostOnline),
     floating: Boolean(info.floating),
     slots: info.slots ?? info.regions.length,
@@ -1712,15 +1732,15 @@ function renderHubTabs() {
     const tab = document.createElement("button");
     tab.type = "button";
     tab.className = "machine-tab";
-    tab.dataset.active = String(hub.mode === "list" && entry.region === hub.active);
+    tab.dataset.active = String(hub.mode === "list" && machineKeyOf(entry) === hub.active);
     const dot = document.createElement("span");
     dot.className = "dot";
     dot.dataset.live = String(entry.live);
     dot.dataset.busy = String(entry.live && entry.busy);
     tab.append(dot, regionLabel(entry));
     tab.addEventListener("click", () => {
-      hub.active = entry.region;
-      hub.focus = entry.region;
+      hub.active = machineKeyOf(entry);
+      hub.focus = machineKeyOf(entry);
       hub.showAssign = false;
       if (hub.mode !== "list") setHubMode("list");
       renderHubTabs();
@@ -1768,12 +1788,12 @@ window.addEventListener("message", event => {
   if (event.data?.antAssigned && hub && hub.assignTile && hub.assignTile.contentWindow === event.source) {
     // The assignment tile claimed its machine: adopt it in place as
     // that machine's tile so the stream is not claimed twice.
-    const regionId = event.data.antAssigned;
-    hub.assignTile.dataset.region = regionId;
+    const machineKey = event.data.antAssigned;
+    hub.assignTile.dataset.region = machineKey;
     hub.assignTile.dataset.kind = "live";
     hub.assignTile = null;
-    hub.active = regionId;
-    hub.focus = regionId;
+    hub.active = machineKey;
+    hub.focus = machineKey;
     refreshHubStatus();
     return;
   }
@@ -1792,18 +1812,18 @@ window.addEventListener("message", event => {
 function hubTile(entry) {
   if (entry.live && !entry.busy) {
     const tile = document.createElement("iframe");
-    tile.src = `${location.pathname}#k=${encodeURIComponent(hub.key)}&region=${entry.region}&embed=1`;
+    tile.src = `${location.pathname}#k=${encodeURIComponent(hub.key)}&region=${entry.region}&host=${encodeURIComponent(entry.host || "main")}&embed=1`;
     tile.title = regionLabel(entry);
     tile.allow = "autoplay; fullscreen";
     tile.allowFullscreen = true;
-    tile.dataset.region = entry.region;
+    tile.dataset.region = machineKeyOf(entry);
     tile.dataset.kind = "live";
     armTileWatchdog(tile);
     return tile;
   }
   const tile = document.createElement("div");
   tile.className = "open-tile";
-  tile.dataset.region = entry.region;
+  tile.dataset.region = machineKeyOf(entry);
   const label = document.createElement("p");
   tile.append(label);
   if (entry.live) { // live but held by another viewer
@@ -1820,7 +1840,7 @@ function hubTile(entry) {
   }
   tile.dataset.kind = "off";
   label.textContent = t("{0} đang tắt", regionLabel(entry));
-  if (hub.hostOnline) {
+  if (entry.hostOnline ?? hub.hostOnline) {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = t("Mở máy");
@@ -1828,7 +1848,7 @@ function hubTile(entry) {
       button.disabled = true;
       button.textContent = t("Đang mở máy…");
       try {
-        const openStatus = await requestOpen(hub.key, entry.region);
+        const openStatus = await requestOpen(hub.key, entry.region, entry.host ?? "");
         if (openStatus === 503) {
           label.textContent = t("Máy {0}: điện thoại vừa mất kết nối tới máy chủ.", entry.region);
           button.textContent = t("Mở máy");
@@ -1866,7 +1886,7 @@ function hubTile(entry) {
 function hubWatchTile(entry) {
   const tile = document.createElement("div");
   tile.className = "watch-tile";
-  tile.dataset.region = entry.region;
+  tile.dataset.region = machineKeyOf(entry);
   tile.dataset.kind = "watch";
   const img = document.createElement("img");
   img.alt = regionLabel(entry);
@@ -1875,7 +1895,7 @@ function hubWatchTile(entry) {
   note.textContent = t("Đang xem {0} (chỉ xem) — đang chờ hình…", regionLabel(entry));
   const view = createWatchView(hub.key, entry.region, img, message => {
     note.textContent = message;
-  });
+  }, entry.host ?? "");
   tile._watchView = view;
   img.addEventListener("load", () => {
     note.textContent = t("Đang xem {0} — chỉ xem, không điều khiển được.", regionLabel(entry));
@@ -1898,12 +1918,11 @@ function renderHubStage() {
   if (!hub) return;
   stage.dataset.mode = hub.mode;
   const shown = hub.showAssign && hub.mode === "list" ? []
-    : hub.mode === "grid" ? hub.regions : hub.regions.filter(entry => entry.region === hub.active);
-  const byRegion = new Map(hub.regions.map(entry => [entry.region, entry]));
+    : hub.mode === "grid" ? hub.regions : hub.regions.filter(entry => machineKeyOf(entry) === hub.active);
+  const byRegion = new Map(hub.regions.map(entry => [machineKeyOf(entry), entry]));
   for (const child of [...stage.children]) {
     if (child.dataset.kind === "assign") continue;
-    const regionId = Number(child.dataset.region);
-    const entry = byRegion.get(regionId);
+    const entry = byRegion.get(child.dataset.region);
     if (!entry || !shown.includes(entry)) {
       child._watchView?.stop();
       child.remove();
@@ -1918,16 +1937,16 @@ function renderHubStage() {
     else if (!entry.live) wantKind = "off";
     else if (entry.busy && child.dataset.kind !== "live") wantKind = "busy";
     else wantKind = "live";
-    // An offline tile also goes stale when the phone's reachability flips:
+    // An offline tile also goes stale when its phone's reachability flips:
     // it must gain or lose its remote-open button.
-    const staleOff = wantKind === "off" && Boolean(child.querySelector("button")) !== hub.hostOnline;
+    const staleOff = wantKind === "off" && Boolean(child.querySelector("button")) !== (entry.hostOnline ?? hub.hostOnline);
     if (child.dataset.kind !== wantKind || staleOff) {
       child._watchView?.stop();
       child.replaceWith(hubTile(entry));
     }
   }
   for (const entry of shown) {
-    if (!stage.querySelector(`[data-region="${entry.region}"]`)) stage.append(hubTile(entry));
+    if (!stage.querySelector(`[data-region="${machineKeyOf(entry)}"]`)) stage.append(hubTile(entry));
   }
   // A floating key's assignment tile lives outside the region sync:
   // it is created on demand, claims a fresh machine itself, and is
@@ -1963,8 +1982,7 @@ function setHubMode(mode) {
 function applyHubQuality() {
   if (!hub) return;
   for (const frame of stage.querySelectorAll("iframe")) {
-    const regionId = Number(frame.dataset.region);
-    const target = hub.mode === "list" || regionId === hub.focus ? 1 : 0.55;
+    const target = hub.mode === "list" || frame.dataset.region === hub.focus ? 1 : 0.55;
     frame.contentWindow?.postMessage({ antQuality: target }, location.origin);
   }
 }
@@ -1974,7 +1992,7 @@ window.addEventListener("message", event => {
   const frame = [...stage.querySelectorAll("iframe")]
     .find(candidate => candidate.contentWindow === event.source);
   if (!frame) return;
-  if (event.data?.antFocus) hub.focus = Number(frame.dataset.region);
+  if (event.data?.antFocus) hub.focus = frame.dataset.region;
   if (event.data?.antFocus || event.data?.antReady) applyHubQuality();
 });
 
@@ -2087,7 +2105,7 @@ reportButton?.addEventListener("click", async () => {
     const response = await fetch("/api/report", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ key: customerKey ?? "", region: keyRegion, text: text.trim() }),
+      body: JSON.stringify({ key: customerKey ?? "", region: keyRegion, host: keyHost, text: text.trim() }),
     });
     alert(response.ok ? t("Đã gửi báo lỗi — shop sẽ kiểm tra sớm nhất.") : t("Không gửi được báo lỗi, thử lại sau hoặc nhắn Zalo cho shop."));
   } catch {

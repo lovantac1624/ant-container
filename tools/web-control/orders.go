@@ -263,16 +263,21 @@ func (r *relay) shopEnabled() bool {
 // registry stands in. It returns -1 when no machine is known at
 // all, in which case capacity is not enforced.
 func (r *relay) machinesLeftBase() int {
-	universe := map[int]bool{}
+	universe := map[machineID]bool{}
 	r.hostMu.Lock()
-	for region := range r.hostReport {
-		universe[region] = true
+	reported := false
+	for host, link := range r.hosts {
+		if len(link.report) > 0 {
+			reported = true
+		}
+		for region := range link.report {
+			universe[machineID{Host: host, Region: region}] = true
+		}
 	}
-	reported := len(r.hostReport) > 0
 	r.hostMu.Unlock()
 	if !reported && r.regions != nil {
 		for _, rc := range r.regions.list() {
-			universe[rc.Region] = true
+			universe[rc.machine()] = true
 		}
 	}
 	if len(universe) == 0 {
@@ -281,14 +286,14 @@ func (r *relay) machinesLeftBase() int {
 	left := len(universe)
 	if r.keys != nil {
 		now := time.Now()
-		committed := map[int]bool{}
+		committed := map[machineID]bool{}
 		for _, entry := range r.keys.list() {
 			if entry.status(now) != "active" {
 				continue
 			}
-			for _, region := range keyRegions(entry) {
-				if universe[region] {
-					committed[region] = true
+			for _, machine := range keyMachines(entry) {
+				if universe[machine] {
+					committed[machine] = true
 				}
 			}
 		}

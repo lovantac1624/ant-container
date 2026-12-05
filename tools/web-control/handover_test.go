@@ -15,7 +15,7 @@ import (
 // existing keys, so these tests create the second one directly.
 func secondKeyForRegion(t *testing.T, r *relay, region int) string {
 	t.Helper()
-	entry, err := r.keys.create([]int{region}, "B", 24*time.Hour)
+	entry, err := r.keys.create([]machineID{mainMachine(region)}, "B", 24*time.Hour)
 	if err != nil {
 		t.Fatalf("create second key: %v", err)
 	}
@@ -28,7 +28,7 @@ func TestFloatingHoldIsStickyForKeyLifetime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := r.keys.addAssigned(key.ID, 4, time.Now()); !ok {
+	if _, ok := r.keys.addAssigned(key.ID, mainMachine(4), time.Now()); !ok {
 		t.Fatal("addAssigned failed")
 	}
 	entry, ok := r.keys.find(normalizeKey(key.Key))
@@ -38,8 +38,8 @@ func TestFloatingHoldIsStickyForKeyLifetime(t *testing.T) {
 	r.mu.Lock()
 	held := r.floatingHeldLocked(entry, time.Now().Add(50*time.Minute))
 	r.mu.Unlock()
-	if len(held) != 1 || held[0] != 4 {
-		t.Fatalf("held after 50 minutes = %v, want [4]", held)
+	if len(held) != 1 || held[0] != mainMachine(4) {
+		t.Fatalf("held after 50 minutes = %v, want [main:4]", held)
 	}
 	r.mu.Lock()
 	held = r.floatingHeldLocked(entry, time.Now().Add(2*time.Hour))
@@ -54,7 +54,7 @@ func TestFloatingHoldIsStickyForKeyLifetime(t *testing.T) {
 func releaseController(r *relay, region int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if s := r.regionSessionLocked(region); s != nil {
+	if s := r.machineSessionLocked(mainMachine(region)); s != nil {
 		s.controller = ""
 	}
 }
@@ -62,7 +62,7 @@ func releaseController(r *relay, region int) {
 func pendingWipeFor(r *relay, region int) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	_, ok := r.pendingWipe[region]
+	_, ok := r.pendingWipe[mainMachine(region)]
 	return ok
 }
 
@@ -116,11 +116,11 @@ func TestHandoverWipeGatesClaimUntilAck(t *testing.T) {
 	}
 	roomRequest(t, h, "POST", "/api/keys/"+keyB+"/claim", "", "",
 		map[string]any{"controller": controllerB}, http.StatusOK)
-	if owner := r.regions.ownerOf(3); owner == "" || owner == decodeKeyID(t, r, keyA) {
+	if owner := r.regions.ownerOf(mainMachine(3)); owner == "" || owner == decodeKeyID(t, r, keyA) {
 		t.Fatalf("owner after B claim = %q, want B's key id", owner)
 	}
-	if want := decodeKeyID(t, r, keyB); r.regions.ownerOf(3) != want {
-		t.Fatalf("owner = %q, want %q", r.regions.ownerOf(3), want)
+	if want := decodeKeyID(t, r, keyB); r.regions.ownerOf(mainMachine(3)) != want {
+		t.Fatalf("owner = %q, want %q", r.regions.ownerOf(mainMachine(3)), want)
 	}
 }
 
@@ -244,7 +244,7 @@ func TestFloatingHandoverWipesBeforePlay(t *testing.T) {
 		t.Fatal("revoke key A failed")
 	}
 	r.mu.Lock()
-	if code, ok := r.regions.codeOf(3); ok {
+	if code, ok := r.regions.codeOf(mainMachine(3)); ok {
 		if id, ok := r.byCode[code]; ok {
 			delete(r.sessions, id)
 			delete(r.byCode, code)
@@ -272,7 +272,7 @@ func TestFloatingHandoverWipesBeforePlay(t *testing.T) {
 	liveRoom(t, r, h, 3)
 	roomRequest(t, h, "POST", "/api/keys/"+formatKey(keyB.Key)+"/claim", "", "",
 		map[string]any{"controller": controllerB}, http.StatusOK)
-	if owner := r.regions.ownerOf(3); owner != keyB.ID {
+	if owner := r.regions.ownerOf(mainMachine(3)); owner != keyB.ID {
 		t.Fatalf("owner = %q, want key B %q", owner, keyB.ID)
 	}
 }

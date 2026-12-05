@@ -12,7 +12,7 @@ import (
 // new key would land on wiped or different machines).
 func TestRenewalExtendsExistingKey(t *testing.T) {
 	r, fake, h := paypalRelay(t)
-	entry, err := r.keys.create([]int{1, 2}, "khach quen", time.Hour)
+	entry, err := r.keys.create([]machineID{mainMachine(1), mainMachine(2)}, "khach quen", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestRenewalExtendsExistingKey(t *testing.T) {
 // refused at both the info check and order creation.
 func TestRenewalKeyStates(t *testing.T) {
 	r, _, h := paypalRelay(t)
-	expired, err := r.keys.create([]int{3}, "", -time.Hour)
+	expired, err := r.keys.create([]machineID{mainMachine(3)}, "", -time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestRenewalKeyStates(t *testing.T) {
 	roomRequest(t, h, "POST", "/api/shop/order", "", "",
 		map[string]any{"packageId": "p0", "gateway": "paypal", "renewKey": expired.Key}, http.StatusOK)
 
-	revoked, err := r.keys.create([]int{4}, "", time.Hour)
+	revoked, err := r.keys.create([]machineID{mainMachine(4)}, "", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestRenewalKeyStates(t *testing.T) {
 	roomRequest(t, h, "POST", "/api/shop/order", "", "",
 		map[string]any{"packageId": "p0", "gateway": "paypal", "renewKey": revoked.Key}, http.StatusBadRequest)
 
-	ghost, err := r.keys.create([]int{5}, "", time.Hour)
+	ghost, err := r.keys.create([]machineID{mainMachine(5)}, "", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -91,7 +91,10 @@ final class WebControlHostLink {
             }
             try {
                 long pollStartMs = System.currentTimeMillis();
-                int status = pollOnce(appContext, address.trim(), publisherKey.trim());
+                // Read per poll pass: a host ID saved in the dialog
+                // takes effect on the very next poll, no restart.
+                String hostId = WebControlDialog.hostId(prefs);
+                int status = pollOnce(appContext, address.trim(), publisherKey.trim(), hostId);
                 if (status == 200 || status == 204) {
                     backoffSeconds = 5;
                     // The server holds a poll ~25 s, so an instant answer
@@ -137,7 +140,7 @@ final class WebControlHostLink {
         }
     }
 
-    private static int pollOnce(Context appContext, String address, String publisherKey)
+    private static int pollOnce(Context appContext, String address, String publisherKey, String hostId)
             throws Exception {
         String base = address.endsWith("/") ? address.substring(0, address.length() - 1) : address;
         HttpURLConnection connection =
@@ -155,7 +158,7 @@ final class WebControlHostLink {
                 sentAcks = new java.util.ArrayList<>(loadWipeRegions(appContext, KEY_WIPED_ACK));
             }
             try (OutputStream out = connection.getOutputStream()) {
-                out.write(stateReport(appContext, sentAcks).getBytes(StandardCharsets.UTF_8));
+                out.write(stateReport(appContext, sentAcks, hostId).getBytes(StandardCharsets.UTF_8));
             }
             int status = connection.getResponseCode();
             // Any answered poll proves the relay received this report,
@@ -240,10 +243,12 @@ final class WebControlHostLink {
         }
     }
 
-    /** The region-state report sent with every poll: all regions this
-     * phone has, each with its name and whether its display is open,
-     * plus the handover wipes completed since the relay last heard. */
-    private static String stateReport(Context appContext, java.util.List<Integer> wipedAcks) {
+    /** The region-state report sent with every poll: this phone's host
+     * ID, all regions it has (each with its name and whether its
+     * display is open), plus the handover wipes completed since the
+     * relay last heard. Region numbers are this device's own — the
+     * relay namespaces them under the host ID. */
+    private static String stateReport(Context appContext, java.util.List<Integer> wipedAcks, String hostId) {
         try {
             java.util.Set<Integer> open = new java.util.HashSet<>(
                     VirtualDisplayManager.getActiveRegionIds());
@@ -257,6 +262,7 @@ final class WebControlHostLink {
                 regions.put(entry);
             }
             JSONObject body = new JSONObject();
+            body.put("hostId", hostId);
             body.put("regions", regions);
             if (wipedAcks != null && !wipedAcks.isEmpty()) {
                 JSONArray wiped = new JSONArray();

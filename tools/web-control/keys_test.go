@@ -29,7 +29,7 @@ func decodeBody(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
 // returning the session id and host token.
 func liveRoom(t *testing.T, r *relay, h http.Handler, region int) (string, string) {
 	t.Helper()
-	code, err := r.regions.codeFor(region, "")
+	code, err := r.regions.codeFor(mainMachine(region), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestCustomerKeyExpiredUnknownAndOffline(t *testing.T) {
 	}
 
 	// An already-lapsed key is refused as expired, not as a wrong guess.
-	lapsed, err := r.keys.create([]int{5}, "het han", -time.Hour)
+	lapsed, err := r.keys.create([]machineID{mainMachine(5)}, "het han", -time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestCustomerKeyExpiredUnknownAndOffline(t *testing.T) {
 
 	// A valid key for an offline region stays 404 without ever locking the
 	// buyer out, however often they retry while the region is down.
-	offline, err := r.keys.create([]int{6}, "chua mo", 24*time.Hour)
+	offline, err := r.keys.create([]machineID{mainMachine(6)}, "chua mo", 24*time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestKeyClaimDrainsAfterViewerLeaves(t *testing.T) {
 	r := keyRelay(t)
 	h := r.handler()
 	sessionID, hostToken := liveRoom(t, r, h, 7)
-	code, _ := r.regions.codeOf(7)
+	code, _ := r.regions.codeOf(mainMachine(7))
 	// A published offer marks a real WebRTC session whose peer can die.
 	roomRequest(t, h, "POST", "/api/sessions/"+sessionID+"/offer", hostToken, "",
 		map[string]string{"type": "offer", "sdp": "v=0\r\ns=offer\r\n"}, http.StatusNoContent)
@@ -173,7 +173,7 @@ func TestKeyClaimDrainsAfterViewerLeaves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := r.keys.create([]int{7}, "Khach A", time.Hour)
+	created, err := r.keys.create([]machineID{mainMachine(7)}, "Khach A", time.Hour)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}

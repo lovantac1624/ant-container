@@ -14,12 +14,12 @@ func TestKeyStoreRecoversFromBackup(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "ant-keys.json")
 	store := loadKeyStore(path)
-	entry, err := store.create([]int{1}, "khach", time.Hour)
+	entry, err := store.create([]machineID{mainMachine(1)}, "khach", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// A second save so .bak holds a complete previous generation.
-	if _, err := store.create([]int{2}, "khach 2", time.Hour); err != nil {
+	if _, err := store.create([]machineID{mainMachine(2)}, "khach 2", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, []byte("{corrupt"), 0o600); err != nil {

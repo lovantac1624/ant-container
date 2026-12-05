@@ -59,6 +59,7 @@ ul { margin: 0; padding-left: 18px; }
 .check input { width: 16px; height: 16px; margin-top: 2px; flex: none; }
 .check strong { color: #e8edf2; font-size: 13px; }
 .regions-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 8px; }
+.region-host-header { grid-column: 1 / -1; font-size: 13px; font-weight: 600; color: #c7d2e0; margin-top: 6px; }
 .region-tile { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid #2a333f; border-radius: 8px; background: #0d1116; }
 .region-tile-name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .region-tile-state { font-size: 11px; letter-spacing: .4px; color: #9fb0c1; }

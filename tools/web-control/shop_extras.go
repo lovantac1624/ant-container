@@ -166,6 +166,7 @@ func (r *relay) shopReport(w http.ResponseWriter, q *http.Request) {
 	var body struct {
 		Key    string `json:"key"`
 		Region int    `json:"region"`
+		Host   string `json:"host"`
 		Text   string `json:"text"`
 	}
 	if !decodeJSON(w, q, &body) {
@@ -186,6 +187,9 @@ func (r *relay) shopReport(w http.ResponseWriter, q *http.Request) {
 	}
 	if body.Region >= 1 && body.Region <= 64 {
 		fields["region"] = body.Region
+	}
+	if host := normalizeHostID(body.Host); body.Host != "" {
+		fields["host"] = host
 	}
 	r.recordUsage("buyer_report", fields)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})

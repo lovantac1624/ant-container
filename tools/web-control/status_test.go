@@ -12,10 +12,10 @@ func TestPublicStatus(t *testing.T) {
 	r := keyRelay(t)
 	h := r.handler()
 	liveRoom(t, r, h, 5)
-	if _, err := r.regions.codeFor(6, "May Sau"); err != nil {
+	if _, err := r.regions.codeFor(mainMachine(6), "May Sau"); err != nil {
 		t.Fatal(err)
 	}
-	code, _ := r.regions.codeOf(5)
+	code, _ := r.regions.codeOf(mainMachine(5))
 
 	w := roomRequest(t, h, "GET", "/api/status", "", "", nil, http.StatusOK)
 	body := w.Body.String()

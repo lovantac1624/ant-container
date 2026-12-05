@@ -19,7 +19,7 @@ func forceExpire(r *relay, id string, ago time.Duration) {
 func cleanupPending(r *relay, region int) (wipeRequest, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	pw, ok := r.pendingWipe[region]
+	pw, ok := r.pendingWipe[mainMachine(region)]
 	return pw, ok
 }
 
@@ -37,14 +37,14 @@ func TestExpirySweepQueuesCleanupWipe(t *testing.T) {
 	liveRoom(t, r, h, 3)
 	controller, _ := newToken(32)
 
-	entry, err := r.keys.create([]int{3}, "", time.Hour)
+	entry, err := r.keys.create([]machineID{mainMachine(3)}, "", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 	roomRequest(t, h, "POST", "/api/keys/"+formatKey(entry.Key)+"/claim", "", "",
 		map[string]any{"controller": controller}, http.StatusOK)
 	releaseController(r, 3)
-	if owner := r.regions.ownerOf(3); owner != entry.ID {
+	if owner := r.regions.ownerOf(mainMachine(3)); owner != entry.ID {
 		t.Fatalf("owner = %q, want the claiming key", owner)
 	}
 
@@ -73,7 +73,7 @@ func TestExpirySweepQueuesCleanupWipe(t *testing.T) {
 	}
 	roomRequest(t, h, "POST", "/api/host/poll", r.publisherKey, "",
 		map[string]any{"wipedRegions": []int{3}}, http.StatusNoContent)
-	if owner := r.regions.ownerOf(3); owner != "" {
+	if owner := r.regions.ownerOf(mainMachine(3)); owner != "" {
 		t.Fatalf("owner after cleanup ack = %q, want empty", owner)
 	}
 }
@@ -90,7 +90,7 @@ func TestExtendCancelsCleanupWipe(t *testing.T) {
 	liveRoom(t, r, h, 3)
 	controller, _ := newToken(32)
 
-	entry, err := r.keys.create([]int{3}, "", time.Hour)
+	entry, err := r.keys.create([]machineID{mainMachine(3)}, "", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestRevokeQueuesCleanupWipe(t *testing.T) {
 	liveRoom(t, r, h, 3)
 	controller, _ := newToken(32)
 
-	entry, err := r.keys.create([]int{3}, "", time.Hour)
+	entry, err := r.keys.create([]machineID{mainMachine(3)}, "", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,10 +154,10 @@ func TestPublicStatusShowsRentedMachines(t *testing.T) {
 	r := keyRelay(t)
 	h := r.handler()
 	liveRoom(t, r, h, 6)
-	if _, err := r.regions.codeFor(5, "May Nam"); err != nil {
+	if _, err := r.regions.codeFor(mainMachine(5), "May Nam"); err != nil {
 		t.Fatal(err)
 	}
-	entry, err := r.keys.create([]int{5}, "", time.Hour)
+	entry, err := r.keys.create([]machineID{mainMachine(5)}, "", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

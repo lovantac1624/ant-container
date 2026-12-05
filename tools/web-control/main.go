@@ -43,6 +43,10 @@ type session struct {
 	host, viewer, controller string
 	// code binds the session to a standing room code; empty for one-shot link sessions.
 	code string
+	// hostID is the host device that created this session (its "Mã máy
+	// chủ"); claimable checks that host's liveness, not another's.
+	// Empty (sessions from pre-multi-host tests) reads as "main".
+	hostID string
 	// keyID is the customer key that claimed the controller slot, if any;
 	// the renew handler reports when that key has lapsed so the host ends
 	// the in-progress session.
@@ -109,32 +113,20 @@ type relay struct {
 	publicURL     string
 	publicURLMu   sync.RWMutex
 
-	hostMu         sync.Mutex
-	hostQueue      []int
-	hostCloseQueue []int
-	hostWipeQueue  []int
-	// hostWipeCancelQueue carries wipe cancellations to the host: a
-	// cleanup wipe whose key was renewed in time must be called off
-	// before the app executes it.
-	hostWipeCancelQueue []int
-	hostSignal          chan struct{}
-	hostSeen            time.Time
-	// hostReport is the region set the host app last sent with a poll:
-	// every region it has, its name, and whether its display is open.
-	hostReport map[int]hostRegionState
-	// watchSent is the signature of the watch-region set last reported to
-	// the host, so polls only answer early when it actually changes.
-	watchSent string
+	hostMu sync.Mutex
+	// hosts holds every host device's host-link state by host ID.
+	// Guarded by hostMu.
+	hosts map[string]*hostLink
 
-	// pendingWipe tracks regions whose stored game data belongs to a
+	// pendingWipe tracks machines whose stored game data belongs to a
 	// previous key and must be wiped by the host app before the next
-	// key may claim them: region -> the pending wipe request. Guarded
+	// key may claim them: machine -> the pending wipe request. Guarded
 	// by mu.
-	pendingWipe map[int]wipeRequest
+	pendingWipe map[machineID]wipeRequest
 	// openAfterWipe remembers open requests that arrived while a wipe
-	// was pending for the region; the open is queued when the host
+	// was pending for the machine; the open is queued when the host
 	// acknowledges the wipe. Guarded by mu.
-	openAfterWipe map[int]bool
+	openAfterWipe map[machineID]bool
 }
 
 func main() {
@@ -404,6 +396,16 @@ func (r *relay) create(w http.ResponseWriter, q *http.Request) {
 		http.Error(w, "invalid room code", http.StatusBadRequest)
 		return
 	}
+	// Which host device is publishing: its own label when it sends one,
+	// else the machine its room code belongs to, else the default host
+	// (pre-multi-host apps). Recorded on the session so liveness checks
+	// follow the right device.
+	hostID := normalizeHostID(q.Header.Get("X-Ant-Host-Id"))
+	if q.Header.Get("X-Ant-Host-Id") == "" && code != "" && r.regions != nil {
+		if machine, ok := r.regions.regionOfCode(code); ok {
+			hostID = machine.Host
+		}
+	}
 	id, idErr := newToken(16)
 	host, hostErr := newToken(32)
 	viewer, viewerErr := newToken(32)
@@ -411,7 +413,7 @@ func (r *relay) create(w http.ResponseWriter, q *http.Request) {
 		http.Error(w, "unable to create session", http.StatusInternalServerError)
 		return
 	}
-	s := &session{host: host, viewer: viewer, code: code, expires: time.Now().Add(sessionTTL),
+	s := &session{host: host, viewer: viewer, code: code, hostID: hostID, expires: time.Now().Add(sessionTTL),
 		hostActiveAt: time.Now(),
 		offerReady:   make(chan struct{}), answerReady: make(chan struct{}), ended: make(chan struct{})}
 	if q.Header.Get("X-Ant-Xep-Gach") == "1" {
@@ -511,7 +513,7 @@ func (r *relay) claimable(s *session) bool {
 	// created or renewed within hostDeadWindow — because the link is
 	// a separate connection that can stall (or lag a tunnel restart)
 	// while the app keeps renewing its sessions just fine.
-	if s.code != "" && r.hostStale() && time.Since(s.hostActiveAt) > hostDeadWindow {
+	if s.code != "" && r.hostStaleFor(normalizeHostID(s.hostID)) && time.Since(s.hostActiveAt) > hostDeadWindow {
 		return false
 	}
 	// Only a session whose WebRTC peer actually existed can be draining:
@@ -704,11 +706,11 @@ func (r *relay) claimByCode(w http.ResponseWriter, q *http.Request) {
 	delete(r.codeFails, ip)
 	id := r.byCode[code]
 	// A room-code claim is the operator playing their own machine:
-	// stamp the region's data ownership so the next customer key to
+	// stamp the machine's data ownership so the next customer key to
 	// claim it gets a wiped machine, never the operator's game.
 	if r.regions != nil {
-		if region, ok := r.regions.regionOfCode(code); ok {
-			r.regions.setOwner(region, "operator")
+		if machine, ok := r.regions.regionOfCode(code); ok {
+			r.regions.setOwner(machine, "operator")
 		}
 	}
 	r.mu.Unlock()

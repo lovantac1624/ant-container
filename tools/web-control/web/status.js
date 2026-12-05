@@ -339,6 +339,14 @@ if (resumeOrder) {
   showOrder(resumeOrder);
 }
 
+// machineName labels one machine for shoppers: its reported name and
+// region number, plus the host device when it is not the main one —
+// region numbers repeat across devices in a multi-host shop.
+function machineName(region) {
+  const base = region.name ? t("{0} · Máy {1}", region.name, region.region) : t("Máy {0}", region.region);
+  return region.host && region.host !== "main" ? `${base} · ${region.host}` : base;
+}
+
 async function refresh() {
   try {
     const response = await fetch("/api/status");
@@ -372,7 +380,7 @@ async function refresh() {
       const text = document.createElement("span");
       const name = document.createElement("span");
       name.className = "machine-name";
-      name.textContent = region.name ? t("{0} · Máy {1}", region.name, region.region) : t("Máy {0}", region.region);
+      name.textContent = machineName(region);
       const state = document.createElement("span");
       state.className = "machine-state";
       state.textContent = STATE_LABEL[region.state] ?? region.state;
@@ -478,11 +486,11 @@ keyForm.addEventListener("submit", async (event) => {
       const text = document.createElement("span");
       const name = document.createElement("span");
       name.className = "machine-name";
-      name.textContent = region.name ? t("{0} · Máy {1}", region.name, region.region) : t("Máy {0}", region.region);
+      name.textContent = machineName(region);
       const state = document.createElement("span");
       state.className = "machine-state";
       state.textContent = !region.live
-        ? (data.hostOnline ? t("Đang tắt — mở từ xa được khi vào chơi") : t("Đang tắt"))
+        ? ((region.hostOnline ?? data.hostOnline) ? t("Đang tắt — mở từ xa được khi vào chơi") : t("Đang tắt"))
         : (region.busy ? t("Đang có người chơi") : t("Đang trống — vào chơi ngay"));
       text.append(name, state);
       item.append(dot, text);

@@ -9,14 +9,26 @@ const loginError = document.getElementById("login-error");
 const createForm = document.getElementById("create-form");
 const createRegions = document.getElementById("create-regions");
 
+// machineLabel is how one machine reads in admin: its region number,
+// plus the host device when it is not the default host — region
+// numbers alone repeat across devices.
+function machineLabel(machine) {
+  return machine.host && machine.host !== "main"
+    ? `${machine.region} (${machine.host})`
+    : `${machine.region}`;
+}
+
 // machinesText is how a key's machines read everywhere in admin:
 // the bound list, or the floating summary with its live holds.
 function machinesText(entry) {
   if (entry.floating) {
-    const held = entry.assigned?.length ? ` · đang giữ máy ${entry.assigned.join(", ")}` : "";
+    const heldMachines = entry.assignedMachines
+      ?? (entry.assigned ?? []).map(region => ({ region }));
+    const held = heldMachines.length ? ` · đang giữ máy ${heldMachines.map(machineLabel).join(", ")}` : "";
     return `Bất kỳ · tối đa ${entry.slots ?? 1} máy${held}`;
   }
-  return (entry.regions ?? [entry.region]).join(", ");
+  const machines = entry.machines ?? (entry.regions ?? [entry.region]).map(region => ({ region }));
+  return machines.map(machineLabel).join(", ");
 }
 const createDays = document.getElementById("create-days");
 const createUnit = document.getElementById("create-unit");
@@ -46,11 +58,12 @@ document.addEventListener("keydown", (event) => {
 // code, exactly like a buyer hub tile. The viewer lives outside the
 // tile grid, so board refreshes never unload it.
 function openRegionViewer(region, hostOnline) {
-  regionViewerTitle.textContent = `Máy ${region.region}${region.name ? ` — ${region.name}` : ""}`;
+  const hostSuffix = region.host && region.host !== "main" ? ` · máy chủ ${region.host}` : "";
+  regionViewerTitle.textContent = `Máy ${region.region}${region.name ? ` — ${region.name}` : ""}${hostSuffix}`;
   regionViewer.hidden = false;
   // An off region gets the same remote-open command as Mở máy; the
   // embedded page waits for the region to come up on its own.
-  if (region.state === "off" && hostOnline) regionCommand(region.region, "open");
+  if (region.state === "off" && hostOnline) regionCommand(region.region, "open", region.host);
   regionViewerFrame.src = `/#code=${encodeURIComponent(region.code)}&embed=1`;
 }
 
@@ -281,12 +294,30 @@ async function refreshOrders() {
 // management tab stays short.
 async function refreshRegions() {
   const regionsData = await api("/api/admin/regions")
-    .catch(() => ({ hostOnline: false, regions: [] }));
+    .catch(() => ({ hostOnline: false, hosts: [], regions: [] }));
   regionsList.replaceChildren();
+  // Per-host reachability: each device drives only its own machines.
+  const hostOnline = new Map((regionsData.hosts ?? []).map(host => [host.id, host.online]));
+  const hostSummary = (regionsData.hosts ?? [])
+    .map(host => `${host.id === "main" ? "máy chính" : host.id}: ${host.online ? "đang kết nối" : "MẤT KẾT NỐI"}`)
+    .join(" · ");
   document.getElementById("regions-host").textContent = regionsData.hostOnline
-    ? "Điện thoại đang kết nối — mở/đóng máy ngay trên trang này."
-    : "Điện thoại đang mất kết nối — không gửi được lệnh mở/đóng.";
+    ? `Đang kết nối (${hostSummary}) — mở/đóng máy ngay trên trang này.`
+    : "Mọi điện thoại đang mất kết nối — không gửi được lệnh mở/đóng.";
+  // Machines group under their host device, in board order.
+  let currentHost = null;
   for (const region of regionsData.regions ?? []) {
+    const host = region.host ?? "main";
+    if (host !== currentHost) {
+      currentHost = host;
+      const header = document.createElement("div");
+      header.className = "region-host-header";
+      header.textContent = host === "main"
+        ? `Máy chủ chính ${hostOnline.get(host) ? "· đang kết nối" : "· mất kết nối"}`
+        : `Máy chủ ${host} ${hostOnline.get(host) ? "· đang kết nối" : "· mất kết nối"}`;
+      regionsList.append(header);
+    }
+    const online = hostOnline.get(host) ?? regionsData.hostOnline;
     const item = document.createElement("div");
     item.className = "region-tile";
     item.dataset.state = region.state;
@@ -300,19 +331,19 @@ async function refreshRegions() {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "secondary";
-    button.disabled = !regionsData.hostOnline;
+    button.disabled = !online;
     if (region.state === "off") {
       button.textContent = "Mở máy";
-      button.addEventListener("click", () => regionCommand(region.region, "open"));
+      button.addEventListener("click", () => regionCommand(region.region, "open", host));
     } else {
       button.textContent = "Đóng máy";
-      button.addEventListener("click", () => regionCommand(region.region, "close"));
+      button.addEventListener("click", () => regionCommand(region.region, "close", host));
     }
     const play = document.createElement("button");
     play.type = "button";
     play.textContent = "▶ Xem";
     play.disabled = !region.code;
-    play.addEventListener("click", () => openRegionViewer(region, regionsData.hostOnline));
+    play.addEventListener("click", () => openRegionViewer(region, online));
     const actions = document.createElement("div");
     actions.className = "region-tile-actions";
     actions.append(button, play);
@@ -459,12 +490,13 @@ async function refresh() {
   }
 }
 
-// regionCommand queues a remote open/close on the phone; the board
-// re-renders from the next refresh, with one early refresh to catch the
-// region coming up or going down.
-async function regionCommand(region, action) {
+// regionCommand queues a remote open/close on the machine's own host
+// phone; the board re-renders from the next refresh, with one early
+// refresh to catch the region coming up or going down.
+async function regionCommand(region, action, host) {
   try {
-    await api(`/api/admin/regions/${region}/${action}`, { method: "POST" });
+    const query = host && host !== "main" ? `?host=${encodeURIComponent(host)}` : "";
+    await api(`/api/admin/regions/${region}/${action}${query}`, { method: "POST" });
   } catch { /* the next refresh shows the real state */ }
   setTimeout(() => refreshRegions().catch(() => {}), 2000);
 }
@@ -493,15 +525,37 @@ logoutButton.addEventListener("click", () => {
 createForm.addEventListener("submit", async event => {
   event.preventDefault();
   createError.textContent = "";
-  const regions = [...new Set(createRegions.value.split(/[,\s]+/).filter(Boolean).map(Number))];
-  if (!regions.length || regions.some(region => !Number.isInteger(region) || region < 1 || region > 64)) {
+  // Each token is a machine: "20" on the main device, or "pad2:20" on
+  // the host device whose Mã máy chủ is pad2.
+  const tokens = createRegions.value.split(/[,\s]+/).filter(Boolean);
+  const machines = [];
+  const seenMachines = new Set();
+  for (const token of tokens) {
+    const match = /^(?:([A-Za-z0-9_-]{1,32}):)?(\d{1,2})$/.exec(token);
+    if (!match) {
+      createError.textContent = "Nhập các máy cách nhau dấu phẩy, mỗi máy từ 1 đến 64; máy ở thiết bị phụ viết dạng mã-máy-chủ:máy. Ví dụ: 20, 21, pad2:3";
+      return;
+    }
+    const machine = { region: Number(match[2]) };
+    if (match[1]) machine.host = match[1].toLowerCase();
+    if (machine.region < 1 || machine.region > 64) {
+      createError.textContent = "Nhập các máy cách nhau dấu phẩy, mỗi máy từ 1 đến 64; máy ở thiết bị phụ viết dạng mã-máy-chủ:máy. Ví dụ: 20, 21, pad2:3";
+      return;
+    }
+    const dedupe = `${machine.host ?? "main"}:${machine.region}`;
+    if (!seenMachines.has(dedupe)) {
+      seenMachines.add(dedupe);
+      machines.push(machine);
+    }
+  }
+  if (!machines.length) {
     createError.textContent = "Nhập các máy cách nhau dấu phẩy, mỗi máy từ 1 đến 64. Ví dụ: 20, 21, 22";
     return;
   }
   try {
     const entry = await api("/api/admin/keys", {
       method: "POST",
-      body: JSON.stringify({ regions,
+      body: JSON.stringify({ machines,
         note: createNote.value.trim(),
         ...durationPayload(createUnit.value, Number(createDays.value)) }),
     });

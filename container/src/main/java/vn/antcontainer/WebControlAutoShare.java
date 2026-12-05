@@ -85,7 +85,7 @@ final class WebControlAutoShare {
             if (WebControlSessions.isLive(regionId) || DataBackupManager.areRegionsSuspended()) return;
             VirtualDisplayManager.Session display = VirtualDisplayManager.getSession(regionId);
             if (display == null || !display.isValid()) return;
-            WebControlSignaling signaling = new WebControlSignaling(address);
+            WebControlSignaling signaling = new WebControlSignaling(address, WebControlDialog.hostId(prefs));
             WebControlSession session = new WebControlSession(appContext, display, signaling);
             String regionName = RegionSessionCoordinator.getRegionName(appContext, regionId, null);
             session.setRoomCode(WebControlSessions.resolveRoomCode(

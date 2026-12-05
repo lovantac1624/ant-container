@@ -33,13 +33,20 @@ type customerKey struct {
 	Key string `json:"key"` // normalized: uppercase, no separators
 	// Region is the legacy single-region field, kept in sync with the first
 	// entry of Regions so older servers can still read newer key files.
-	Region     int       `json:"region"`
-	Regions    []int     `json:"regions,omitempty"`
-	Note       string    `json:"note,omitempty"`
-	CreatedAt  time.Time `json:"createdAt"`
-	ExpiresAt  time.Time `json:"expiresAt"`
-	Revoked    bool      `json:"revoked,omitempty"`
-	LastUsedAt time.Time `json:"lastUsedAt,omitempty"`
+	Region  int   `json:"region"`
+	Regions []int `json:"regions,omitempty"`
+	// Machines is the key's bound machine set in multi-host form: each
+	// entry names a host and a region on it. When present it is the
+	// truth; Regions/Region stay in sync with its region numbers so
+	// older servers can still read newer key files. Files written
+	// before multi-host have no Machines: every region is on the
+	// default host (see machineList).
+	Machines   []keyMachine `json:"machines,omitempty"`
+	Note       string       `json:"note,omitempty"`
+	CreatedAt  time.Time    `json:"createdAt"`
+	ExpiresAt  time.Time    `json:"expiresAt"`
+	Revoked    bool         `json:"revoked,omitempty"`
+	LastUsedAt time.Time    `json:"lastUsedAt,omitempty"`
 	// Floating keys are not bound to machines when sold: the key rents
 	// Slots machines and the relay assigns whichever machine is free
 	// when the buyer claims. Assigned holds the key's machines; the
@@ -51,14 +58,46 @@ type customerKey struct {
 	Assigned []keyAssignment `json:"assigned,omitempty"`
 }
 
-// keyAssignment is one machine a floating key currently holds.
-type keyAssignment struct {
-	Region int   `json:"region"`
-	At     int64 `json:"at"` // unix milli, when the reservation was made
+// keyMachine is one bound machine in a key file / key info payload:
+// a region on a host. Host is omitted for the default host, matching
+// the pre-multi-host format.
+type keyMachine struct {
+	Host   string `json:"host,omitempty"`
+	Region int    `json:"region"`
 }
 
-// regionList is the key's region set: the multi-region field when present,
-// otherwise the legacy single region.
+// id is the entry's composite identity, with the host defaulted.
+func (m keyMachine) id() machineID {
+	return machineID{Host: normalizeHostID(m.Host), Region: m.Region}
+}
+
+// keyMachineOf builds the stored form of a machine (default host elided).
+func keyMachineOf(machine machineID) keyMachine {
+	host := machine.Host
+	if host == defaultHostID {
+		host = ""
+	}
+	return keyMachine{Host: host, Region: machine.Region}
+}
+
+// keyAssignment is one machine a floating key currently holds.
+type keyAssignment struct {
+	// Host is the machine's host device; empty in pre-multi-host
+	// files, where every assignment was on the default host.
+	Host   string `json:"host,omitempty"`
+	Region int    `json:"region"`
+	At     int64  `json:"at"` // unix milli, when the reservation was made
+}
+
+// machine is the assignment's composite identity, with the host defaulted.
+func (a keyAssignment) machine() machineID {
+	return machineID{Host: normalizeHostID(a.Host), Region: a.Region}
+}
+
+// regionList is the key's region-number set: the multi-region field when
+// present, otherwise the legacy single region. Kept for the displays
+// that only ever showed numbers (CSV export, legacy payloads); logic
+// that decides WHICH machine a key means uses machineList.
 func (k customerKey) regionList() []int {
 	if len(k.Regions) > 0 {
 		return k.Regions
@@ -69,17 +108,76 @@ func (k customerKey) regionList() []int {
 	return nil
 }
 
-func (k customerKey) covers(region int) bool {
-	for _, candidate := range k.regionList() {
-		if candidate == region {
+// machineList is the key's bound machines: the multi-host field when
+// present, otherwise the region set mapped onto the default host.
+func (k customerKey) machineList() []machineID {
+	if len(k.Machines) > 0 {
+		machines := make([]machineID, 0, len(k.Machines))
+		for _, entry := range k.Machines {
+			machines = append(machines, entry.id())
+		}
+		return machines
+	}
+	regions := k.regionList()
+	machines := make([]machineID, 0, len(regions))
+	for _, region := range regions {
+		machines = append(machines, mainMachine(region))
+	}
+	return machines
+}
+
+// assignedMachines is the machines a floating key currently holds.
+func (k customerKey) assignedMachines() []machineID {
+	machines := make([]machineID, 0, len(k.Assigned))
+	for _, a := range k.Assigned {
+		machines = append(machines, a.machine())
+	}
+	return machines
+}
+
+func (k customerKey) coversMachine(machine machineID) bool {
+	for _, candidate := range k.machineList() {
+		if candidate == machine {
 			return true
 		}
 	}
 	return false
 }
 
+// resolveCoveredMachine picks the machine a key-holder request means
+// from the key's covered set (bound machines, or a floating key's held
+// machines): an explicit host names it directly; without one, the
+// region number must match exactly one covered machine — a key holding
+// region 1 on two hosts has to say which device it means.
+func resolveCoveredMachine(covered []machineID, host string, region int) (machineID, bool) {
+	if region < 1 || region > 64 {
+		return machineID{}, false
+	}
+	if host != "" {
+		machine := machineID{Host: normalizeHostID(host), Region: region}
+		for _, candidate := range covered {
+			if candidate == machine {
+				return machine, true
+			}
+		}
+		return machineID{}, false
+	}
+	var match machineID
+	found := false
+	for _, candidate := range covered {
+		if candidate.Region != region {
+			continue
+		}
+		if found {
+			return machineID{}, false // ambiguous across hosts
+		}
+		match, found = candidate, true
+	}
+	return match, found
+}
+
 // slotCount is how many machines the key may hold at once: the slot
-// count for a floating key, the region count for a bound one.
+// count for a floating key, the machine count for a bound one.
 func (k customerKey) slotCount() int {
 	if k.Floating {
 		if k.Slots > 0 {
@@ -87,7 +185,7 @@ func (k customerKey) slotCount() int {
 		}
 		return 1
 	}
-	return len(k.regionList())
+	return len(k.machineList())
 }
 
 func (k customerKey) status(now time.Time) string {
@@ -262,6 +360,23 @@ func validRegionSet(regions []int) bool {
 	return true
 }
 
+// validMachineSet is validRegionSet for composite machines: 1–64
+// distinct (host, region) pairs, region numbers in range, host labels
+// already normalized by the caller.
+func validMachineSet(machines []machineID) bool {
+	if len(machines) == 0 || len(machines) > 64 {
+		return false
+	}
+	seen := make(map[machineID]bool, len(machines))
+	for _, machine := range machines {
+		if machine.Region < 1 || machine.Region > 64 || seen[machine] {
+			return false
+		}
+		seen[machine] = true
+	}
+	return true
+}
+
 // mintLocked generates a fresh key string and ID; caller holds s.mu.
 func (s *keyStore) mintLocked() (string, string, error) {
 	for {
@@ -289,19 +404,31 @@ func (s *keyStore) finishLocked(entry *customerKey, ttl time.Duration) customerK
 	return *entry
 }
 
-func (s *keyStore) create(regions []int, note string, ttl time.Duration) (customerKey, error) {
+func (s *keyStore) create(machines []machineID, note string, ttl time.Duration) (customerKey, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id, key, err := s.mintLocked()
 	if err != nil {
 		return customerKey{}, err
 	}
-	entry := &customerKey{
-		ID: id, Key: key,
-		Region: regions[0], Regions: append([]int(nil), regions...),
-		Note: note, CreatedAt: time.Now(),
-	}
+	entry := &customerKey{ID: id, Key: key, Note: note, CreatedAt: time.Now()}
+	entry.setMachines(machines)
 	return s.finishLocked(entry, ttl), nil
+}
+
+// setMachines records the key's bound machines, keeping the legacy
+// region fields in sync (first machine's region, then every region
+// number) so older servers can still read the file.
+func (k *customerKey) setMachines(machines []machineID) {
+	k.Machines = make([]keyMachine, 0, len(machines))
+	k.Regions = make([]int, 0, len(machines))
+	for _, machine := range machines {
+		k.Machines = append(k.Machines, keyMachineOf(machine))
+		k.Regions = append(k.Regions, machine.Region)
+	}
+	if len(machines) > 0 {
+		k.Region = machines[0].Region
+	}
 }
 
 // createFloating mints a key bound to no machine: it rents slots
@@ -324,14 +451,18 @@ func (s *keyStore) createFloating(slots int, note string, ttl time.Duration) (cu
 }
 
 // addAssigned appends one reservation to a floating key.
-func (s *keyStore) addAssigned(id string, region int, now time.Time) (customerKey, bool) {
+func (s *keyStore) addAssigned(id string, machine machineID, now time.Time) (customerKey, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry, ok := s.byID[id]
 	if !ok {
 		return customerKey{}, false
 	}
-	entry.Assigned = append(entry.Assigned, keyAssignment{Region: region, At: now.UnixMilli()})
+	assignment := keyAssignment{Region: machine.Region, At: now.UnixMilli()}
+	if machine.Host != defaultHostID {
+		assignment.Host = machine.Host
+	}
+	entry.Assigned = append(entry.Assigned, assignment)
 	s.scheduleSaveLocked()
 	return *entry, true
 }
@@ -433,8 +564,9 @@ func (s *keyStore) live(id string) bool {
 func keyInfo(entry customerKey, now time.Time) map[string]any {
 	info := map[string]any{
 		"id": entry.ID, "key": formatKey(entry.Key), "region": entry.Region,
-		"regions": entry.regionList(),
-		"note":    entry.Note, "createdAt": entry.CreatedAt.UnixMilli(),
+		"regions":  entry.regionList(),
+		"machines": machinePayload(entry.machineList()),
+		"note":     entry.Note, "createdAt": entry.CreatedAt.UnixMilli(),
 		"expiresAt": entry.ExpiresAt.UnixMilli(), "status": entry.status(now),
 	}
 	if !entry.LastUsedAt.IsZero() {
@@ -448,8 +580,20 @@ func keyInfo(entry customerKey, now time.Time) map[string]any {
 			assigned = append(assigned, a.Region)
 		}
 		info["assigned"] = assigned
+		info["assignedMachines"] = machinePayload(entry.assignedMachines())
 	}
 	return info
+}
+
+// machinePayload renders machines for API responses: region numbers
+// plus the host label (always present here, unlike the stored form,
+// so clients never have to guess the default).
+func machinePayload(machines []machineID) []map[string]any {
+	out := make([]map[string]any, 0, len(machines))
+	for _, machine := range machines {
+		out = append(out, map[string]any{"host": machine.Host, "region": machine.Region})
+	}
+	return out
 }
 
 // lookupKey resolves a typed key under the relay lock, applying the shared
@@ -498,58 +642,58 @@ func writeKeyLookupError(w http.ResponseWriter, q *http.Request, entry customerK
 // acknowledges it. A wipe is never started under a buyer who is
 // playing right now — their controller conflict stands, and a later
 // claim after they leave starts the wipe instead. Caller holds r.mu.
-func (r *relay) wipeGateLocked(region int, keyID string) bool {
+func (r *relay) wipeGateLocked(machine machineID, keyID string) bool {
 	if r.regions == nil {
 		return false
 	}
-	if pw, pending := r.pendingWipe[region]; pending {
-		if pw.keyID == "" && r.regions.ownerOf(region) == keyID {
+	if pw, pending := r.pendingWipe[machine]; pending {
+		if pw.keyID == "" && r.regions.ownerOf(machine) == keyID {
 			// A cleanup wipe queued when this key had lapsed; the
 			// key is claiming again (it was renewed), so call the
 			// wipe off and let the claim through — the data is the
 			// key's own and stays.
-			delete(r.pendingWipe, region)
-			r.queueWipeCancel(region)
+			delete(r.pendingWipe, machine)
+			r.queueWipeCancel(machine)
 			return false
 		}
 		return true
 	}
-	owner := r.regions.ownerOf(region)
+	owner := r.regions.ownerOf(machine)
 	if owner == "" || owner == keyID {
 		return false
 	}
-	if s := r.regionSessionLocked(region); s != nil && s.controller != "" {
+	if s := r.machineSessionLocked(machine); s != nil && s.controller != "" {
 		return false
 	}
 	if r.pendingWipe == nil {
-		r.pendingWipe = make(map[int]wipeRequest)
+		r.pendingWipe = make(map[machineID]wipeRequest)
 	}
-	r.pendingWipe[region] = wipeRequest{keyID: keyID, since: time.Now()}
-	r.queueWipeRegion(region)
+	r.pendingWipe[machine] = wipeRequest{keyID: keyID, since: time.Now()}
+	r.queueWipeRegion(machine)
 	r.recordUsage("wipe_queued", map[string]any{
-		"region": region, "forKeyId": keyID, "fromOwner": owner,
+		"host": machine.Host, "region": machine.Region, "forKeyId": keyID, "fromOwner": owner,
 	})
 	return true
 }
 
-// keyRegions lists every machine a key's data may live on: its bound
-// regions plus a floating key's assigned machines.
-func keyRegions(entry customerKey) []int {
-	seen := map[int]bool{}
-	regions := []int{}
-	for _, region := range entry.regionList() {
-		if !seen[region] {
-			seen[region] = true
-			regions = append(regions, region)
+// keyMachines lists every machine a key's data may live on: its bound
+// machines plus a floating key's assigned machines.
+func keyMachines(entry customerKey) []machineID {
+	seen := map[machineID]bool{}
+	machines := []machineID{}
+	for _, machine := range entry.machineList() {
+		if !seen[machine] {
+			seen[machine] = true
+			machines = append(machines, machine)
 		}
 	}
-	for _, a := range entry.Assigned {
-		if !seen[a.Region] {
-			seen[a.Region] = true
-			regions = append(regions, a.Region)
+	for _, machine := range entry.assignedMachines() {
+		if !seen[machine] {
+			seen[machine] = true
+			machines = append(machines, machine)
 		}
 	}
-	return regions
+	return machines
 }
 
 // queueCleanupWipesLocked starts a handover wipe for every machine
@@ -562,20 +706,20 @@ func (r *relay) queueCleanupWipesLocked(entry customerKey) {
 	if r.regions == nil {
 		return
 	}
-	for _, region := range keyRegions(entry) {
-		if r.regions.ownerOf(region) != entry.ID {
+	for _, machine := range keyMachines(entry) {
+		if r.regions.ownerOf(machine) != entry.ID {
 			continue
 		}
-		if _, pending := r.pendingWipe[region]; pending {
+		if _, pending := r.pendingWipe[machine]; pending {
 			continue
 		}
 		if r.pendingWipe == nil {
-			r.pendingWipe = make(map[int]wipeRequest)
+			r.pendingWipe = make(map[machineID]wipeRequest)
 		}
-		r.pendingWipe[region] = wipeRequest{keyID: "", since: time.Now()}
-		r.queueWipeRegion(region)
+		r.pendingWipe[machine] = wipeRequest{keyID: "", since: time.Now()}
+		r.queueWipeRegion(machine)
 		r.recordUsage("wipe_queued", map[string]any{
-			"region": region, "fromOwner": entry.ID, "cleanup": true,
+			"host": machine.Host, "region": machine.Region, "fromOwner": entry.ID, "cleanup": true,
 		})
 	}
 }
@@ -588,11 +732,13 @@ func (r *relay) cancelCleanupWipesLocked(entry customerKey) {
 	if r.regions == nil {
 		return
 	}
-	for _, region := range keyRegions(entry) {
-		if pw, ok := r.pendingWipe[region]; ok && pw.keyID == "" {
-			delete(r.pendingWipe, region)
-			r.queueWipeCancel(region)
-			r.recordUsage("wipe_cancelled", map[string]any{"region": region, "keyId": entry.ID})
+	for _, machine := range keyMachines(entry) {
+		if pw, ok := r.pendingWipe[machine]; ok && pw.keyID == "" {
+			delete(r.pendingWipe, machine)
+			r.queueWipeCancel(machine)
+			r.recordUsage("wipe_cancelled", map[string]any{
+				"host": machine.Host, "region": machine.Region, "keyId": entry.ID,
+			})
 		}
 	}
 }
@@ -625,13 +771,13 @@ func (r *relay) sweepEndedKeysLocked(now time.Time) {
 // single-region key may omit it. Unknown keys count toward the same guess
 // lockout as room codes; a valid key whose region is offline does not.
 
-// regionSessionLocked resolves a region's current session through
+// machineSessionLocked resolves a machine's current session through
 // its room code, or nil. Caller holds r.mu.
-func (r *relay) regionSessionLocked(region int) *session {
+func (r *relay) machineSessionLocked(machine machineID) *session {
 	if r.regions == nil {
 		return nil
 	}
-	code, ok := r.regions.codeOf(region)
+	code, ok := r.regions.codeOf(machine)
 	if !ok {
 		return nil
 	}
@@ -646,22 +792,18 @@ func (r *relay) regionSessionLocked(region int) *session {
 // hold is sticky for the key's whole lifetime (holdsMachines): a
 // buyer who leaves and returns always lands on the same machine,
 // with their game exactly as they left it. Caller holds r.mu.
-func (r *relay) floatingHeldLocked(entry customerKey, now time.Time) []int {
+func (r *relay) floatingHeldLocked(entry customerKey, now time.Time) []machineID {
 	if !entry.Floating || !entry.holdsMachines(now) {
 		return nil
 	}
-	held := make([]int, 0, len(entry.Assigned))
-	for _, a := range entry.Assigned {
-		held = append(held, a.Region)
-	}
-	return held
+	return entry.assignedMachines()
 }
 
 // machineBusyLocked reports whether a machine is unavailable to a
 // floating key: someone controls its session, another key holds
 // its claim, or another floating key reserves it. Caller holds r.mu.
-func (r *relay) machineBusyLocked(region int, exceptKeyID string, now time.Time) bool {
-	if s := r.regionSessionLocked(region); s != nil {
+func (r *relay) machineBusyLocked(machine machineID, exceptKeyID string, now time.Time) bool {
+	if s := r.machineSessionLocked(machine); s != nil {
 		if s.controller != "" {
 			return true
 		}
@@ -681,7 +823,7 @@ func (r *relay) machineBusyLocked(region int, exceptKeyID string, now time.Time)
 				continue
 			}
 			for _, held := range r.floatingHeldLocked(other, now) {
-				if held == region {
+				if held == machine {
 					return true
 				}
 			}
@@ -691,80 +833,87 @@ func (r *relay) machineBusyLocked(region int, exceptKeyID string, now time.Time)
 }
 
 // freeMachinesLocked lists every machine a floating key could take
-// right now, best first: already-sharing machines, then ones whose
-// display is open, then closed ones (needing a remote open).
-// Caller holds r.mu.
-func (r *relay) freeMachinesLocked(exceptKeyID string, now time.Time) []int {
-	candidates := map[int]bool{}
+// right now — across ALL hosts — best first: already-sharing
+// machines, then ones whose display is open, then closed ones
+// (needing a remote open). Ties break by host then region, so the
+// default host's machines fill first. Caller holds r.mu.
+func (r *relay) freeMachinesLocked(exceptKeyID string, now time.Time) []machineID {
+	candidates := map[machineID]bool{}
 	r.hostMu.Lock()
-	for region := range r.hostReport {
-		candidates[region] = true
+	for host, link := range r.hosts {
+		for region := range link.report {
+			candidates[machineID{Host: host, Region: region}] = true
+		}
 	}
 	r.hostMu.Unlock()
 	if r.regions != nil {
 		for _, rc := range r.regions.list() {
-			candidates[rc.Region] = true
+			candidates[rc.machine()] = true
 		}
 	}
-	type scored struct{ region, tier int }
+	type scored struct {
+		machine machineID
+		tier    int
+	}
 	free := []scored{}
-	for region := range candidates {
-		if r.machineBusyLocked(region, exceptKeyID, now) {
+	for machine := range candidates {
+		if r.machineBusyLocked(machine, exceptKeyID, now) {
 			continue
 		}
 		tier := 2
-		if s := r.regionSessionLocked(region); s != nil && r.claimable(s) {
+		if s := r.machineSessionLocked(machine); s != nil && r.claimable(s) {
 			tier = 0
 		} else {
 			r.hostMu.Lock()
-			if state, ok := r.hostReport[region]; ok && state.Open {
-				tier = 1
+			if link := r.hostLinkIf(machine.Host); link != nil {
+				if state, ok := link.report[machine.Region]; ok && state.Open {
+					tier = 1
+				}
 			}
 			r.hostMu.Unlock()
 		}
-		free = append(free, scored{region, tier})
+		free = append(free, scored{machine, tier})
 	}
 	sort.Slice(free, func(i, j int) bool {
 		if free[i].tier != free[j].tier {
 			return free[i].tier < free[j].tier
 		}
-		return free[i].region < free[j].region
+		return machineLess(free[i].machine, free[j].machine)
 	})
-	out := make([]int, 0, len(free))
+	out := make([]machineID, 0, len(free))
 	for _, f := range free {
-		out = append(out, f.region)
+		out = append(out, f.machine)
 	}
 	return out
 }
 
 // resolveFloatingTargetLocked decides which machine a floating
-// key's claim lands on: an explicitly named held machine, the one
-// machine it already holds, or a fresh assignment of a free one.
-// The failure is an HTTP status plus its text (409 splits into
-// "key slots full" and "no free machine available"). Caller holds
-// r.mu.
-func (r *relay) resolveFloatingTargetLocked(entry customerKey, target int, assignNew bool, now time.Time) (int, int, string) {
+// key's claim lands on: an explicitly named held machine (host and
+// region; the host may be omitted when the region number matches
+// exactly one held machine), the one machine it already holds, or a
+// fresh assignment of a free one — on any host. The failure is an
+// HTTP status plus its text (409 splits into "key slots full" and
+// "no free machine available"). Caller holds r.mu.
+func (r *relay) resolveFloatingTargetLocked(entry customerKey, host string, target int, assignNew bool, now time.Time) (machineID, int, string) {
 	held := r.floatingHeldLocked(entry, now)
 	if target != 0 {
-		for _, region := range held {
-			if region == target {
-				return target, 0, ""
-			}
+		if machine, ok := resolveCoveredMachine(held, host, target); ok {
+			return machine, 0, ""
 		}
-		return 0, http.StatusBadRequest, "region not covered by this key"
+		return machineID{}, http.StatusBadRequest, "region not covered by this key"
 	}
 	if !assignNew && len(held) == 1 {
 		return held[0], 0, ""
 	}
 	if len(held) >= entry.slotCount() {
-		return 0, http.StatusConflict, "key slots full"
+		return machineID{}, http.StatusConflict, "key slots full"
 	}
 	free := r.freeMachinesLocked(entry.ID, now)
 	if len(free) == 0 {
-		return 0, http.StatusConflict, "no free machine available"
+		return machineID{}, http.StatusConflict, "no free machine available"
 	}
 	if _, ok := r.keys.addAssigned(entry.ID, free[0], now); !ok {
-		return 0, http.StatusInternalServerError, "unable to assign machine"
+		return machineID{}, http.StatusInternalServerError, "unable to assign machine"
 	}
 	return free[0], 0, ""
 }
@@ -773,7 +922,11 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 	var body struct {
 		Controller string `json:"controller"`
 		Region     int    `json:"region"`
-		AssignNew  bool   `json:"assignNew"`
+		// Host names the device the region lives on; pages that
+		// predate multi-host omit it and the region number resolves
+		// when the key covers it on exactly one host.
+		Host      string `json:"host"`
+		AssignNew bool   `json:"assignNew"`
 	}
 	if !decodeJSON(w, q, &body) {
 		return
@@ -792,12 +945,12 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 		writeKeyLookupError(w, q, entry, lookupStatus)
 		return
 	}
-	target := body.Region
+	var target machineID
 	if entry.Floating {
-		resolved, failStatus, failText := r.resolveFloatingTargetLocked(entry, target, body.AssignNew, time.Now())
+		resolved, failStatus, failText := r.resolveFloatingTargetLocked(entry, body.Host, body.Region, body.AssignNew, time.Now())
 		if failStatus != 0 {
 			r.recordUsage("claim_fail", map[string]any{
-				"key": formatKey(entry.Key), "keyId": entry.ID, "region": target,
+				"key": formatKey(entry.Key), "keyId": entry.ID, "region": body.Region,
 				"status": failStatus, "reason": failText, "floating": true,
 			})
 			r.mu.Unlock()
@@ -806,16 +959,18 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 		}
 		target = resolved
 	} else {
-		if target == 0 {
-			if regions := entry.regionList(); len(regions) == 1 {
-				target = regions[0]
+		machine, ok := resolveCoveredMachine(entry.machineList(), body.Host, body.Region)
+		if !ok && body.Region == 0 && body.Host == "" {
+			if machines := entry.machineList(); len(machines) == 1 {
+				machine, ok = machines[0], true
 			}
 		}
-		if target == 0 || !entry.covers(target) {
+		if !ok {
 			r.mu.Unlock()
 			http.Error(w, "region not covered by this key", http.StatusBadRequest)
 			return
 		}
+		target = machine
 	}
 	if r.wipeGateLocked(target, entry.ID) {
 		// The machine still holds a previous buyer's game data. The
@@ -823,12 +978,15 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 		// it: the buyer page waits, and its open request is remembered
 		// and queued the moment the wipe lands.
 		r.recordUsage("claim_wait_wipe", map[string]any{
-			"key": formatKey(entry.Key), "keyId": entry.ID, "region": target,
+			"key": formatKey(entry.Key), "keyId": entry.ID,
+			"host": target.Host, "region": target.Region,
 			"floating": entry.Floating,
 		})
 		r.mu.Unlock()
 		if entry.Floating {
-			writeJSON(w, http.StatusNotFound, map[string]any{"error": "offline", "assignedRegion": target})
+			writeJSON(w, http.StatusNotFound, map[string]any{
+				"error": "offline", "assignedRegion": target.Region, "assignedHost": target.Host,
+			})
 			return
 		}
 		http.NotFound(w, q)
@@ -850,14 +1008,17 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 	}
 	if s == nil {
 		r.recordUsage("claim_fail", map[string]any{
-			"key": formatKey(entry.Key), "keyId": entry.ID, "region": target,
+			"key": formatKey(entry.Key), "keyId": entry.ID,
+			"host": target.Host, "region": target.Region,
 			"status": http.StatusNotFound, "reason": "offline", "floating": entry.Floating,
 		})
 		r.mu.Unlock()
 		if entry.Floating {
-			// The assignment stands; the page needs the region so it
+			// The assignment stands; the page needs the machine so it
 			// can offer the remote-open button for exactly that one.
-			writeJSON(w, http.StatusNotFound, map[string]any{"error": "offline", "assignedRegion": target})
+			writeJSON(w, http.StatusNotFound, map[string]any{
+				"error": "offline", "assignedRegion": target.Region, "assignedHost": target.Host,
+			})
 			return
 		}
 		http.NotFound(w, q)
@@ -865,7 +1026,8 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 	}
 	if s.controller != "" && subtle.ConstantTimeCompare([]byte(s.controller), []byte(body.Controller)) != 1 {
 		r.recordUsage("claim_fail", map[string]any{
-			"key": formatKey(entry.Key), "keyId": entry.ID, "region": target,
+			"key": formatKey(entry.Key), "keyId": entry.ID,
+			"host": target.Host, "region": target.Region,
 			"status": http.StatusConflict, "reason": "controller_conflict", "floating": entry.Floating,
 		})
 		r.mu.Unlock()
@@ -885,11 +1047,13 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 	r.mu.Unlock()
 	r.keys.touch(entry.ID)
 	r.recordUsage("claim", map[string]any{
-		"key": formatKey(entry.Key), "keyId": entry.ID, "region": target, "ip": ip,
+		"key": formatKey(entry.Key), "keyId": entry.ID,
+		"host": target.Host, "region": target.Region, "ip": ip,
 	})
 	info := r.sessionInfo(s)
 	info["id"] = id
-	info["region"] = target
+	info["region"] = target.Region
+	info["host"] = target.Host
 	info["keyExpiresAt"] = entry.ExpiresAt.UnixMilli()
 	writeJSON(w, http.StatusOK, info)
 }
@@ -907,17 +1071,17 @@ func (r *relay) keyInfoByKey(w http.ResponseWriter, q *http.Request) {
 		writeKeyLookupError(w, q, entry, lookupStatus)
 		return
 	}
-	regionNumbers := entry.regionList()
+	machines := entry.machineList()
 	freeAvailable := 0
 	if entry.Floating {
 		now := time.Now()
-		regionNumbers = r.floatingHeldLocked(entry, now)
+		machines = r.floatingHeldLocked(entry, now)
 		// Machines this key could still take: free ones minus the
 		// ones it already holds (its own reservations count as free
 		// for itself in the assignment scan).
 		freeList := r.freeMachinesLocked(entry.ID, now)
 		freeAvailable = len(freeList)
-		for _, held := range regionNumbers {
+		for _, held := range machines {
 			for _, free := range freeList {
 				if free == held {
 					freeAvailable--
@@ -925,14 +1089,14 @@ func (r *relay) keyInfoByKey(w http.ResponseWriter, q *http.Request) {
 			}
 		}
 	}
-	regions := make([]map[string]any, 0, len(regionNumbers))
-	for _, region := range regionNumbers {
+	regions := make([]map[string]any, 0, len(machines))
+	for _, machine := range machines {
 		live := false
 		busy := false
 		name := ""
 		if r.regions != nil {
-			name = r.regions.nameOf(region)
-			if code, ok := r.regions.codeOf(region); ok {
+			name = r.regions.nameOf(machine)
+			if code, ok := r.regions.codeOf(machine); ok {
 				if liveID, ok := r.byCode[code]; ok {
 					if s := r.find(liveID); r.claimable(s) {
 						live = true
@@ -942,7 +1106,9 @@ func (r *relay) keyInfoByKey(w http.ResponseWriter, q *http.Request) {
 			}
 		}
 		regions = append(regions, map[string]any{
-			"region": region, "live": live, "busy": busy, "name": name,
+			"region": machine.Region, "host": machine.Host,
+			"hostOnline": r.hostOnlineFor(machine.Host),
+			"live":       live, "busy": busy, "name": name,
 		})
 	}
 	payload := map[string]any{
@@ -995,7 +1161,7 @@ func keyDuration(days, hours, minutes float64) (time.Duration, bool) {
 // handover wipe of the current renter's game data — so the admin has
 // to revoke or delete the old key first. Returns "" when every
 // requested machine is free.
-func (r *relay) keyRegionConflict(regions []int, now time.Time) string {
+func (r *relay) keyRegionConflict(machines []machineID, now time.Time) string {
 	if r.keys == nil {
 		return ""
 	}
@@ -1004,15 +1170,19 @@ func (r *relay) keyRegionConflict(regions []int, now time.Time) string {
 		if entry.status(now) != "active" {
 			continue
 		}
-		held := map[int]bool{}
-		for _, region := range keyRegions(entry) {
-			held[region] = true
+		held := map[machineID]bool{}
+		for _, machine := range keyMachines(entry) {
+			held[machine] = true
 		}
-		for _, region := range regions {
-			if !held[region] {
+		for _, machine := range machines {
+			if !held[machine] {
 				continue
 			}
-			msg := fmt.Sprintf("Máy %d đang có key %s còn hiệu lực", region, formatKey(entry.Key))
+			label := fmt.Sprintf("Máy %d", machine.Region)
+			if machine.Host != defaultHostID {
+				label = fmt.Sprintf("Máy %d (máy chủ %s)", machine.Region, machine.Host)
+			}
+			msg := fmt.Sprintf("%s đang có key %s còn hiệu lực", label, formatKey(entry.Key))
 			if entry.Note != "" {
 				msg += fmt.Sprintf(" (khách: %s)", entry.Note)
 			}
@@ -1030,12 +1200,15 @@ func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 		return
 	}
 	var body struct {
-		Region  int     `json:"region"`
-		Regions []int   `json:"regions"`
-		Note    string  `json:"note"`
-		Days    float64 `json:"days"`
-		Hours   float64 `json:"hours"`
-		Minutes float64 `json:"minutes"`
+		Region  int   `json:"region"`
+		Regions []int `json:"regions"`
+		// Machines names bound machines with their hosts; Regions
+		// alone (the pre-multi-host form) means the default host.
+		Machines []keyMachine `json:"machines"`
+		Note     string       `json:"note"`
+		Days     float64      `json:"days"`
+		Hours    float64      `json:"hours"`
+		Minutes  float64      `json:"minutes"`
 		// Floating keys rent Slots machines, assigned at claim time.
 		Floating bool `json:"floating"`
 		Slots    int  `json:"slots"`
@@ -1043,9 +1216,18 @@ func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 	if !decodeJSON(w, q, &body) {
 		return
 	}
-	regions := body.Regions
-	if len(regions) == 0 && body.Region > 0 {
-		regions = []int{body.Region}
+	machines := make([]machineID, 0, len(body.Machines))
+	for _, entry := range body.Machines {
+		machines = append(machines, entry.id())
+	}
+	if len(machines) == 0 {
+		regions := body.Regions
+		if len(regions) == 0 && body.Region > 0 {
+			regions = []int{body.Region}
+		}
+		for _, region := range regions {
+			machines = append(machines, mainMachine(region))
+		}
 	}
 	duration, valid := keyDuration(body.Days, body.Hours, body.Minutes)
 	if r.keys == nil || !valid {
@@ -1061,15 +1243,15 @@ func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 		}
 		entry, err = r.keys.createFloating(body.Slots, strings.TrimSpace(body.Note), duration)
 	} else {
-		if !validRegionSet(regions) {
+		if !validMachineSet(machines) {
 			http.Error(w, "invalid key request", http.StatusBadRequest)
 			return
 		}
-		if conflict := r.keyRegionConflict(regions, time.Now()); conflict != "" {
+		if conflict := r.keyRegionConflict(machines, time.Now()); conflict != "" {
 			http.Error(w, conflict, http.StatusConflict)
 			return
 		}
-		entry, err = r.keys.create(regions, strings.TrimSpace(body.Note), duration)
+		entry, err = r.keys.create(machines, strings.TrimSpace(body.Note), duration)
 	}
 	if err != nil {
 		http.Error(w, "unable to create key", http.StatusInternalServerError)
@@ -1077,8 +1259,9 @@ func (r *relay) adminCreateKey(w http.ResponseWriter, q *http.Request) {
 	}
 	r.recordUsage("key_created", map[string]any{
 		"key": formatKey(entry.Key), "keyId": entry.ID,
-		"regions": entry.regionList(), "expiresAt": entry.ExpiresAt.UnixMilli(),
-		"floating": entry.Floating, "slots": entry.slotCount(),
+		"regions": entry.regionList(), "machines": machinePayload(entry.machineList()),
+		"expiresAt": entry.ExpiresAt.UnixMilli(),
+		"floating":  entry.Floating, "slots": entry.slotCount(),
 	})
 	writeJSON(w, http.StatusCreated, keyInfo(entry, time.Now()))
 }

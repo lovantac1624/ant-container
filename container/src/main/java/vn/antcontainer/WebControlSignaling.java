@@ -50,13 +50,28 @@ final class WebControlSignaling {
     }
 
     private final String origin;
+    // This device's host ID ("Mã máy chủ"): session creates carry it so
+    // the relay attributes the session — and the liveness checks that
+    // gate claiming it — to the right device when several share a shop.
+    private final String hostId;
 
     /** The normalized server origin (scheme + authority) this instance targets. */
     String origin() {
         return origin;
     }
 
+    /** This device's host ID as the relay knows it. */
+    String hostId() {
+        return hostId;
+    }
+
     WebControlSignaling(String suppliedUrl) throws IOException {
+        this(suppliedUrl, WebControlDialog.DEFAULT_HOST_ID);
+    }
+
+    WebControlSignaling(String suppliedUrl, String hostId) throws IOException {
+        String normalized = WebControlDialog.normalizeHostId(hostId);
+        this.hostId = normalized != null ? normalized : WebControlDialog.DEFAULT_HOST_ID;
         try {
             URI uri = new URI(suppliedUrl.trim());
             String host = uri.getHost();
@@ -116,6 +131,7 @@ final class WebControlSignaling {
             throws IOException, JSONException {
         JSONObject payload = new JSONObject();
         payload.put("region", regionId);
+        payload.put("host", hostId);
         if (regionName != null) payload.put("name", regionName);
         JSONObject value = request("POST", "/api/regions/code", publisherKey, payload, true);
         if (value == null) return null;
@@ -265,6 +281,7 @@ final class WebControlSignaling {
             connection.setInstanceFollowRedirects(false);
             connection.setUseCaches(false);
             connection.setRequestProperty("Authorization", "Bearer " + token);
+            connection.setRequestProperty("X-Ant-Host-Id", hostId);
             connection.setRequestProperty("X-Ant-HTTPS-Relay", "1");
             connection.setRequestProperty("X-Ant-WebSocket", "1");
             connection.setRequestProperty("X-Ant-Xep-Gach", "1");

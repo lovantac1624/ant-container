@@ -12,20 +12,20 @@ import (
 func TestRegionRegistryStableCodesAndPersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ant-rooms.json")
 	registry := loadRegionRegistry(path)
-	first, err := registry.codeFor(1, "NamAnt1")
+	first, err := registry.codeFor(mainMachine(1), "NamAnt1")
 	if err != nil || !validRoomCode(first) {
 		t.Fatalf("code = %q, err = %v", first, err)
 	}
-	again, _ := registry.codeFor(1, "NamAnt1")
+	again, _ := registry.codeFor(mainMachine(1), "NamAnt1")
 	if again != first {
 		t.Fatalf("code changed: %q then %q", first, again)
 	}
-	other, _ := registry.codeFor(2, "")
+	other, _ := registry.codeFor(mainMachine(2), "")
 	if other == first {
 		t.Fatal("regions share a code")
 	}
 	reloaded := loadRegionRegistry(path)
-	persisted, _ := reloaded.codeFor(1, "")
+	persisted, _ := reloaded.codeFor(mainMachine(1), "")
 	if persisted != first {
 		t.Fatalf("persisted code = %q, want %q", persisted, first)
 	}

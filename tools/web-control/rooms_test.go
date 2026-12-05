@@ -137,7 +137,7 @@ func TestRoomCodeGuessLockout(t *testing.T) {
 func TestKnownOfflineCodeNeverLocksOut(t *testing.T) {
 	r := roomRelay()
 	r.regions = loadRegionRegistry(t.TempDir() + "/ant-rooms.json")
-	code, err := r.regions.codeFor(7, "")
+	code, err := r.regions.codeFor(mainMachine(7), "")
 	if err != nil {
 		t.Fatal(err)
 	}
