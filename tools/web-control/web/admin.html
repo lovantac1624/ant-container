@@ -35,6 +35,15 @@
   <section class="card">
     <h2>Tổng quan</h2>
     <p id="overview">Đang tải…</p>
+    <div class="stats" id="admin-stats" hidden>
+      <div class="stat"><span class="stat-icon">💰</span><div><strong class="stat-value" id="as-revenue-today">—</strong><span class="stat-label">Doanh thu hôm nay</span></div></div>
+      <div class="stat"><span class="stat-icon">📅</span><div><strong class="stat-value" id="as-revenue-week">—</strong><span class="stat-label">Doanh thu 7 ngày</span></div></div>
+      <div class="stat"><span class="stat-icon">📈</span><div><strong class="stat-value" id="as-revenue-month">—</strong><span class="stat-label">Doanh thu 30 ngày</span></div></div>
+      <div class="stat"><span class="stat-icon">🧾</span><div><strong class="stat-value" id="as-orders">—</strong><span class="stat-label">Đơn đã bán (hôm nay / tổng)</span></div></div>
+      <div class="stat"><span class="stat-icon">🖥️</span><div><strong class="stat-value" id="as-occupancy">—</strong><span class="stat-label">Máy đang cho thuê</span></div></div>
+      <div class="stat"><span class="stat-icon">⏳</span><div><strong class="stat-value" id="as-expiring">—</strong><span class="stat-label">Key sắp hết hạn (&lt;24h)</span></div></div>
+    </div>
+    <p id="as-top" class="muted"></p>
     <p id="expiring" class="muted"></p>
   </section>
 

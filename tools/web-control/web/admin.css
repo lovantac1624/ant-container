@@ -201,3 +201,10 @@ tbody tr:nth-child(even) { background: rgba(255, 255, 255, .02); }
 .region-tile[data-state="open"] .region-tile-state { background: rgba(251, 191, 36, .1); border-color: rgba(251, 191, 36, .32); }
 #overview { font-size: 1.02rem; line-height: 1.65; }
 #overview strong { color: #fff; }
+
+/* Business dashboard cards (same system as the shop page). */
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin: 14px 0 4px; }
+.stat { display: flex; align-items: center; gap: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
+.stat-icon { font-size: 1.5rem; line-height: 1; }
+.stat-value { display: block; font-size: 1.25rem; font-weight: 800; color: #fff; letter-spacing: -.01em; }
+.stat-label { display: block; font-size: .8rem; color: var(--muted); margin-top: 2px; }

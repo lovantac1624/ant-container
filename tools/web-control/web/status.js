@@ -148,7 +148,9 @@ function renderBuyChoices(shop) {
       chip.className = "chip pkg-chip";
       const chipLabel = document.createElement("span");
       chipLabel.className = "chip-label";
-      chipLabel.textContent = pkg.label;
+      chipLabel.textContent = pkg.window
+        ? `${pkg.label} · chỉ dùng ${pkg.window.replace("-", "h–")}h`
+        : pkg.label;
       const chipPrice = document.createElement("span");
       chipPrice.className = "chip-price";
       chipPrice.textContent = pkg.amountText;
@@ -392,6 +394,7 @@ async function refresh() {
     hostNote.textContent = data.hostOnline
       ? t("Máy đang tắt vẫn mở từ xa được ngay sau khi bạn nhập key.")
       : "";
+    document.getElementById("host-offline").hidden = data.hostOnline;
     machinesList.replaceChildren();
     machinesEmpty.hidden = (data.regions ?? []).length > 0;
     for (const region of data.regions ?? []) {

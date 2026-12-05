@@ -42,6 +42,9 @@ type shopPackage struct {
 	Unit       string  `json:"-"`
 	Machines   int     `json:"machines"`
 	USD        int64   `json:"usdCents,omitempty"` // cents; 0 = not sold through PayPal
+	// Window, when set ("7-17"), makes the package off-peak: keys
+	// issued from it may only be used inside those ICT hours.
+	Window string `json:"window,omitempty"`
 }
 
 func (p shopPackage) ttl() (time.Duration, bool) {
@@ -63,9 +66,18 @@ func parseShopPackages() []shopPackage {
 	var packages []shopPackage
 	for i, entry := range strings.Split(raw, ";") {
 		fields := strings.Split(strings.TrimSpace(entry), "|")
-		if len(fields) < 4 || len(fields) > 6 {
-			log.Printf("shop package %q: want label|amount|value|unit[|machines[|usd]], skipped", entry)
+		if len(fields) < 4 || len(fields) > 7 {
+			log.Printf("shop package %q: want label|amount|value|unit[|machines[|usd[|window]]], skipped", entry)
 			continue
+		}
+		window := ""
+		if len(fields) == 7 && strings.TrimSpace(fields[6]) != "" {
+			candidate := strings.TrimSpace(fields[6])
+			if _, _, ok := parseKeyWindow(candidate); !ok {
+				log.Printf("shop package %q: bad window %q, skipped", entry, candidate)
+				continue
+			}
+			window = candidate
 		}
 		amount, err := strconv.ParseInt(strings.TrimSpace(fields[1]), 10, 64)
 		value, ferr := strconv.ParseFloat(strings.TrimSpace(fields[2]), 64)
@@ -102,7 +114,7 @@ func parseShopPackages() []shopPackage {
 		}
 		pkg := shopPackage{ID: fmt.Sprintf("p%d", i), Label: label, Amount: amount,
 			AmountText: formatVND(amount), Value: value, Unit: unit, Machines: machines,
-			USD: usdCents}
+			USD: usdCents, Window: window}
 		if usdCents > 0 {
 			pkg.USDText = formatUSD(usdCents)
 		}
@@ -163,6 +175,10 @@ type shopOrder struct {
 	RenewKeyID string  `json:"renewKeyId,omitempty"`
 	DurValue   float64 `json:"durValue"`
 	DurUnit    string  `json:"durUnit"`
+	// Window is the off-peak usable-hours window copied from the
+	// package at order time, so a later config edit cannot change
+	// what a paid order delivers.
+	Window string `json:"window,omitempty"`
 	ClientIP   string  `json:"clientIp,omitempty"`
 	// Refunded marks an order whose money the owner has returned
 	// by hand (a payment that never earned a key); set from the
@@ -470,7 +486,8 @@ func (r *relay) createShopOrder(w http.ResponseWriter, q *http.Request) {
 		ID: r.orders.newOrderIDLocked(), OrderCode: r.orders.newOrderCode(),
 		PackageLabel: pkg.Label, Amount: amount, Machines: machines,
 		Status: orderPending, Gateway: gateway, RenewKeyID: renewKeyID,
-		DurValue: pkg.Value, DurUnit: pkg.Unit, ClientIP: ip, CreatedAt: time.Now(),
+		DurValue: pkg.Value, DurUnit: pkg.Unit, Window: pkg.Window,
+		ClientIP: ip, CreatedAt: time.Now(),
 	}
 	if gateway == "paypal" {
 		order.Amount = usdAmount // USD cents from here on
@@ -757,7 +774,7 @@ func (r *relay) fulfillOrderLocked(order *shopOrder, note string) error {
 		}
 		log.Printf("shop order %s: renewal key %s gone or revoked at fulfillment, issuing a fresh key", order.ID, order.RenewKeyID)
 	}
-	created, err := r.keys.createFloating(order.Machines, note, ttl)
+	created, err := r.keys.createFloatingWindow(order.Machines, note, ttl, order.Window)
 	if err != nil {
 		return err
 	}

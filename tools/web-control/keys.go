@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -56,6 +57,11 @@ type customerKey struct {
 	Floating bool            `json:"floating,omitempty"`
 	Slots    int             `json:"slots,omitempty"`
 	Assigned []keyAssignment `json:"assigned,omitempty"`
+	// Window restricts when the key may be used, as "7-17" (ICT
+	// hours, start inclusive, end exclusive; start > end wraps past
+	// midnight). Set from an off-peak shop package at fulfillment;
+	// empty means usable at any hour.
+	Window string `json:"window,omitempty"`
 }
 
 // keyMachine is one bound machine in a key file / key info payload:
@@ -434,6 +440,12 @@ func (k *customerKey) setMachines(machines []machineID) {
 // createFloating mints a key bound to no machine: it rents slots
 // machines, assigned from whichever are free at claim time.
 func (s *keyStore) createFloating(slots int, note string, ttl time.Duration) (customerKey, error) {
+	return s.createFloatingWindow(slots, note, ttl, "")
+}
+
+// createFloatingWindow is createFloating for an off-peak package:
+// the key carries the package's usable-hours window.
+func (s *keyStore) createFloatingWindow(slots int, note string, ttl time.Duration, window string) (customerKey, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id, key, err := s.mintLocked()
@@ -445,9 +457,43 @@ func (s *keyStore) createFloating(slots int, note string, ttl time.Duration) (cu
 	}
 	entry := &customerKey{
 		ID: id, Key: key, Note: note, CreatedAt: time.Now(),
-		Floating: true, Slots: slots,
+		Floating: true, Slots: slots, Window: window,
 	}
 	return s.finishLocked(entry, ttl), nil
+}
+
+// parseKeyWindow reads an off-peak window "7-17": whole ICT hours,
+// start inclusive, end exclusive. A start past the end wraps past
+// midnight ("22-6" covers the night).
+func parseKeyWindow(window string) (int, int, bool) {
+	startText, endText, found := strings.Cut(window, "-")
+	if !found {
+		return 0, 0, false
+	}
+	start, errStart := strconv.Atoi(strings.TrimSpace(startText))
+	end, errEnd := strconv.Atoi(strings.TrimSpace(endText))
+	if errStart != nil || errEnd != nil || start < 0 || start > 23 || end < 0 || end > 24 || start == end {
+		return 0, 0, false
+	}
+	return start, end, true
+}
+
+// keyWindowActive reports whether a key with this window may be
+// used at now (Vietnam time). An empty or unreadable window never
+// blocks: a config typo must not lock paying customers out.
+func keyWindowActive(window string, now time.Time) bool {
+	if window == "" {
+		return true
+	}
+	start, end, ok := parseKeyWindow(window)
+	if !ok {
+		return true
+	}
+	hour := now.In(time.FixedZone("ICT", 7*60*60)).Hour()
+	if start < end {
+		return hour >= start && hour < end
+	}
+	return hour >= start || hour < end
 }
 
 // addAssigned appends one reservation to a floating key.
@@ -571,6 +617,9 @@ func keyInfo(entry customerKey, now time.Time) map[string]any {
 	}
 	if !entry.LastUsedAt.IsZero() {
 		info["lastUsedAt"] = entry.LastUsedAt.UnixMilli()
+	}
+	if entry.Window != "" {
+		info["window"] = entry.Window
 	}
 	if entry.Floating {
 		info["floating"] = true
@@ -945,6 +994,11 @@ func (r *relay) claimByKey(w http.ResponseWriter, q *http.Request) {
 		writeKeyLookupError(w, q, entry, lookupStatus)
 		return
 	}
+	if !keyWindowActive(entry.Window, time.Now()) {
+		r.mu.Unlock()
+		http.Error(w, fmt.Sprintf("key giờ thấp điểm chỉ dùng được trong khung %s (giờ Việt Nam)", entry.Window), http.StatusForbidden)
+		return
+	}
 	var target machineID
 	if entry.Floating {
 		resolved, failStatus, failText := r.resolveFloatingTargetLocked(entry, body.Host, body.Region, body.AssignNew, time.Now())
@@ -1114,6 +1168,10 @@ func (r *relay) keyInfoByKey(w http.ResponseWriter, q *http.Request) {
 	payload := map[string]any{
 		"regions": regions, "keyExpiresAt": entry.ExpiresAt.UnixMilli(),
 		"hostOnline": r.hostOnline(),
+	}
+	if entry.Window != "" {
+		payload["window"] = entry.Window
+		payload["windowActive"] = keyWindowActive(entry.Window, time.Now())
 	}
 	if entry.Floating {
 		payload["floating"] = true

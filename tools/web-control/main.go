@@ -273,6 +273,7 @@ func (r *relay) handler() http.Handler {
 	mux.HandleFunc("GET /api/admin/keys", r.adminListKeys)
 	mux.HandleFunc("POST /api/admin/keys", r.adminCreateKey)
 	mux.HandleFunc("GET /api/admin/overview", r.adminOverview)
+	mux.HandleFunc("GET /api/admin/stats", r.adminStats)
 	mux.HandleFunc("GET /api/admin/usage", r.adminUsage)
 	mux.HandleFunc("GET /api/admin/orders", r.adminOrders)
 	mux.HandleFunc("POST /api/admin/orders/{id}/refund", r.adminOrderRefund)
@@ -306,6 +307,15 @@ func (r *relay) handler() http.Handler {
 	})
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, q *http.Request) {
 		page, err := fs.ReadFile(assets, "web/status.html")
+		if err != nil {
+			http.NotFound(w, q)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(page)
+	})
+	mux.HandleFunc("GET /landing", func(w http.ResponseWriter, q *http.Request) {
+		page, err := fs.ReadFile(assets, "web/landing.html")
 		if err != nil {
 			http.NotFound(w, q)
 			return
@@ -739,9 +749,18 @@ func (r *relay) renew(w http.ResponseWriter, q *http.Request) {
 	r.mu.Unlock()
 	info := map[string]any{"expiresAt": expires.UnixMilli()}
 	// A buyer whose key lapsed mid-session loses the stream: the host ends
-	// the attempt when its renewal reports the lapse.
-	if keyID != "" && (r.keys == nil || !r.keys.live(keyID)) {
-		info["controllerExpired"] = true
+	// the attempt when its renewal reports the lapse. An off-peak key
+	// whose window has closed for the day lapses the same way.
+	if keyID != "" {
+		expired := r.keys == nil || !r.keys.live(keyID)
+		if !expired {
+			if entry, ok := r.keys.get(keyID); ok && !keyWindowActive(entry.Window, time.Now()) {
+				expired = true
+			}
+		}
+		if expired {
+			info["controllerExpired"] = true
+		}
 	}
 	writeJSON(w, http.StatusOK, info)
 }

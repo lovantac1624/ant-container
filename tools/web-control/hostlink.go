@@ -340,6 +340,11 @@ func (r *relay) openByKey(w http.ResponseWriter, q *http.Request) {
 		writeKeyLookupError(w, q, entry, lookupStatus)
 		return
 	}
+	if !keyWindowActive(entry.Window, time.Now()) {
+		r.mu.Unlock()
+		http.Error(w, fmt.Sprintf("key giờ thấp điểm chỉ dùng được trong khung %s (giờ Việt Nam)", entry.Window), http.StatusForbidden)
+		return
+	}
 	var machine machineID
 	if entry.Floating {
 		// A floating key opens a machine it already holds, or — with

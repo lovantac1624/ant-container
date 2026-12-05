@@ -284,3 +284,13 @@ header h1 { font-size: clamp(1.25rem, 3vw, 1.6rem); }
 }
 body.embed .workspace::before { display: none; }
 .kb-hint { padding: 0 .2rem; }
+
+/* Live connection-quality overlay (WebRTC getStats): FPS, bitrate
+   and round-trip time, so a "lag" report comes with numbers. */
+#netstats {
+  position: absolute; top: 10px; right: 10px; z-index: 6; pointer-events: none;
+  padding: 5px 10px; border-radius: 999px;
+  background: rgba(8, 10, 15, .62); border: 1px solid var(--border);
+  color: #dbe4f5; font-size: .78rem; font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+}

@@ -1301,6 +1301,49 @@ function preferHardwareVideoCodecs(pc) {
   } catch { /* codec preferences are an optimisation, never a blocker */ }
 }
 
+// --- Connection quality overlay -------------------------------------
+// Polls the WebRTC stats every 2 s while a peer is live: inbound
+// video FPS, receive bitrate (from the byte counter's slope) and
+// the candidate pair's round-trip time. A buyer reporting "lag"
+// can read these numbers to the shop instead of guessing.
+const netstats = document.getElementById("netstats");
+let netstatsTimer = 0;
+let netstatsLast = null;
+function startNetStats() {
+  if (netstatsTimer) return;
+  netstatsLast = null;
+  netstatsTimer = setInterval(async () => {
+    if (ended || !peer) {
+      clearInterval(netstatsTimer);
+      netstatsTimer = 0;
+      netstats.hidden = true;
+      return;
+    }
+    if (peer.connectionState !== "connected") return;
+    try {
+      const report = await peer.getStats();
+      let fps = 0, bytes = 0, rtt = 0;
+      report.forEach((entry) => {
+        if (entry.type === "inbound-rtp" && entry.kind === "video") {
+          fps = entry.framesPerSecond ?? 0;
+          bytes = entry.bytesReceived ?? 0;
+        }
+        if (entry.type === "candidate-pair" && entry.state === "succeeded") {
+          rtt = entry.currentRoundTripTime ?? 0;
+        }
+      });
+      const now = performance.now();
+      let mbps = 0;
+      if (netstatsLast && now > netstatsLast.at) {
+        mbps = (bytes - netstatsLast.bytes) * 8 / ((now - netstatsLast.at) / 1000) / 1e6;
+      }
+      netstatsLast = { bytes, at: now };
+      netstats.textContent = `${Math.round(fps)} FPS · ${mbps.toFixed(1)} Mbps · ${Math.round(rtt * 1000)} ms`;
+      netstats.hidden = false;
+    } catch { /* stats are best-effort */ }
+  }, 2000);
+}
+
 async function enterSession(session, controller, standing) {
   activeController = controller;
   notice.textContent = t("Đang chờ hình ảnh từ Ant Container…");
@@ -1326,6 +1369,7 @@ async function enterSession(session, controller, standing) {
   if (ended) return;
 
   peer = new RTCPeerConnection({ iceServers: session.iceServers });
+  startNetStats();
   peer.addEventListener("track", ({ track, streams, receiver }) => {
     if (!ended && track.kind === "video") {
       // A small fixed jitter target keeps frames arriving evenly on

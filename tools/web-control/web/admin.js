@@ -372,11 +372,30 @@ async function refreshRegions() {
   }
 }
 
+function fmtVND(amount) {
+  return `${Math.round(amount).toLocaleString("vi-VN")}đ`;
+}
+
 async function refresh() {
-  const [{ keys }, overview] = await Promise.all([
+  const [{ keys }, overview, stats] = await Promise.all([
     api("/api/admin/keys"),
     api("/api/admin/overview").catch(() => null),
+    api("/api/admin/stats").catch(() => null),
   ]);
+  if (stats) {
+    document.getElementById("admin-stats").hidden = false;
+    document.getElementById("as-revenue-today").textContent = fmtVND(stats.revenueTodayVND ?? 0);
+    document.getElementById("as-revenue-week").textContent = fmtVND(stats.revenueWeekVND ?? 0);
+    document.getElementById("as-revenue-month").textContent = fmtVND(stats.revenueMonthVND ?? 0)
+      + (stats.revenueMonthUSD ? ` + $${((stats.revenueMonthUSD ?? 0) / 100).toFixed(2)}` : "");
+    document.getElementById("as-orders").textContent = `${stats.ordersPaidToday ?? 0} / ${stats.ordersPaidTotal ?? 0}`;
+    document.getElementById("as-occupancy").textContent =
+      `${stats.machinesRented ?? 0}/${stats.machinesTotal ?? 0} · ${stats.occupancyPct ?? 0}%`;
+    document.getElementById("as-expiring").textContent = String(stats.keysExpiring24h ?? 0);
+    document.getElementById("as-top").textContent = stats.topPackage
+      ? `Gói bán chạy nhất: ${stats.topPackage} (${stats.topPackageSales ?? 0} đơn đã thanh toán)`
+      : "";
+  }
   if (activeTab === "regions") refreshRegions().catch(() => {});
   if (activeTab === "orders") refreshOrders().catch(() => {});
   if (activeTab === "usage") refreshUsage().catch(() => {});
@@ -477,9 +496,28 @@ async function refresh() {
         await refresh();
       } catch { deleteButton.disabled = false; }
     });
+    // One-tap renewal nudge: copies a ready-to-send Zalo message
+    // with the buyer's own one-tap renewal link, so following up
+    // an expiring key takes seconds instead of typing.
+    const remindButton = document.createElement("button");
+    remindButton.type = "button";
+    remindButton.className = "secondary";
+    remindButton.textContent = "Nhắc hạn";
+    remindButton.hidden = entry.status !== "active";
+    remindButton.addEventListener("click", async () => {
+      const message = `Chào bạn, key ${entry.key} của bạn sẽ hết hạn lúc ${fmtTime(entry.expiresAt)}. `
+        + `Gia hạn ngay tại ${location.origin}/status#renew=${entry.key} để giữ nguyên máy và dữ liệu game nhé!`;
+      try {
+        await navigator.clipboard.writeText(message);
+        remindButton.textContent = "Đã chép ✓";
+        setTimeout(() => { remindButton.textContent = "Nhắc hạn"; }, 2500);
+      } catch {
+        prompt("Chép tin nhắn này gửi cho khách:", message);
+      }
+    });
     const actions = document.createElement("td");
     actions.className = "actions";
-    actions.append(extendDays, extendUnit, extendButton, revokeButton, deleteButton);
+    actions.append(extendDays, extendUnit, extendButton, remindButton, revokeButton, deleteButton);
     const status = document.createElement("span");
     status.className = `status-${entry.status}`;
     status.textContent = STATUS_LABEL[entry.status] ?? entry.status;
