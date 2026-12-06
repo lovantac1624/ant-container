@@ -302,31 +302,34 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
                 LaunchActivityItemContext launchActivityItemContext = BRLaunchActivityItem.get(r);
                 launchActivityItemContext._set_mIntent(stubRecord.mTarget);
                 launchActivityItemContext._set_mInfo(activityInfo);
+                // Android 12L (SDK_INT 32) also reports isTiramisu() but keeps
+                // the Android 12 framework behaviour: the ActivityClientRecord
+                // is snapshotted from the item inside scheduleTransaction(),
+                // before this callback, so the item mutation alone never
+                // reaches the instantiated activity and the raw ProxyActivity
+                // stub is created instead (field case 2026-12-06, MuMu
+                // SM-G9980 build: ro.build.version.sdk=32 on an Android 12
+                // framework — VD left empty/black, touch target never set).
+                // Mutate the pre-created record too when one exists; on
+                // genuine Android 13+ none exists yet and this is a no-op.
+                mutateLaunchingRecordIfPresent(token, stubRecord.mTarget, activityInfo);
                 // ActivityClient caches its controller on Android 13 as well.
                 // Hook that cached instance so finish/resume/destroy reach the
                 // virtual stack before the next startActivityForResult request.
                 checkActivityClient();
             } else if (BuildCompat.isS()) {
-                // Android 12 creates the ActivityClientRecord from the
-                // LaunchActivityItem when the transaction executes — after this
-                // callback — so mutating the launching record alone (the previous
-                // approach) never reached the instantiated activity: the raw
-                // ProxyActivity stub was created instead and its fallback
-                // re-dispatch looped through the VD broadcast route (field case
-                // 2026-12-06, MuMu region 1, 251 cycles). Mutate the item itself,
-                // exactly as the Pie/Tiramisu branches do, and keep the record
-                // mutation as a secondary write for variants where the record
-                // already exists.
+                // Android 12 snapshots the ActivityClientRecord from the
+                // LaunchActivityItem inside
+                // ClientTransactionHandler.scheduleTransaction() — on the
+                // binder thread, BEFORE this callback runs (verified against
+                // the device framework) — and execute() then launches from
+                // that record. Mutate BOTH the item and the pre-created
+                // record; either write alone can miss the object the
+                // framework actually instantiates from.
                 LaunchActivityItemContext launchActivityItemContext = BRLaunchActivityItem.get(r);
                 launchActivityItemContext._set_mIntent(stubRecord.mTarget);
                 launchActivityItemContext._set_mInfo(activityInfo);
-                Object record = BRActivityThread.get(BlackBoxCore.mainThread()).getLaunchingActivity(token);
-                if (record != null) {
-                    ActivityThreadActivityClientRecordContext clientRecordContext = BRActivityThreadActivityClientRecord.get(record);
-                    clientRecordContext._set_intent(stubRecord.mTarget);
-                    clientRecordContext._set_activityInfo(activityInfo);
-                    clientRecordContext._set_packageInfo(BActivityThread.currentActivityThread().getPackageInfo());
-                }
+                mutateLaunchingRecordIfPresent(token, stubRecord.mTarget, activityInfo);
 
                 checkActivityClient();
             } else if (BuildCompat.isPie()) {
@@ -340,6 +343,31 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
             }
         }
         return false;
+    }
+
+    /**
+     * On Android 12/12L the framework creates the ActivityClientRecord from the
+     * LaunchActivityItem inside ClientTransactionHandler.scheduleTransaction()
+     * (binder thread) — before the H callback runs — and execute() launches
+     * from that record, ignoring later mutations of the item. When such a
+     * pre-created record exists, rewrite it with the real target as well. On
+     * Android 13+ the record is only built from the item at execute time, so
+     * no record exists at this point and this is a no-op.
+     */
+    private void mutateLaunchingRecordIfPresent(IBinder token, Intent target, ActivityInfo activityInfo) {
+        try {
+            Object record = BRActivityThread.get(BlackBoxCore.mainThread()).getLaunchingActivity(token);
+            if (record == null) {
+                return;
+            }
+            ActivityThreadActivityClientRecordContext clientRecordContext = BRActivityThreadActivityClientRecord.get(record);
+            clientRecordContext._set_intent(target);
+            clientRecordContext._set_activityInfo(activityInfo);
+            clientRecordContext._set_packageInfo(BActivityThread.currentActivityThread().getPackageInfo());
+            BActivityThread.reportBindDiagnostic("Launch conversion: mutated pre-created launching record");
+        } catch (Throwable error) {
+            Slog.w(TAG, "Unable to mutate launching record: " + error.getMessage());
+        }
     }
 
     private boolean handleCreateService(Object data) {
