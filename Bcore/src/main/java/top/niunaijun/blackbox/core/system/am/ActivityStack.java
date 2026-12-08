@@ -45,6 +45,7 @@ import top.niunaijun.blackbox.proxy.record.ProxyActivityRecord;
 import top.niunaijun.blackbox.utils.ComponentUtils;
 import top.niunaijun.blackbox.utils.Slog;
 import top.niunaijun.blackbox.utils.compat.ActivityManagerCompat;
+import top.niunaijun.blackbox.utils.compat.GamePackages;
 
 import static android.content.pm.PackageManager.GET_ACTIVITIES;
 
@@ -373,7 +374,7 @@ public class ActivityStack {
 
         boolean preserveGoogleResultSource = sourceRecord != null && requestCode >= 0
                 && "vn.antcontainer.experimental".equals(BlackBoxCore.getHostPkg())
-                && "com.global.antgameru".equals(activityInfo.packageName)
+                && GamePackages.isAntLegion(activityInfo.packageName)
                 && "com.games37.riversdk.functions.googleplay.login.GoogleActivity".equals(activityInfo.name);
         if (preserveGoogleResultSource) {
             Log.i(TAG, "Game Google result route: region=" + userId + "; requestCode=" + requestCode

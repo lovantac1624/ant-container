@@ -16,9 +16,14 @@ import java.nio.file.Files;
 import java.util.regex.Pattern;
 
 import top.niunaijun.blackbox.core.env.BEnvironment;
+import top.niunaijun.blackbox.utils.compat.GamePackages;
 
 final class SharedGameStartup {
     static final String PACKAGE_NAME = "com.global.antgameru";
+
+    static boolean isSupportedPackage(String packageName) {
+        return GamePackages.isAntLegion(packageName);
+    }
     static final long VERIFIED_APK_VERSION = 199;
     private static final Pattern BUNDLE_NAME = Pattern.compile("[0-9a-f]{32}\\.assetbundles");
     // Ant Legion 7.1.199 stores the resource version as a .NET serialized System.Double.
@@ -30,12 +35,13 @@ final class SharedGameStartup {
 
     private SharedGameStartup() {}
 
-    static boolean prepare(int region, boolean requireReady) throws Exception {
-        File shared = BEnvironment.getSharedBundleDir(PACKAGE_NAME);
+    static boolean prepare(String packageName, int region, boolean requireReady) throws Exception {
+        if (!isSupportedPackage(packageName)) return false;
+        File shared = BEnvironment.getSharedBundleDir(packageName);
         if (shared == null) return false;
-        File prefs = new File(BEnvironment.getDataDir(PACKAGE_NAME, region),
-                "shared_prefs/" + PACKAGE_NAME + ".v2.playerprefs.xml");
-        File marker = new File(BEnvironment.getExternalDataFilesDir(PACKAGE_NAME, region),
+        File prefs = new File(BEnvironment.getDataDir(packageName, region),
+                "shared_prefs/" + packageName + ".v2.playerprefs.xml");
+        File marker = new File(BEnvironment.getExternalDataFilesDir(packageName, region),
                 "local/LastGameVersion.bin");
         boolean initialized = prefs.exists() || marker.exists();
         if (initialized && !requireReady) {

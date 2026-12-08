@@ -71,6 +71,20 @@ public final class VCloudPropertyFailureTest {
                 new StackTraceElement[]{vendor, screen, realSize}));
         check(!VCloudPropertyFailure.matches(33, HOST, GAME, KEY, denied,
                 new StackTraceElement[]{vendor, realSize}));
+        // The global distribution (com.global.antgame) shares the same scope:
+        // it must be covered on both the attach and the display-metrics paths,
+        // and stay rejected for the wrong key or a pifix-tainted stack.
+        String global = "com.global.antgame";
+        check(VCloudPropertyFailure.matches(33, HOST, global, KEY, denied, stack));
+        check(VCloudPropertyFailure.matches(33, HOST, global, KEY, denied, display));
+        check(VCloudPropertyFailure.matches(33, HOST, global, KEY, denied,
+                new StackTraceElement[]{vendor, screen, maxBounds}));
+        check(VCloudPropertyFailure.matches(33, HOST, global, KEY, denied,
+                new StackTraceElement[]{vendor, screen, realSize}));
+        check(!VCloudPropertyFailure.matches(33, HOST, global, "another.property", denied, stack));
+        check(!VCloudPropertyFailure.matches(33, HOST, global, KEY, denied,
+                new StackTraceElement[]{vendor, screen, realSize,
+                    frame("com.android.pifix.AndroidPatch", "spoofProvider")}));
         System.out.println("PASS: " + checks + " VMOS compatibility scope checks");
     }
 }

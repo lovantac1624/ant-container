@@ -6,7 +6,7 @@ public final class VCloudPropertyFailure {
 
     public static boolean matches(int api, String host, String game, String key, Throwable error, StackTraceElement[] stack) {
         if (api != 33 || !"vn.antcontainer.experimental".equals(host)
-                || !("com.global.antgameru".equals(game) || "com.google.android.gms".equals(game)
+                || !(GamePackages.isAntLegion(game) || "com.google.android.gms".equals(game)
                     || "com.google.android.gsf".equals(game) || "com.google.android.gsf.login".equals(game))
                 || !"pm.boot.disable_package_cache".equals(key)
                 || error == null || error.getClass() != RuntimeException.class

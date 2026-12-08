@@ -17,14 +17,19 @@ import android.system.Os;
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.utils.FileUtils;
+import top.niunaijun.blackbox.utils.compat.GamePackages;
 
 public class BEnvironment {
     private static final File sVirtualRoot = new File(BlackBoxCore.getContext().getCacheDir().getParent(), "blackbox");
     private static final File sExternalVirtualRoot = BlackBoxCore.getContext().getExternalFilesDir("blackbox");
 
-    private static final String SHARED_ASSETS_PACKAGE = "com.global.antgameru";
     private static final Pattern OBB_NAME = Pattern
-            .compile("(main|patch)\\.[0-9]+\\." + Pattern.quote(SHARED_ASSETS_PACKAGE) + "\\.obb");
+            .compile("(main|patch)\\.[0-9]+\\.(" + Pattern.quote(GamePackages.REGIONAL)
+                    + "|" + Pattern.quote(GamePackages.GLOBAL) + ")\\.obb");
+
+    private static boolean isSharedAssetsPackage(String packageName) {
+        return GamePackages.isAntLegion(packageName);
+    }
 
     public static File JUNIT_JAR = new File(getCacheDir(), "junit.apk");
     public static File EMPTY_JAR = new File(getCacheDir(), "empty.apk");
@@ -158,14 +163,14 @@ public class BEnvironment {
     }
 
     public static File getExternalSharedObbDir(String packageName) {
-        if (sExternalVirtualRoot == null || !SHARED_ASSETS_PACKAGE.equals(packageName)) {
+        if (sExternalVirtualRoot == null || !isSharedAssetsPackage(packageName)) {
             return null;
         }
         return new File(sExternalVirtualRoot, "storage/emulated/shared/Android/obb/" + packageName);
     }
 
     public static File getSharedBundleDir(String packageName) {
-        if (sExternalVirtualRoot == null || !SHARED_ASSETS_PACKAGE.equals(packageName)) {
+        if (sExternalVirtualRoot == null || !isSharedAssetsPackage(packageName)) {
             return null;
         }
         return new File(sExternalVirtualRoot, "storage/emulated/shared/Android/data/" + packageName + "/files/ABAsset");
@@ -205,7 +210,7 @@ public class BEnvironment {
 
     /** Call only after this region's game has stopped. */
     public static void trimRegionLogs(String packageName, int userId) {
-        if (!SHARED_ASSETS_PACKAGE.equals(packageName))
+        if (!isSharedAssetsPackage(packageName))
             return;
         File logs = new File(getExternalDataFilesDir(packageName, userId), "river_logs");
         try {

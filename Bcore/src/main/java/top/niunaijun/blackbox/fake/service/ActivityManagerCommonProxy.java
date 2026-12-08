@@ -21,6 +21,7 @@ import top.niunaijun.blackbox.utils.ComponentUtils;
 import top.niunaijun.blackbox.utils.MethodParameterUtils;
 import top.niunaijun.blackbox.utils.Slog;
 import top.niunaijun.blackbox.utils.compat.BuildCompat;
+import top.niunaijun.blackbox.utils.compat.GamePackages;
 import top.niunaijun.blackbox.utils.compat.StartActivityCompat;
 
 import static android.content.pm.PackageManager.GET_META_DATA;
@@ -84,7 +85,7 @@ public class ActivityManagerCommonProxy {
 
             // Keep the Google sign-in UI in the same region as the game. The real Android
             // activity sees the container as its caller and rejects the game's configuration.
-            boolean regionalGoogleSignIn = "com.global.antgameru".equals(BActivityThread.getAppPackageName())
+            boolean regionalGoogleSignIn = GamePackages.isAntLegion(BActivityThread.getAppPackageName())
                     && "com.google.android.gms".equals(intent.getPackage())
                     && "com.google.android.gms.auth.GOOGLE_SIGN_IN".equals(intent.getAction())
                     && intent.getComponent() == null;

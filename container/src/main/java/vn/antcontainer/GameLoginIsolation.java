@@ -9,6 +9,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
 import top.niunaijun.blackbox.core.env.BEnvironment;
+import top.niunaijun.blackbox.utils.compat.GamePackages;
 import top.niunaijun.blackbox.utils.compat.RegionGameIdentity;
 
 /**
@@ -35,7 +36,7 @@ final class GameLoginIsolation {
     static void prepare(String pkg, String process, Context app, int region) {
         if (region <= 0 || !pkg.equals(process)) return;
 
-        boolean isRiverSdk = "com.global.antgameru".equals(pkg);
+        boolean isRiverSdk = GamePackages.isAntLegion(pkg);
         if (!isRiverSdk) {
             try {
                 File sp = new File(app.getFilesDir().getParentFile(), "shared_prefs/RIVERSDK_LOGIN_SP_STORAGE.xml");

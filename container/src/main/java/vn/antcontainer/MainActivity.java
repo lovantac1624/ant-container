@@ -559,12 +559,12 @@ public final class MainActivity extends Activity {
             LaunchDiagnostics.record("Shared assets migrated: " + migrated);
         }
 
-        if (SharedGameStartup.PACKAGE_NAME.equals(packageName) && !isGameRunning(packageName, id)) {
+        if (SharedGameStartup.isSupportedPackage(packageName) && !isGameRunning(packageName, id)) {
             boolean ready = false;
             try {
                 PackageInfo game = BlackBoxCore.getBPackageManager().getPackageInfo(packageName, 0, id);
                 if (game != null && game.versionCode == SharedGameStartup.VERIFIED_APK_VERSION) {
-                    ready = SharedGameStartup.prepare(id, gameRunning);
+                    ready = SharedGameStartup.prepare(packageName, id, gameRunning);
                     LaunchDiagnostics.record("Shared assets ready for region " + id + ": " + ready);
                 }
             } catch (Exception e) {

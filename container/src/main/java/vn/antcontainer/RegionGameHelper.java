@@ -22,7 +22,7 @@ public final class RegionGameHelper {
             }
         }
         try {
-            SharedGameStartup.prepare(regionId, false);
+            SharedGameStartup.prepare(packageName, regionId, false);
         } catch (Throwable t) {
             LaunchDiagnostics.record("SharedGameStartup warning: " + t.getMessage());
         }

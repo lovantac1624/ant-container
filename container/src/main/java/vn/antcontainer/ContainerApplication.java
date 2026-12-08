@@ -488,7 +488,7 @@ public final class ContainerApplication extends Application {
                             public void afterApplicationOnCreate(String pkg, String process, Application app,
                                     int user) {
                                 LaunchDiagnostics.record("Application.onCreate completed: " + pkg);
-                                if (SharedGameStartup.PACKAGE_NAME.equals(pkg)
+                                if (SharedGameStartup.isSupportedPackage(pkg)
                                         && !BlackBoxCore.get().isMainProcess()) {
                                     try {
                                         vn.antcontainer.virtualdisplay.VirtualDisplayTouchBridge

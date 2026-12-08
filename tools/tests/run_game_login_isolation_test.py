@@ -55,6 +55,7 @@ class SharedPreferences {
 }
 class LaunchDiagnostics {static void record(String text){}}
 class RegionGameIdentity {static boolean scoped=false, fresh=true; static boolean matches(String p,int r,String actual){return scoped;} static boolean isNewIdentity(){return fresh;}}
+class GamePackages {static boolean isAntLegion(String p){return "com.global.antgameru".equals(p)||"com.global.antgame".equals(p);}}
 public class GameLoginIsolationTest {
   static void check(boolean ok){if(!ok)throw new AssertionError();}
   public static void main(String[] args){

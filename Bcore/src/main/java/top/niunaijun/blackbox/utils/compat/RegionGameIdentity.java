@@ -94,7 +94,7 @@ public final class RegionGameIdentity {
     }
 
     public static boolean applies(String pkg, int region) {
-        return region > 0 && "com.global.antgameru".equals(pkg);
+        return region > 0 && GamePackages.isAntLegion(pkg);
     }
 
     public static boolean matches(String pkg, int region, String actual) {

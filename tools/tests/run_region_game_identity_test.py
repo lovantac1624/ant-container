@@ -105,6 +105,7 @@ for name, contents in files.items():
     path.write_text(contents, encoding='utf-8')
     paths.append(str(path))
 paths.append(str(root / 'Bcore/src/main/java/top/niunaijun/blackbox/utils/compat/RegionGameIdentity.java'))
+paths.append(str(root / 'Bcore/src/main/java/top/niunaijun/blackbox/utils/compat/GamePackages.java'))
 import shutil
 
 def get_jdk_tool(name):

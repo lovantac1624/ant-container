@@ -36,6 +36,7 @@ import top.niunaijun.blackbox.proxy.record.ProxyActivityRecord;
 import top.niunaijun.blackbox.utils.Slog;
 import top.niunaijun.blackbox.utils.Slog;
 import top.niunaijun.blackbox.utils.compat.BuildCompat;
+import top.niunaijun.blackbox.utils.compat.GamePackages;
 
 
 
@@ -122,7 +123,7 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
 
     private void traceGameActivityResults(Object transaction, Object item) {
         if (!"vn.antcontainer.experimental".equals(BlackBoxCore.getHostPkg())
-                || !"com.global.antgameru".equals(BActivityThread.getAppPackageName())) return;
+                || !GamePackages.isAntLegion(BActivityThread.getAppPackageName())) return;
         try {
             android.app.Activity receiver = BActivityThread.getActivityByToken(
                     BRClientTransaction.get(transaction).mActivityToken());

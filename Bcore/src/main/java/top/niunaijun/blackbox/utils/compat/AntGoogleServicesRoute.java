@@ -4,7 +4,7 @@ package top.niunaijun.blackbox.utils.compat;
 public final class AntGoogleServicesRoute {
     private AntGoogleServicesRoute() {}
     public static boolean requiresGoogle(String game) {
-        return "com.global.antgameru".equals(game) || "com.global.antgame".equals(game);
+        return GamePackages.isAntLegion(game);
     }
     public static boolean requiresRegionalService(String game, String servicePackage) {
         return requiresGoogle(game) && "com.google.android.gms".equals(servicePackage);
