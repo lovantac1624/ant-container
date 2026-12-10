@@ -1,3 +1,14 @@
+# Ant Auto MVP (Option D): JNI class names phai giu nguyen (native lookup
+# theo ten) + router duoc goi tu Java.
+-keep class vn.antcontainer.GuestAutoAgent { *; }
+-keep class vn.antcontainer.GuestAutoRouter { *; }
+-keep class vn.antcontainer.GuestAutoRouter$Client { *; }
+-keep class vn.antcontainer.GuestAutoProtocol { *; }
+# Kenh antauto qua relay (2026-12-09): GuestAutoRelay duoc goi tu Java
+# (WebControlSession) + Daily1021Result truyen qua constructor mac dinh.
+-keep class vn.antcontainer.GuestAutoRelay { *; }
+-keep class vn.antcontainer.GuestAutoRouter$Daily1021Result { *; }
+
 # Ant Container R8 / ProGuard rules
 -keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod
 

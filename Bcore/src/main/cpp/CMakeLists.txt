@@ -26,6 +26,12 @@ add_library(blackbox SHARED
     Utils/NativePathRouter.cpp
     Utils/ShadowHookSupport.cpp
     Utils/VirtualSpoof.cpp
+    # Ant Auto MVP (Option D, guest Lua executor): bien dich cung libblackbox.so
+    # vi AGP khong dua prefab shadowhook/xdl xuong CMake cua module app
+    # (:container) — chi Bcore (library, buildFeatures.prefab) moi co
+    # find_package(shadowhook/xdl). libblackbox.so da load o moi process
+    # (NativeCore) nen JNI tim thay ham native ma khong can loadLibrary rieng.
+    antauto/antauto.cpp
 )
 
 target_include_directories(blackbox BEFORE PRIVATE

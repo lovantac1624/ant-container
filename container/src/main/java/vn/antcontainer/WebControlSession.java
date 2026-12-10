@@ -162,6 +162,11 @@ final class WebControlSession {
     private float lastX, lastY;
     private int lastXepGachCommand;
     private int lastAutoMateCommand;
+    // Kenh antauto qua relay (2026-12-09): 1 instance/session, song qua
+    // nhieu attempt trong standing mode (ack/lastResult khong mat khi
+    // attempt doi room). Khoi tao o constructor (sau regionId) vi field
+    // initializer chay truoc constructor body, luc do regionId van la 0.
+    private final GuestAutoRelay antAutoRelay;
     private final Runnable gestureTimeout = this::cancelGesture;
 
     WebControlSession(Context context, VirtualDisplayManager.Session session, WebControlSignaling signaling) {
@@ -169,6 +174,7 @@ final class WebControlSession {
         this.regionId = session.regionId;
         this.display = new WebControlDisplay(session);
         this.signaling = signaling;
+        this.antAutoRelay = new GuestAutoRelay(regionId);
     }
 
     /** Binds this share to a standing room code; must be called before run(). */
@@ -360,6 +366,7 @@ final class WebControlSession {
         DataChannel moveChannel = null;
         Thread xepGachWorker = null;
         Thread autoMateWorker = null;
+        Thread antAutoWorker = null;
         Thread renewWorker = null;
         try {
             requireDisplay();
@@ -375,7 +382,8 @@ final class WebControlSession {
                     + " iceServers=" + room.iceServers.size()
                     + " iceSchemes=" + iceSchemes(room)
                     + " xepGach=" + room.xepGach
-                    + " autoMate=" + room.autoMate);
+                    + " autoMate=" + room.autoMate
+                    + " antAuto=" + room.antAuto);
             if (roomCode != null) {
                 WebControlSignaling.Room renewRoom = room;
                 renewWorker = new Thread(() -> renewLoop(renewRoom), "AntWebRenew");
@@ -391,6 +399,11 @@ final class WebControlSession {
                 WebControlSignaling.Room activeRoom = room;
                 autoMateWorker = new Thread(() -> syncAutoMate(activeRoom), "AntWebAutoMate");
                 autoMateWorker.start();
+            }
+            if (room.antAuto) {
+                WebControlSignaling.Room activeRoom = room;
+                antAutoWorker = new Thread(() -> syncAntAuto(activeRoom), "AntWebAntAuto");
+                antAutoWorker.start();
             }
             link = room.viewerLink;
             status = "Đang chuẩn bị video…";
@@ -490,6 +503,7 @@ final class WebControlSession {
             activeRoom = null;
             if (xepGachWorker != null) xepGachWorker.interrupt();
             if (autoMateWorker != null) autoMateWorker.interrupt();
+            if (antAutoWorker != null) antAutoWorker.interrupt();
             if (renewWorker != null) renewWorker.interrupt();
             try {
                 display.release();
@@ -874,6 +888,71 @@ final class WebControlSession {
                 Thread.currentThread().interrupt();
                 return;
             }
+        }
+    }
+
+    /**
+     * Kênh antauto qua relay per-session 850ms (2026-12-09), song song
+     * syncAutoMate: báo cáo {state, ack, lastResult} và nhận lệnh daily1021
+     * (chỉ-đọc) để chạy qua GuestAutoRouter của đúng vùng này.
+     * Khác automate ở 3 điểm bắt buộc:
+     * - KHÔNG dùng FutureTask + main thread: report chỉ đọc atomic
+     *   (state/ack/lastResult) nên đọc trực tiếp trên worker thread; thực
+     *   thi lệnh tốn tới ~30s — sample 1s của automate sẽ timeout ngay.
+     * - KHÔNG gate viewer (inputEnabled): standing session tồn tại cả khi
+     *   không ai xem; auto chạy nền là mục đích của kênh này. Chỉ chặn ở
+     *   tầng report khi stopped / quá deadline / regions suspended
+     *   (state="unavailable", không accept lệnh mới — relay giữ lệnh lại).
+     * - Vòng poll chỉ dispatch: onCommand() accept xong thì executor riêng
+     *   ("AntWebAntAutoExec-<region>") chạy lệnh; vòng poll không block chờ
+     *   kết quả (relay thấy ack + state=running ngay vòng sau).
+     * Lệnh đang chạy không bị hủy khi attempt kết thúc: executor sống theo
+     * session (không shutdown ở finally của attempt), result vẫn ghi vào
+     * lastResult và báo cáo ở attempt sau. Chỉ vòng poll bị interrupt.
+     */
+    private void syncAntAuto(WebControlSignaling.Room room) {
+        LaunchDiagnostics.record("AntAuto relay start vùng=" + regionId + " room=" + room.endpoint);
+        try {
+            JSONObject command = null;
+            while (!stopped.get()) {
+                String state;
+                if (stopped.get() || SystemClock.elapsedRealtime() >= deadline
+                        || DataBackupManager.areRegionsSuspended()) {
+                    state = "unavailable";
+                } else if (antAutoRelay.isRunning()) {
+                    state = "running";
+                } else {
+                    state = "idle";
+                }
+                boolean freshAccepted = false;
+                try {
+                    JSONObject report = antAutoRelay.buildReport(state);
+                    if (stopped.get()) return;
+                    command = signaling.reportAntAuto(room, report);
+                    // Unavailable: không accept lệnh mới (không ack — relay giữ
+                    // lệnh lại; session sắp hết/suspended thì lệnh đó không còn
+                    // ý nghĩa). Khác gate hook: 3 điều kiện này chặn ở tầng
+                    // report, không tạo result lỗi.
+                    if (command != null && !"unavailable".equals(state)) {
+                        freshAccepted = antAutoRelay.onCommand(command);
+                    }
+                    // Fast-path như automate: lệnh mới vừa accept thì báo cáo
+                    // lại ngay (ack + state=running) thay vì sleep 850ms.
+                    if (freshAccepted) continue;
+                } catch (IOException | JSONException error) {
+                    command = null;
+                    LaunchDiagnostics.recordThrottled("antauto-post-fail-" + regionId,
+                            "AntAuto relay vùng=" + regionId + " POST lỗi: " + error.getClass().getSimpleName(), 60_000);
+                }
+                try {
+                    Thread.sleep(850);
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        } finally {
+            LaunchDiagnostics.record("AntAuto relay stop vùng=" + regionId);
         }
     }
 

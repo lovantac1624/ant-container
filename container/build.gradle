@@ -30,6 +30,24 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
+    // Ky release: doc signing.properties NGOAI repo (khong commit).
+    // Thu tu: env ANT_CONTAINER_SIGNING_PROPERTIES -> signing.properties o root.
+    // Khong co file -> release khong ky (giong CI khi thieu secret).
+    def signingPropsPath = System.getenv("ANT_CONTAINER_SIGNING_PROPERTIES")
+    def signingPropsFile = signingPropsPath != null ? file(signingPropsPath) : rootProject.file("signing.properties")
+    if (signingPropsFile.exists()) {
+        def signingProps = new Properties()
+        signingProps.load(new FileInputStream(signingPropsFile))
+        signingConfigs {
+            release {
+                storeFile file(signingProps['storeFile'])
+                storePassword signingProps['storePassword']
+                keyAlias signingProps['keyAlias']
+                keyPassword signingProps['keyPassword']
+            }
+        }
+        buildTypes.release.signingConfig = signingConfigs.release
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

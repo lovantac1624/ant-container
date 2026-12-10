@@ -233,6 +233,12 @@ public final class ContainerApplication extends Application {
                     }
                     WebControlAutoShare.install(this);
                     WebControlHostLink.install(this);
+                    try {
+                        GuestAutoRouter.install(this);
+                    } catch (Throwable autoErr) {
+                        LaunchDiagnostics.record("GuestAutoRouter install failed: " + autoErr.getClass().getSimpleName()
+                                + " - " + autoErr.getMessage());
+                    }
                     RegionWatchdog.install(this);
                 }
 
@@ -350,6 +356,15 @@ public final class ContainerApplication extends Application {
                                 }
                                 return;
                             }
+                            if (GuestAutoAgent.ACTION_AUTO_TARGET_CHANGED.equals(intent.getAction())) {
+                                if (!BlackBoxCore.get().isMainProcess())
+                                    return;
+                                int region = intent.getIntExtra(GuestAutoAgent.EXTRA_REGION, -1);
+                                String socketName = intent.getStringExtra(GuestAutoAgent.EXTRA_SOCKET_NAME);
+                                String autoToken = intent.getStringExtra(GuestAutoAgent.EXTRA_TOKEN);
+                                GuestAutoRouter.onTargetChanged(region, socketName, autoToken);
+                                return;
+                            }
                             if (vn.antcontainer.virtualdisplay.VirtualDisplayTouchBridge.ACTION_TOUCH_TARGET_CHANGED
                                     .equals(intent.getAction())) {
                                 if (!BlackBoxCore.get().isMainProcess())
@@ -421,6 +436,7 @@ public final class ContainerApplication extends Application {
                     filter.addAction("vn.antcontainer.action.HIDE_INPUT");
                     filter.addAction(
                             vn.antcontainer.virtualdisplay.VirtualDisplayTouchBridge.ACTION_TOUCH_TARGET_CHANGED);
+                    filter.addAction(GuestAutoAgent.ACTION_AUTO_TARGET_CHANGED);
                     filter.addAction(ACTION_DUMP_GOOGLE_STALL);
                     filter.addAction(RegionMemoryOptimizer.ACTION_REGION_MEMORY_POLICY);
                     filter.addAction(RegionMemoryOptimizer.ACTION_REGION_GOOGLE_UI_STATE);
@@ -497,6 +513,18 @@ public final class ContainerApplication extends Application {
                                     } catch (Throwable err) {
                                         LaunchDiagnostics.record("VDTouchBridge application server"
                                                 + " start failed: " + err.getClass().getSimpleName());
+                                    }
+                                    // MVP Ant Auto (Option D): guest agent chay TRONG process
+                                    // game — chi process game chinh (pkg == process), khong
+                                    // phai :pushservice / GMS. Xem GuestAutoAgent.kt.
+                                    if (pkg.equals(process)) {
+                                        try {
+                                            GuestAutoAgent.start(user, pkg, process,
+                                                    app.getApplicationContext());
+                                        } catch (Throwable err) {
+                                            LaunchDiagnostics.record("GuestAutoAgent start failed: "
+                                                    + err.getClass().getSimpleName());
+                                        }
                                     }
                                 }
                             }

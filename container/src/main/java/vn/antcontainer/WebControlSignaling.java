@@ -32,11 +32,14 @@ final class WebControlSignaling {
         final boolean webSocket;
         final boolean xepGach;
         final boolean autoMate;
+        // Kenh antauto qua relay per-session 850ms (2026-12-09): true khi
+        // relay ho tro endpoint /antauto/host (xem reportAntAuto).
+        final boolean antAuto;
         // Standing room code this session is bound to; null for one-shot link sessions.
         final String code;
 
         Room(String endpoint, String hostToken, String viewerLink, List<PeerConnection.IceServer> iceServers,
-             boolean httpsRelay, boolean webSocket, boolean xepGach, boolean autoMate, String code) {
+             boolean httpsRelay, boolean webSocket, boolean xepGach, boolean autoMate, boolean antAuto, String code) {
             this.endpoint = endpoint;
             this.hostToken = hostToken;
             this.viewerLink = viewerLink;
@@ -45,6 +48,7 @@ final class WebControlSignaling {
             this.webSocket = webSocket;
             this.xepGach = xepGach;
             this.autoMate = autoMate;
+            this.antAuto = antAuto;
             this.code = code;
         }
     }
@@ -120,7 +124,7 @@ final class WebControlSignaling {
         }
         return new Room("/api/sessions/" + id, hostToken, origin + "/#id=" + id + "&key=" + viewerToken, ice,
                 "https".equals(value.optString("transport")), value.optBoolean("webSocket"), value.optBoolean("xepGach"),
-                value.optBoolean("autoMate"), roomCode);
+                value.optBoolean("autoMate"), value.optBoolean("antAuto"), roomCode);
     }
 
     /**
@@ -160,6 +164,11 @@ final class WebControlSignaling {
 
     JSONObject reportAutoMate(Room room, JSONObject report) throws IOException, JSONException {
         JSONObject reply = request("POST", room.endpoint + "/automate/host", room.hostToken, report);
+        return reply != null ? reply.optJSONObject("command") : null;
+    }
+
+    JSONObject reportAntAuto(Room room, JSONObject report) throws IOException, JSONException {
+        JSONObject reply = request("POST", room.endpoint + "/antauto/host", room.hostToken, report);
         return reply != null ? reply.optJSONObject("command") : null;
     }
 
@@ -286,6 +295,7 @@ final class WebControlSignaling {
             connection.setRequestProperty("X-Ant-WebSocket", "1");
             connection.setRequestProperty("X-Ant-Xep-Gach", "1");
             connection.setRequestProperty("X-Ant-Auto-Mate", "1");
+            connection.setRequestProperty("X-Ant-Ant-Auto", "1");
             if (roomCode != null) connection.setRequestProperty("X-Ant-Room-Code", roomCode);
             if (payload != null) {
                 connection.setDoOutput(true);

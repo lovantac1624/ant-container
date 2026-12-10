@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "note": "Sinh tu ant8085_controller/lua_send.py (build_named_send + DAILY_READBACK_LUA). Parser o phia Python (parse_daily_readback); app chi chay snippet, khong parse.",
+  "commands": {
+    "102,1": {
+      "kind": "daily1021",
+      "dest": 102,
+      "cmd": 1,
+      "send": "ActiverewardSend.RequireQuery(); return 'SENT 102,1'",
+      "readback": "local d = ActiveRewardData and ActiveRewardData.ActiveRewardDto if not d then return 'ERR_NO_DTO' end local out = {} out[#out+1] = 'score=' .. tostring(d.score) out[#out+1] = 'totalScore=' .. tostring(d.totalScore) out[#out+1] = 'castleLevel=' .. tostring(d.castleLevel) out[#out+1] = 'endTime=' .. tostring(d.endTime) out[#out+1] = 'unionEndTime=' .. tostring(d.unionEndTime) local boxes = {} if d.boxes then for _,b in ipairs(d.boxes) do boxes[#boxes+1] = tostring(b) end end out[#out+1] = 'boxes=' .. table.concat(boxes, ',') local tl = ActiveRewardData.TaskList local n = 0 if tl then n = tl.length or #tl end out[#out+1] = 'tasks=' .. tostring(n) for i = 0, n - 1 do   local t = (tl.GetItem and tl:GetItem(i)) or tl[i+1]   out[#out+1] = 'TASK\\t' .. tostring(t.taskId) .. '\\t' .. tostring(t.taskStatus)     .. '\\t' .. tostring(t.taskContent) end return table.concat(out, '\\n')",
+      "readbackWaitMs": 2000,
+      "readbackPollMs": 100,
+      "readbackMaxWaitMs": 1500,
+      "timeoutMs": 30000
+    }
+  }
+}

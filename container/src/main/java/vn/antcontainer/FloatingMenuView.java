@@ -318,6 +318,48 @@ final class FloatingMenuView {
             }
         });
 
+        b.btnAutoTest.setOnClickListener(v -> {
+            host.dismissMenu(context);
+            int activeRegion = host.getActiveRegion();
+            if (activeRegion > 0 && VirtualDisplayOverlayWindow.isRunning(activeRegion)) {
+                LaunchDiagnostics.record("FloatingMenu Auto test (102,1) -> VD region=" + activeRegion);
+                GuestAutoRouter.runDaily1021Async(context, activeRegion);
+                return;
+            }
+            int firstVd = VirtualDisplayOverlayWindow.getFirstRunningRegion();
+            if (firstVd > 0) {
+                LaunchDiagnostics.record("FloatingMenu Auto test (102,1) -> first VD region=" + firstVd);
+                GuestAutoRouter.runDaily1021Async(context, firstVd);
+                return;
+            }
+            if (activeRegion > 0 && host.getRunningCount() > 0) {
+                LaunchDiagnostics.record("FloatingMenu Auto test (102,1) -> region=" + activeRegion);
+                GuestAutoRouter.runDaily1021Async(context, activeRegion);
+                return;
+            }
+            LaunchDiagnostics.record("FloatingMenu Auto test (102,1): no running region");
+            GuestAutoRouter.runDaily1021Async(context, -1);
+        });
+
+        // Giu nut "Auto": xem trang thai hook/Lua TRUOC khi bam Auto (khong
+        // gui lenh game) — Toast dong ngan + ghi controller.log. Menu giu
+        // nguyen de bam Auto ngay sau khi xem xong.
+        b.btnAutoTest.setOnLongClickListener(v -> {
+            int activeRegion = host.getActiveRegion();
+            int region = -1;
+            if (activeRegion > 0 && VirtualDisplayOverlayWindow.isRunning(activeRegion)) {
+                region = activeRegion;
+            } else {
+                region = VirtualDisplayOverlayWindow.getFirstRunningRegion();
+            }
+            if (region <= 0 && activeRegion > 0 && host.getRunningCount() > 0) {
+                region = activeRegion;
+            }
+            LaunchDiagnostics.record("FloatingMenu Auto status (giữ nút Auto) -> region=" + region);
+            GuestAutoRouter.showStatusAsync(context, region);
+            return true;
+        });
+
         styleKeepAliveButton(b.btnKeepAlive, AntKeepAliveService.isKeepAliveEnabled(context));
         b.btnKeepAlive.setOnClickListener(v -> {
             boolean next = !AntKeepAliveService.isKeepAliveEnabled(context);

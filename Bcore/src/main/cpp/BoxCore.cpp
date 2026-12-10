@@ -14,6 +14,7 @@
 #include "Utils/AntiDetection.h"
 #include "Utils/ShadowHookSupport.h"
 #include "Utils/VirtualSpoof.h"
+#include "antauto/antauto.h"
 #include <cerrno>
 #include <cstdint>
 #include <fcntl.h>
@@ -331,6 +332,12 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
                                gMethods,
                                static_cast<int>(sizeof(gMethods) / sizeof(gMethods[0])))) {
         return JNI_ERR;
+    }
+    // Ant Auto MVP: dang ky native cho GuestAutoAgent (best-effort — that bai
+    // thi chi mat chuc nang auto, Kotlin bat UnsatisfiedLinkError va bao loi
+    // ro rang thay vi chet ca libblackbox).
+    if (!antauto::registerNatives(env)) {
+        ALOGE("AntAuto: RegisterNatives failed for GuestAutoAgent");
     }
     return JNI_VERSION_1_6;
 }

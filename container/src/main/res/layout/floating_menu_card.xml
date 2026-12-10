@@ -88,6 +88,21 @@
             android:textStyle="bold" />
 
         <TextView
+            android:id="@+id/btnAutoTest"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:contentDescription="Auto test (102,1) — doc nhiem vu ngay qua Lua trong game; giữ để xem trạng thái hook/Lua trước khi bấm"
+            android:gravity="center"
+            android:minWidth="32dp"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:singleLine="true"
+            android:text="Auto"
+            android:textColor="#4ADE80"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+
+        <TextView
             android:id="@+id/btnKeepAlive"
             android:layout_width="28dp"
             android:layout_height="32dp"

@@ -79,6 +79,7 @@ type session struct {
 	https                          *httpsSession
 	xepGach                        *xepGachSession
 	autoMate                       *autoMateSession
+	antAuto                        *antAutoSession
 }
 
 type relay struct {
@@ -346,6 +347,9 @@ func (r *relay) handler() http.Handler {
 	mux.HandleFunc("GET /api/sessions/{id}/automate", r.viewerAutoMate)
 	mux.HandleFunc("POST /api/sessions/{id}/automate", r.viewerAutoMate)
 	mux.HandleFunc("POST /api/sessions/{id}/automate/host", r.hostAutoMate)
+	mux.HandleFunc("GET /api/sessions/{id}/antauto", r.viewerAntAuto)
+	mux.HandleFunc("POST /api/sessions/{id}/antauto", r.viewerAntAuto)
+	mux.HandleFunc("POST /api/sessions/{id}/antauto/host", r.hostAntAuto)
 	mux.HandleFunc("DELETE /api/sessions/{id}/viewer", r.disconnectViewer)
 	mux.HandleFunc("POST /api/sessions/{id}/{kind}", r.publish)
 	mux.HandleFunc("GET /api/sessions/{id}/{kind}", r.receive)
@@ -433,6 +437,9 @@ func (r *relay) create(w http.ResponseWriter, q *http.Request) {
 	if q.Header.Get("X-Ant-Auto-Mate") == "1" {
 		s.autoMate = &autoMateSession{}
 	}
+	if q.Header.Get("X-Ant-Ant-Auto") == "1" {
+		s.antAuto = &antAutoSession{}
+	}
 	if r.useHTTPS {
 		s.https = &httpsSession{
 			frameReady: make(chan struct{}), inputReady: make(chan struct{}),
@@ -498,6 +505,7 @@ func (r *relay) sessionInfo(s *session) map[string]any {
 	https := s.https
 	xepGach := s.xepGach
 	autoMate := s.autoMate
+	antAuto := s.antAuto
 	r.mu.Unlock()
 	transport := "webrtc"
 	ice := r.currentICE()
@@ -506,7 +514,8 @@ func (r *relay) sessionInfo(s *session) map[string]any {
 		ice = []iceServer{}
 	}
 	return map[string]any{"expiresAt": expires.UnixMilli(), "iceServers": ice, "transport": transport,
-		"webSocket": https != nil && https.stream, "xepGach": xepGach != nil, "autoMate": autoMate != nil}
+		"webSocket": https != nil && https.stream, "xepGach": xepGach != nil, "autoMate": autoMate != nil,
+		"antAuto": antAuto != nil}
 }
 
 // drainWindow is how long a standing session stays unclaimable after its

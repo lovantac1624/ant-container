@@ -1,7 +1,6 @@
 package vn.antcontainer;
 
 import android.content.Context;
-import android.content.Intent;
 import android.content.SharedPreferences;
 
 import org.json.JSONArray;
@@ -34,8 +33,6 @@ import vn.antcontainer.virtualdisplay.VirtualDisplayManager;
  * publisher key), in the main process.
  */
 final class WebControlHostLink {
-    // MainActivity.EXTRA_LAUNCH_REGION (private to the activity).
-    private static final String EXTRA_LAUNCH_REGION = "launch_region";
     private static boolean installed;
     // Regions whose live sessions currently have view-only watchers, as
     // last reported by the host poll; WebControlSession checks this before
@@ -318,21 +315,27 @@ final class WebControlHostLink {
             return;
         }
         LaunchDiagnostics.record("WebControl: remote open region=" + regionId);
-        Intent intent = new Intent(appContext, MainActivity.class);
-        intent.putExtra(EXTRA_LAUNCH_REGION, regionId);
-        intent.putExtra(MainActivity.EXTRA_LAUNCH_TOKEN, MainActivity.armLaunchToken());
-        // Regions opened from the web open in windowed mode: the launch
-        // extra routes the region to a floating window instead of a
-        // fullscreen takeover, and the activity steps back so the
-        // window is what the phone shows.
-        intent.putExtra("launch_windowed", true);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        try {
-            appContext.startActivity(intent);
-        } catch (Exception error) {
-            LaunchDiagnostics.record("WebControl: remote open failed region=" + regionId
-                    + ": " + error.getMessage());
-        }
+        // Open through the same path as a manual bubble tap
+        // (RegionSessionCoordinator.openTargetRegion) instead of
+        // firing a MainActivity launch Intent. The Intent path routes
+        // through MainActivity.doOpenRegion, whose SharedGameStartup
+        // gate refuses to open a region while another region already
+        // runs the same game ("Tài nguyên dùng chung chưa sẵn sàng"),
+        // so a remote open never landed while region 1 was running.
+        // The manual path has no such gate. Runs on the main thread,
+        // like the floating menu's own open and like closeRegion below.
+        // (The one-shot MainActivity launch token is not needed here:
+        // it only guards the exported Activity against Intents from
+        // other apps; this call is in-process, and the relay already
+        // authenticated the command with the admin/customer key.)
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+            try {
+                RegionSessionCoordinator.openTargetRegion(appContext, regionId);
+            } catch (Exception error) {
+                LaunchDiagnostics.record("WebControl: remote open failed region=" + regionId
+                        + ": " + error.getMessage());
+            }
+        });
     }
 
     private static java.util.Set<Integer> loadWipeRegions(Context appContext, String key) {
